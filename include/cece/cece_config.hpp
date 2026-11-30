@@ -156,7 +156,7 @@ struct CeceDataStreamConfig {
     std::vector<std::string> file_paths;            ///< Paths to the NetCDF files.
     std::vector<CeceDataVariableConfig> variables;  ///< Variables to read from this stream.
     std::string kind = "grid";                      ///< Stream kind (grid, point).
-    std::string format;                             ///< Stream format (e.g. volcano_rc).
+    std::string format;                             ///< Stream format for point data (e.g. volcano_rc).
     std::string taxmode = "cycle";                  ///< Time axis mode (cycle, extend, etc.).
     std::string tintalgo = "nearest";               ///< Time interpolation algorithm.
     std::string mapalgo = "consd";                  ///< Grid mapping algorithm; point streams resolve to passthrough.
