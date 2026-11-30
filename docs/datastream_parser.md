@@ -45,7 +45,7 @@ stream::<stream_name>
   - `cycle`: Cycle through data years
   - `extend`: Extend first/last values beyond data range
   - `limit`: Limit to data range
-- `tintalgo`: Temporal interpolation algorithm
+- `tintalgo`: Temporal interpolation algorithm (default: "linear")
   - `none`: No interpolation
   - `linear`: Linear interpolation between time steps
   - `nearest`: Nearest neighbor
