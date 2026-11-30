@@ -1621,7 +1621,7 @@ class CeceConfig:
         kind : str, optional
             Stream kind. One of ``"grid"`` or ``"point"``. Default is ``"grid"``.
         format : str, optional
-            Stream format. Required if kind is ``"point"``. Default is empty string.
+            Stream format. Required if kind is ``"point"``, forbidden otherwise. Default is empty string.
         taxmode : str, optional
             Behavior outside the file's coverage. One of ``"cycle"``,
             ``"extend"``, or ``"limit"``. Default is ``"cycle"``.
