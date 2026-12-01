@@ -559,6 +559,15 @@ class DataVariableConfig:
         return result
 
 
+class GeometryReconstruction(str, Enum):
+    """Supported geometry reconstruction policies (also compatible with Python 3.10)."""
+
+    NONE = "none"
+    RECTILINEAR_MIDPOINT = "rectilinear_midpoint"
+    GAUSSIAN_LATLON = "gaussian_latlon"
+    CURVILINEAR_APPROXIMATE = "curvilinear_approximate"
+
+
 @unique
 class DataStreamKind(StrEnum):
     GRID = "grid"
@@ -586,8 +595,6 @@ _STREAM_ENUM_VALUES = {
         "conservative",
         "cons",
         "conservative1st",
-        "consf",
-        "redist",
     },
     "cadence": {"series", "daily", "monthly", "hourly", "weekly", "stepwise", "step"},
     "time_label": {"auto", "start", "center", "end"},
@@ -618,9 +625,9 @@ class DataStreamConfig:
         Default is ``"nearest"``.
     mapalgo : str, optional
         Spatial mapping algorithm. One of ``"bilinear"``, ``"consd"``,
-        ``"consf"``, ``"nn"``, ``"redist"``, or ``"passthrough"``
-        For grid streams, ``"passthrough"`` skips regridding when data is
-        already on the model grid. The default is ``"consd"`` for grid streams
+        ``"nn"``, or ``"passthrough"``
+        (skip regridding when data is already on the model grid).
+        The default is ``"consd"`` for grid streams
         and ``"passthrough"`` for point streams; no other value is allowed
         for point streams.
     cadence : str, optional
@@ -664,10 +671,14 @@ class DataStreamConfig:
     yearAlign: int = 0
     offset: int = 0
     meshfile: str = ""
+    input_gridspec_file: str = ""
+    geometry_reconstruction: str = "none"
     lev_dimname: str = "lev"
     time_var: str = "time"
     lon_var: str = "lon"
     lat_var: str = "lat"
+    longitude_variable: str = ""
+    latitude_variable: str = ""
     time_units: str = ""
     calendar: str = ""
     data_model: str = "auto"
@@ -738,14 +749,38 @@ class DataStreamConfig:
         self._validate_local_time()
         for key in (
             "meshfile",
+            "input_gridspec_file",
+            "geometry_reconstruction",
             "lev_dimname",
             "time_var",
             "lon_var",
             "lat_var",
+            "longitude_variable",
+            "latitude_variable",
             "time_units",
             "calendar",
         ):
             _validate_string(getattr(self, key), key, allow_empty=True)
+        if self.geometry_reconstruction not in {
+            value.value for value in GeometryReconstruction
+        }:
+            raise ValueError(
+                f"Invalid geometry_reconstruction: {self.geometry_reconstruction}"
+            )
+
+    def _validate_point_stream(self) -> None:
+        if self.kind == "point":
+            if self.format not in ("volcano_rc", "point_nc"):
+                raise ValueError(f"Invalid format for point stream: {self.format}")
+            if self.mapalgo != "passthrough":
+                raise ValueError("mapalgo must be passthrough on point streams")
+            if self.meshfile:
+                raise ValueError("meshfile is not permitted on point streams")
+            if self.use_local_time:
+                raise ValueError("use_local_time is not supported on point streams")
+        else:
+            if self.format:
+                raise ValueError("format is not permitted on grid streams")
 
     def _validate_point_stream(self) -> None:
         if self.kind == "point":
@@ -793,10 +828,15 @@ class DataStreamConfig:
             "yearAlign",
             "offset",
             "meshfile",
+            "input_gridspec_file",
+            "gridspec_file",
+            "geometry_reconstruction",
             "lev_dimname",
             "time_var",
             "lon_var",
             "lat_var",
+            "longitude_variable",
+            "latitude_variable",
             "time_units",
             "calendar",
             "data_model",
@@ -804,6 +844,12 @@ class DataStreamConfig:
             "use_local_time",
         }
         _reject_unknown_keys(values, allowed, where)
+        input_grid = values.get("input_gridspec_file", "")
+        grid_alias = values.get("gridspec_file", "")
+        if input_grid and grid_alias and input_grid != grid_alias:
+            raise ValueError(
+                f"{where}: input_gridspec_file and gridspec_file specify different paths"
+            )
         files = values.get("file", [])
         if isinstance(files, str):
             files = [files]
@@ -851,10 +897,14 @@ class DataStreamConfig:
             yearAlign=values.get("yearAlign", 0),
             offset=values.get("offset", 0),
             meshfile=values.get("meshfile", ""),
+            input_gridspec_file=input_grid or grid_alias,
+            geometry_reconstruction=normalized("geometry_reconstruction", "none"),
             lev_dimname=values.get("lev_dimname", "lev"),
             time_var=values.get("time_var", "time"),
             lon_var=values.get("lon_var", "lon"),
             lat_var=values.get("lat_var", "lat"),
+            longitude_variable=values.get("longitude_variable", ""),
+            latitude_variable=values.get("latitude_variable", ""),
             time_units=values.get("time_units", ""),
             calendar=values.get("calendar", ""),
             data_model=normalized("data_model", "auto"),
@@ -906,10 +956,14 @@ class DataStreamConfig:
             "yearAlign": 0,
             "offset": 0,
             "meshfile": "",
+            "input_gridspec_file": "",
+            "geometry_reconstruction": "none",
             "lev_dimname": "lev",
             "time_var": "time",
             "lon_var": "lon",
             "lat_var": "lat",
+            "longitude_variable": "",
+            "latitude_variable": "",
             "time_units": "",
             "calendar": "",
             "data_model": "auto",
@@ -980,6 +1034,10 @@ class DriverConfig:
     timestep_seconds: int = 3600
     log_file: str | None = None
     gridspec_file: str | None = None
+    longitude_variable: str = ""
+    latitude_variable: str = ""
+    geometry_reconstruction: str = "none"
+
     earthaccess_helper: str | None = None
     grid: GridConfig = field(default_factory=GridConfig)
     stacking_refresh_interval_seconds: int = 0
@@ -1012,6 +1070,16 @@ class DriverConfig:
             _validate_string(self.log_file, "driver.log_file")
         if self.gridspec_file is not None:
             _validate_string(self.gridspec_file, "driver.gridspec_file")
+        for key in ("longitude_variable", "latitude_variable"):
+            _validate_string(getattr(self, key), f"driver.{key}", allow_empty=True)
+        _validate_string(self.geometry_reconstruction, "driver.geometry_reconstruction")
+        if self.geometry_reconstruction not in {
+            value.value for value in GeometryReconstruction
+        }:
+            raise ValueError(
+                f"Invalid driver.geometry_reconstruction: {self.geometry_reconstruction}"
+            )
+
         if self.earthaccess_helper is not None:
             _validate_string(self.earthaccess_helper, "driver.earthaccess_helper")
         self.grid.validate()
@@ -1052,6 +1120,9 @@ class DriverConfig:
                 "timestep_seconds",
                 "log_file",
                 "gridspec_file",
+                "longitude_variable",
+                "latitude_variable",
+                "geometry_reconstruction",
                 "earthaccess_helper",
                 "grid",
                 "stacking_refresh_interval_seconds",
@@ -1630,9 +1701,9 @@ class CeceConfig:
             ``"nearest"``. Default is ``"nearest"``.
         mapalgo : str, optional
             Spatial mapping algorithm. One of ``"bilinear"``, ``"consd"``,
-            ``"consf"``, ``"nn"``, ``"redist"``, or ``"passthrough"``
-            For grid streams, ``"passthrough"`` skips regridding when data is
-            already on the model grid. The default is ``"consd"`` for grid
+            ``"nn"``, or ``"passthrough"``
+            (skip regridding when data is already on the model grid).
+            The default is ``"consd"`` for grid
             streams and ``"passthrough"`` for point streams; no other value is
             allowed for point streams.
         cadence : str, optional
@@ -1670,10 +1741,14 @@ class CeceConfig:
             "yearAlign",
             "offset",
             "meshfile",
+            "input_gridspec_file",
+            "geometry_reconstruction",
             "lev_dimname",
             "time_var",
             "lon_var",
             "lat_var",
+            "longitude_variable",
+            "latitude_variable",
             "time_units",
             "calendar",
             "data_model",
@@ -2021,6 +2096,9 @@ class CeceConfig:
                 "timestep_seconds": driver.timestep_seconds,
                 "log_file": driver.log_file,
                 "gridspec_file": driver.gridspec_file,
+                "longitude_variable": driver.longitude_variable,
+                "latitude_variable": driver.latitude_variable,
+                "geometry_reconstruction": driver.geometry_reconstruction,
                 "earthaccess_helper": driver.earthaccess_helper,
                 "grid": {
                     "grid_name": driver.grid.grid_name,
