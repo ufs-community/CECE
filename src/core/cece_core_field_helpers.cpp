@@ -13,11 +13,22 @@
  * Requirements: R4, R5
  */
 
+#include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
 #include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
+
+namespace fs = std::filesystem;
+using std::to_string;
+using namespace std::string_literals;
+
+inline std::string to_string(void* ptr) {
+    std::intptr_t ptr_int = reinterpret_cast<std::intptr_t>(ptr);
+    return std::to_string(ptr_int);
+}
 
 extern "C" {
 
@@ -36,7 +47,7 @@ void cece_core_get_species_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_species_count - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_species_count - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -44,7 +55,7 @@ void cece_core_get_species_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (count == nullptr) {
-        std::cerr << "ERROR: cece_core_get_species_count - count pointer is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_species_count - count pointer is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -54,7 +65,7 @@ void cece_core_get_species_count(void* data_ptr, int* count, int* rc) {
     auto* internal_data = static_cast<cece::CeceInternalData*>(data_ptr);
     *count = static_cast<int>(internal_data->config.species_layers.size());
 
-    std::cout << "INFO: cece_core_get_species_count returned " << *count << " species" << std::endl;
+    CECE_LOG_INFO("INFO: cece_core_get_species_count returned "s + std::to_string(*count) + " species\n");
 
     if (rc != nullptr) {
         *rc = 0;
@@ -78,7 +89,7 @@ void cece_core_get_species_name(void* data_ptr, int* index, char* name, int* nam
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_species_name - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_species_name - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -86,7 +97,7 @@ void cece_core_get_species_name(void* data_ptr, int* index, char* name, int* nam
     }
 
     if (index == nullptr || name == nullptr || name_len == nullptr) {
-        std::cerr << "ERROR: cece_core_get_species_name - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_species_name - null pointer argument\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -111,7 +122,7 @@ void cece_core_get_species_name(void* data_ptr, int* index, char* name, int* nam
 
             *name_len = len;
 
-            std::cout << "INFO: cece_core_get_species_name[" << *index << "] = " << name_str << std::endl;
+            CECE_LOG_INFO("INFO: cece_core_get_species_name["s + std::to_string(*index) + "] = "s + name_str + "\n"s);
 
             if (rc != nullptr) {
                 *rc = 0;
@@ -122,7 +133,7 @@ void cece_core_get_species_name(void* data_ptr, int* index, char* name, int* nam
     }
 
     // Index out of range
-    std::cerr << "ERROR: cece_core_get_species_name - index " << *index << " out of range" << std::endl;
+    CECE_LOG_ERROR("ERROR: cece_core_get_species_name - index "s + std::to_string(*index) + " out of range\n");
     if (rc != nullptr) {
         *rc = -1;
     }
@@ -147,7 +158,7 @@ void cece_core_get_grid_config(void* data_ptr, int* nx, int* ny, int* nz, double
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_grid_config - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_grid_config - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -158,7 +169,7 @@ void cece_core_get_grid_config(void* data_ptr, int* nx, int* ny, int* nz, double
 
     // Check output pointers
     if (nx == nullptr || ny == nullptr || nz == nullptr || lon_min == nullptr || lon_max == nullptr || lat_min == nullptr || lat_max == nullptr) {
-        std::cerr << "ERROR: cece_core_get_grid_config - null output pointer" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_grid_config - null output pointer\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -174,8 +185,9 @@ void cece_core_get_grid_config(void* data_ptr, int* nx, int* ny, int* nz, double
     *lat_min = internal_data->config.driver_config.grid.lat_min;
     *lat_max = internal_data->config.driver_config.grid.lat_max;
 
-    std::cout << "INFO: Grid config retrieved: nx=" << *nx << " ny=" << *ny << " nz=" << *nz << " lon_min=" << *lon_min << " lon_max=" << *lon_max
-              << " lat_min=" << *lat_min << " lat_max=" << *lat_max << std::endl;
+    CECE_LOG_INFO("INFO: Grid config retrieved: nx="s + std::to_string(*nx) + " ny="s + std::to_string(*ny) + " nz="s + std::to_string(*nz) +
+                  " lon_min="s + std::to_string(*lon_min) + " lon_max=" + std::to_string(*lon_max) + " lat_min="s + std::to_string(*lat_min) +
+                  " lat_max=" + std::to_string(*lat_max) + "\n"s);
 }
 
 /**
@@ -209,7 +221,7 @@ void cece_core_get_timing_config(void* data_ptr, char* start_time, char* end_tim
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_timing_config - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_timing_config - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -220,7 +232,7 @@ void cece_core_get_timing_config(void* data_ptr, char* start_time, char* end_tim
 
     // Check output pointers
     if (start_time == nullptr || end_time == nullptr || timestep_seconds == nullptr) {
-        std::cerr << "ERROR: cece_core_get_timing_config - null output pointer" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_timing_config - null output pointer\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -239,8 +251,8 @@ void cece_core_get_timing_config(void* data_ptr, char* start_time, char* end_tim
 
     *timestep_seconds = driver_config.timestep_seconds;
 
-    std::cout << "INFO: Timing config retrieved: start=" << start_time << " end=" << end_time << " timestep=" << *timestep_seconds << " seconds"
-              << std::endl;
+    CECE_LOG_INFO("INFO: Timing config retrieved: start="s + start_time + " end="s + end_time + " timestep="s + std::to_string(*timestep_seconds) +
+                  " seconds\n"s);
 }
 
 /**
@@ -255,26 +267,27 @@ void cece_core_get_gridspec_file_path(void* data_ptr, char* path, int* path_len,
     if (path_len != nullptr) *path_len = 0;
 
     if (data_ptr == nullptr || path == nullptr || path_len == nullptr) {
-        std::cerr << "ERROR: cece_core_get_gridspec_file_path - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_gridspec_file_path - null pointer argument\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
 
     auto* internal_data = static_cast<cece::CeceInternalData*>(data_ptr);
-    const std::string& gf = internal_data->config.driver_config.gridspec_file;
+    const fs::path& gridspec_file_path = internal_data->config.driver_config.gridspec_file;
+    const auto gridspec_file_path_size = gridspec_file_path.string().size();
 
-    if (gf.empty()) {
+    if (gridspec_file_path.empty()) {
         *path_len = 0;
         return;
     }
 
     const std::size_t path_capacity = 512;
     const std::size_t max_copy_len = path_capacity - 1;
-    const std::size_t copy_len = (gf.size() < max_copy_len) ? gf.size() : max_copy_len;
-    std::memcpy(path, gf.c_str(), copy_len);
+    const std::size_t copy_len = (gridspec_file_path_size < max_copy_len) ? gridspec_file_path_size : max_copy_len;
+    std::memcpy(path, gridspec_file_path.c_str(), copy_len);
     path[copy_len] = '\0';
     *path_len = static_cast<int>(copy_len);
-    std::cout << "INFO: gridspec_file path: " << gf << std::endl;
+    CECE_LOG_INFO("INFO: gridspec_file path: "s + gridspec_file_path.string() + "\n"s);
 }
 
 /**
@@ -326,11 +339,11 @@ void cece_read_timing_config(const char* config_path, int path_len, char* start_
 
         *timestep_seconds = timestep_default;
 
-        std::cout << "INFO: Driver timing config loaded: start=" << start_time << " end=" << end_time << " timestep=" << *timestep_seconds
-                  << " seconds" << std::endl;
+        CECE_LOG_INFO("INFO: Driver timing config loaded: start="s + start_time + " end="s + end_time + " timestep="s +
+                      std::to_string(*timestep_seconds) + " seconds\n"s);
 
     } catch (const std::exception& e) {
-        std::cerr << "ERROR: Failed to read timing config from " << config_path << ": " << e.what() << std::endl;
+        CECE_LOG_ERROR("ERROR: Failed to read timing config from "s + config_path + ": "s + e.what() + "\n"s);
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -356,7 +369,7 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_bind_fields - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_bind_fields - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -364,7 +377,7 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
     }
 
     if (num_fields == nullptr) {
-        std::cerr << "ERROR: cece_core_bind_fields - num_fields pointer is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_bind_fields - num_fields pointer is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -373,7 +386,7 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
 
     // Special case: zero fields is a valid no-op
     if (*num_fields == 0) {
-        std::cout << "INFO: cece_core_bind_fields - zero fields requested (no-op)" << std::endl;
+        CECE_LOG_INFO("INFO: cece_core_bind_fields - zero fields requested (no-op)\n");
         if (rc != nullptr) {
             *rc = 0;
         }
@@ -381,7 +394,7 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
     }
 
     if (field_ptrs == nullptr) {
-        std::cerr << "ERROR: cece_core_bind_fields - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_bind_fields - null pointer argument\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -389,7 +402,7 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
     }
 
     if (*num_fields < 0) {
-        std::cerr << "ERROR: cece_core_bind_fields - num_fields must be non-negative: " << *num_fields << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_bind_fields - num_fields must be non-negative: "s + std::to_string(*num_fields) + "\n"s);
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -406,7 +419,8 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
     int idx = 0;
     for (const auto& [species_name, layers] : internal_data->config.species_layers) {
         if (idx >= *num_fields) {
-            std::cerr << "ERROR: cece_core_bind_fields - num_fields mismatch: " << "expected " << idx << " got " << *num_fields << std::endl;
+            CECE_LOG_ERROR("ERROR: cece_core_bind_fields - num_fields mismatch: expected "s + std::to_string(idx) + " got "s +
+                           std::to_string(*num_fields) + "\n"s);
             if (rc != nullptr) {
                 *rc = -1;
             }
@@ -414,7 +428,7 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
         }
 
         if (field_ptrs[idx] == nullptr) {
-            std::cerr << "ERROR: cece_core_bind_fields - field_ptrs[" << idx << "] is null for species " << species_name << std::endl;
+            CECE_LOG_ERROR("ERROR: cece_core_bind_fields - field_ptrs["s + std::to_string(idx) + "] is null for species "s + species_name + "\n"s);
             if (rc != nullptr) {
                 *rc = -1;
             }
@@ -424,21 +438,22 @@ void cece_core_bind_fields(void* data_ptr, void** field_ptrs, int* num_fields, i
         internal_data->field_pointers.push_back(field_ptrs[idx]);
         internal_data->field_names.push_back(species_name);
 
-        std::cout << "INFO: cece_core_bind_fields - bound field " << idx << " for species " << species_name << " at address " << field_ptrs[idx]
-                  << std::endl;
+        CECE_LOG_INFO("INFO: cece_core_bind_fields - bound field "s + std::to_string(idx) + " for species "s + species_name + " at address " +
+                      to_string(field_ptrs[idx]) + "\n"s);
 
         ++idx;
     }
 
     if (idx != *num_fields) {
-        std::cerr << "ERROR: cece_core_bind_fields - num_fields mismatch: expected " << idx << " got " << *num_fields << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_bind_fields - num_fields mismatch: expected "s + std::to_string(idx) + " got "s +
+                       std::to_string(*num_fields) + "\n"s);
         if (rc != nullptr) {
             *rc = -1;
         }
         return;
     }
 
-    std::cout << "INFO: cece_core_bind_fields - bound " << *num_fields << " field pointers" << std::endl;
+    CECE_LOG_INFO("INFO: cece_core_bind_fields - bound "s + std::to_string(*num_fields) + " field pointers\n");
 
     if (rc != nullptr) {
         *rc = 0;
@@ -464,7 +479,7 @@ void cece_core_get_ingestor_streams_path(void* data_ptr, char* streams_path, int
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_ingestor_streams_path - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_ingestor_streams_path - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -472,7 +487,7 @@ void cece_core_get_ingestor_streams_path(void* data_ptr, char* streams_path, int
     }
 
     if (streams_path == nullptr || path_len == nullptr) {
-        std::cerr << "ERROR: cece_core_get_ingestor_streams_path - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_ingestor_streams_path - null pointer argument\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -498,7 +513,7 @@ void cece_core_get_ingestor_streams_path(void* data_ptr, char* streams_path, int
     std::string filename = "cece_data_streams.yaml";
     std::ofstream outfile(filename);
     if (!outfile.is_open()) {
-        std::cerr << "ERROR: Failed to open output file for data streams: " << filename << std::endl;
+        CECE_LOG_ERROR("ERROR: Failed to open output file for data streams: "s + filename + "\n"s);
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -507,7 +522,7 @@ void cece_core_get_ingestor_streams_path(void* data_ptr, char* streams_path, int
 
     // Return filename
     if (filename.length() >= 512) {  // Assuming 512 is buffer size from Fortran
-        std::cerr << "ERROR: streams path too long" << std::endl;
+        CECE_LOG_ERROR("ERROR: streams path too long\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -535,7 +550,7 @@ void cece_ingestor_init(void* data_ptr, void* c_clock, void* c_mesh, int* rc) {
     if (rc != nullptr) *rc = 0;
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_ingestor_init - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_ingestor_init - data_ptr is null\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -564,19 +579,19 @@ void cece_core_set_export_field(void* data_ptr, const char* name, int name_len, 
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_set_export_field - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_set_export_field - data_ptr is null\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
 
     if (name == nullptr || name_len <= 0) {
-        std::cerr << "ERROR: cece_core_set_export_field - invalid name argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_set_export_field - invalid name argument\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
 
     if (field_data == nullptr) {
-        std::cerr << "ERROR: cece_core_set_export_field - field_data is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_set_export_field - field_data is null\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -599,7 +614,8 @@ void cece_core_set_export_field(void* data_ptr, const char* name, int name_len, 
     internal_data->export_state.fields[name_str] = dv;
     internal_data->persistent_export_ptrs[name_str] = field_data;
 
-    std::cout << "INFO: cece_core_set_export_field - registered field '" << name_str << "' (" << nx << "x" << ny << "x" << nz << ")" << std::endl;
+    CECE_LOG_INFO("INFO: cece_core_set_export_field - registered field '"s + name_str + "' ("s + std::to_string(nx) + "x"s + std::to_string(ny) +
+                  "x"s + std::to_string(nz) + ")\n");
 
     if (rc != nullptr) {
         *rc = 0;
@@ -678,7 +694,7 @@ void cece_core_get_input_field_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_input_field_count - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_input_field_count - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -686,7 +702,7 @@ void cece_core_get_input_field_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (count == nullptr) {
-        std::cerr << "ERROR: cece_core_get_input_field_count - count pointer is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_input_field_count - count pointer is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -716,7 +732,7 @@ void cece_core_get_input_field_name(void* data_ptr, int* index, char* name, int*
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_input_field_name - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_input_field_name - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -724,7 +740,7 @@ void cece_core_get_input_field_name(void* data_ptr, int* index, char* name, int*
     }
 
     if (index == nullptr || name == nullptr || name_len == nullptr) {
-        std::cerr << "ERROR: cece_core_get_input_field_name - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_input_field_name - null pointer argument\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -735,8 +751,8 @@ void cece_core_get_input_field_name(void* data_ptr, int* index, char* name, int*
     int idx = *index;
 
     if (idx < 0 || idx >= static_cast<int>(internal_data->unique_input_fields.size())) {
-        std::cerr << "ERROR: cece_core_get_input_field_name - index out of bounds: " << idx << " (size: " << internal_data->unique_input_fields.size()
-                  << ")" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_input_field_name - index out of bounds: "s + std::to_string(idx) +
+                       " (size: " + std::to_string(internal_data->unique_input_fields.size()) + ")\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -769,7 +785,7 @@ void cece_core_get_stream_field_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_stream_field_count - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_stream_field_count - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -777,7 +793,7 @@ void cece_core_get_stream_field_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (count == nullptr) {
-        std::cerr << "ERROR: cece_core_get_stream_field_count - count pointer is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_stream_field_count - count pointer is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -814,7 +830,7 @@ void cece_core_get_stream_field_name(void* data_ptr, int* index, char* name, int
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_stream_field_name - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_stream_field_name - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -822,7 +838,7 @@ void cece_core_get_stream_field_name(void* data_ptr, int* index, char* name, int
     }
 
     if (index == nullptr || name == nullptr || name_len == nullptr) {
-        std::cerr << "ERROR: cece_core_get_stream_field_name - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_stream_field_name - null pointer argument\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -855,7 +871,7 @@ void cece_core_get_stream_field_name(void* data_ptr, int* index, char* name, int
     }
 
     // Index out of bounds
-    std::cerr << "ERROR: cece_core_get_stream_field_name - index out of bounds: " << idx << std::endl;
+    CECE_LOG_ERROR("ERROR: cece_core_get_stream_field_name - index out of bounds: "s + std::to_string(idx) + "\n"s);
     if (rc != nullptr) {
         *rc = -1;
     }
@@ -874,7 +890,7 @@ void cece_core_get_external_field_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_external_field_count - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_external_field_count - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -882,7 +898,7 @@ void cece_core_get_external_field_count(void* data_ptr, int* count, int* rc) {
     }
 
     if (count == nullptr) {
-        std::cerr << "ERROR: cece_core_get_external_field_count - count pointer is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_external_field_count - count pointer is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -912,7 +928,7 @@ void cece_core_get_external_field_name(void* data_ptr, int* index, char* name, i
     }
 
     if (data_ptr == nullptr) {
-        std::cerr << "ERROR: cece_core_get_external_field_name - data_ptr is null" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_external_field_name - data_ptr is null\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -920,7 +936,7 @@ void cece_core_get_external_field_name(void* data_ptr, int* index, char* name, i
     }
 
     if (index == nullptr || name == nullptr || name_len == nullptr) {
-        std::cerr << "ERROR: cece_core_get_external_field_name - null pointer argument" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_external_field_name - null pointer argument\n");
         if (rc != nullptr) {
             *rc = -1;
         }
@@ -931,8 +947,8 @@ void cece_core_get_external_field_name(void* data_ptr, int* index, char* name, i
     int idx = *index;
 
     if (idx < 0 || idx >= static_cast<int>(internal_data->external_esmf_fields.size())) {
-        std::cerr << "ERROR: cece_core_get_external_field_name - index out of bounds: " << idx
-                  << " (size: " << internal_data->external_esmf_fields.size() << ")" << std::endl;
+        CECE_LOG_ERROR("ERROR: cece_core_get_external_field_name - index out of bounds: " + std::to_string(idx) + " (size: "s +
+                       std::to_string(internal_data->external_esmf_fields.size()) + ")\n");
         if (rc != nullptr) {
             *rc = -1;
         }

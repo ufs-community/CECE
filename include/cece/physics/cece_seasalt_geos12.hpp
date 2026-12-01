@@ -56,10 +56,6 @@ class SeaSaltGeos12Scheme : public BasePhysicsScheme {
     // into its named export field.
     Kokkos::View<double***, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> mass_scratch_;
     Kokkos::View<double***, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> number_scratch_;
-
-    // Effective dry radius diagnostic (nx, ny, num_species); only allocated
-    // when a diagnostic manager is present.
-    DualView3D diag_effective_radius_;
 };
 
 }  // namespace cece

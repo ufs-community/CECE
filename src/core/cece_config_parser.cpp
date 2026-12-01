@@ -7,10 +7,50 @@
 #include <string>
 
 #include "cece/cece_config.hpp"
+#include "cece/cece_geometry_config.hpp"
 #include "cece/cece_string_utils.hpp"
 #include "conf/config.hpp"
 
 namespace cece {
+
+namespace io {
+ReconstructionModel parse_reconstruction_model(const std::string& name) {
+    const std::string value = cece::to_lower(name);
+    if (value.empty() || value == "none") return ReconstructionModel::None;
+    if (value == "rectilinear_midpoint") return ReconstructionModel::RectilinearMidpoint;
+    if (value == "gaussian_latlon") return ReconstructionModel::GaussianLatLon;
+    if (value == "curvilinear_approximate") return ReconstructionModel::CurvilinearApproximate;
+    throw std::invalid_argument("unsupported geometry reconstruction policy '" + name + "'");
+}
+
+std::optional<RegridMethodSettings> parse_regrid_method(const std::string& method_name) {
+    const std::string name = cece::to_lower(method_name);
+    RegridMethodSettings result;
+    if (name == "nearest" || name == "near" || name == "nn") {
+        result.method = RegridMethod::Nearest;
+        result.canonical_name = "nearest";
+    } else if (name == "bilinear" || name == "bilin" || name == "bi") {
+        result.method = RegridMethod::Bilinear;
+        result.canonical_name = "bilinear";
+    } else if (name == "cubic" || name == "bicubic" || name == "cu") {
+        result.method = RegridMethod::Bicubic;
+        result.canonical_name = "bicubic";
+    } else if (name == "conss" || name == "conservative2nd" || name == "cons2nd") {
+        result.method = RegridMethod::Conservative2;
+        result.canonical_name = "conservative2nd";
+    } else if (name == "consd" || name == "conservative" || name == "cons" || name == "conservative1st") {
+        result.method = RegridMethod::Conservative1;
+        result.canonical_name = "conservative1st";
+    } else if (name == "passthrough") {
+        result.method = RegridMethod::Passthrough;
+        result.canonical_name = "passthrough";
+    } else {
+        return std::nullopt;
+    }
+    return result;
+}
+
+}  // namespace io
 
 CeceConfig ParseConfig(const std::string& filename) {
     struct stat buffer;
@@ -127,10 +167,17 @@ CeceConfig ParseConfig(const std::string& filename) {
 
     conf::Value diagnostics = root["diagnostics"];
     if (diagnostics) {
-        if (diagnostics.kind() == conf::Node_Kind::Sequence)
+        if (diagnostics.kind() == conf::Node_Kind::Sequence) {
             config.diagnostics.variables = diagnostics.as_string_list();
-        else {
-            config.diagnostics.output_interval_seconds = diagnostics["output_interval"].int_or(0);
+        } else {
+            // Primary key plus the deprecated alias; when both are present
+            // output_interval_seconds wins.
+            const bool has_seconds_key = diagnostics["output_interval_seconds"].is_defined();
+            if (has_seconds_key) {
+                config.diagnostics.output_interval_seconds = diagnostics["output_interval_seconds"].as_int();
+            } else {
+                config.diagnostics.output_interval_seconds = diagnostics["output_interval"].int_or(0);
+            }
             config.diagnostics.grid_type = string_or(diagnostics, "grid_type", config.diagnostics.grid_type);
             config.diagnostics.grid_file = string_or(diagnostics, "grid_file");
             config.diagnostics.nx = diagnostics["nx"].int_or(0);
@@ -213,17 +260,62 @@ CeceConfig ParseConfig(const std::string& filename) {
             }
             stream.taxmode = string_or(node, "taxmode", stream.taxmode);
             stream.tintalgo = string_or(node, "tintalgo", stream.tintalgo);
-            stream.mapalgo = to_lower(string_or(node, "mapalgo", stream.mapalgo));
+
+            stream.kind = to_lower(string_or(node, "kind", "grid"));
+            if (stream.kind != "grid" && stream.kind != "point") {
+                throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: invalid kind '" + stream.kind +
+                                            "'. Must be 'grid' or 'point'.");
+            }
+
+            stream.format = to_lower(string_or(node, "format"));
+            if (stream.kind == "point") {
+                if (stream.format != "point_nc" && stream.format != "volcano_rc") {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) +
+                                                "]: point stream requires format 'point_nc' or 'volcano_rc'.");
+                }
+                if (node["mapalgo"] && to_lower(node["mapalgo"].as_string()) != "passthrough") {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: mapalgo must be passthrough on point streams.");
+                }
+                if (node["meshfile"] && (node["meshfile"].kind() != conf::Node_Kind::Scalar || !node["meshfile"].as_string().empty())) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: meshfile must be empty on point streams.");
+                }
+                if (node["use_local_time"].bool_or(false)) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: use_local_time is not supported on point streams.");
+                }
+                stream.mapalgo = "passthrough";
+            } else {
+                if (!stream.format.empty()) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: format is not permitted on grid streams.");
+                }
+                stream.mapalgo = to_lower(string_or(node, "mapalgo", stream.mapalgo));
+            }
+
             stream.dtlimit = node["dtlimit"].int_or(stream.dtlimit);
             stream.yearFirst = node["yearFirst"].int_or(stream.yearFirst);
             stream.yearLast = node["yearLast"].int_or(stream.yearLast);
             stream.yearAlign = node["yearAlign"].int_or(stream.yearAlign);
             stream.offset = node["offset"].int_or(stream.offset);
             stream.meshfile = string_or(node, "meshfile");
+            const std::string input_gridspec = string_or(node, "input_gridspec_file");
+            const std::string gridspec_alias = string_or(node, "gridspec_file");
+            if (!input_gridspec.empty() && !gridspec_alias.empty() && input_gridspec != gridspec_alias)
+                throw std::invalid_argument("cece_data.streams[" + std::to_string(i) +
+                                            "]: input_gridspec_file and gridspec_file specify different paths");
+            stream.input_gridspec_file = input_gridspec.empty() ? gridspec_alias : input_gridspec;
+            stream.geometry_reconstruction = to_lower(string_or(node, "geometry_reconstruction", stream.geometry_reconstruction));
+            try {
+                if (stream.geometry_reconstruction.empty()) throw std::invalid_argument("empty policy");
+                (void)io::parse_reconstruction_model(stream.geometry_reconstruction);
+            } catch (const std::invalid_argument&) {
+                throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: unsupported geometry_reconstruction '" +
+                                            stream.geometry_reconstruction + "'");
+            }
             stream.lev_dimname = string_or(node, "lev_dimname", stream.lev_dimname);
             stream.time_var = string_or(node, "time_var", stream.time_var);
             stream.lon_var = string_or(node, "lon_var", stream.lon_var);
             stream.lat_var = string_or(node, "lat_var", stream.lat_var);
+            stream.longitude_variable = string_or(node, "longitude_variable");
+            stream.latitude_variable = string_or(node, "latitude_variable");
             stream.refresh_interval_seconds = node["refresh_interval_seconds"].int_or(0);
             stream.use_local_time = node["use_local_time"].bool_or(false);
             if (stream.use_local_time) {
@@ -247,6 +339,9 @@ CeceConfig ParseConfig(const std::string& filename) {
     conf::Value output = root["output"];
     if (output) {
         config.output_config.enabled = output["enabled"] ? output["enabled"].as_bool() : true;
+        // Master opt-in for writing scheme diagnostics into the output file.
+        // Default false keeps emissions-only output byte-identical.
+        config.output_config.include_diagnostics = output["include_diagnostics"].bool_or(false);
         config.output_config.directory = string_or(output, "directory", config.output_config.directory);
         config.output_config.filename_pattern = string_or(output, "filename_pattern", config.output_config.filename_pattern);
         config.output_config.frequency_steps = output["frequency_steps"].int_or(config.output_config.frequency_steps);
@@ -315,8 +410,24 @@ CeceConfig ParseConfig(const std::string& filename) {
     if (driver) {
         config.driver_config.start_time = string_or(driver, "start_time", config.driver_config.start_time);
         config.driver_config.end_time = string_or(driver, "end_time", config.driver_config.end_time);
-        config.driver_config.timestep_seconds = driver["timestep_seconds"].int_or(config.driver_config.timestep_seconds);
+        if (driver["timestep_seconds"]) {
+            int timestep = driver["timestep_seconds"].as_int();
+            if (timestep < 1) {
+                throw std::invalid_argument("driver.timestep_seconds must be >= 1; got " + std::to_string(timestep) + ".");
+            }
+            config.driver_config.timestep_seconds = timestep;
+        }
         config.driver_config.gridspec_file = string_or(driver, "gridspec_file");
+        config.driver_config.longitude_variable = string_or(driver, "longitude_variable");
+        config.driver_config.latitude_variable = string_or(driver, "latitude_variable");
+        config.driver_config.geometry_reconstruction = to_lower(string_or(driver, "geometry_reconstruction", "none"));
+        try {
+            if (config.driver_config.geometry_reconstruction.empty()) throw std::invalid_argument("empty policy");
+            (void)io::parse_reconstruction_model(config.driver_config.geometry_reconstruction);
+        } catch (const std::invalid_argument&) {
+            throw std::invalid_argument("driver.geometry_reconstruction has unsupported value '" + config.driver_config.geometry_reconstruction +
+                                        "'");
+        }
         conf::Value grid = driver["grid"];
         config.driver_config.grid.nx = grid["nx"].int_or(config.driver_config.grid.nx);
         config.driver_config.grid.ny = grid["ny"].int_or(config.driver_config.grid.ny);
@@ -407,6 +518,30 @@ CeceConfig ParseConfig(const std::string& filename) {
         for (const auto& [species_name, layers] : config.species_layers) species_keys.insert(species_name);
         read_field_map(nuopc["export_fields"], "export_fields", species_keys, "emission species", config.nuopc.export_fields);
         read_field_map(nuopc["import_fields"], "import_fields", input_keys, "meteorology/scale-factor/mask input", config.nuopc.import_fields);
+    }
+
+    // Validation of the diagnostics surface. Only runs when the channel
+    // is live: a dormant block stays inert so existing example configs keep
+    // loading unchanged. Placed after both the output and driver blocks so
+    // driver.timestep_seconds is always known regardless of document order.
+    if (config.output_config.include_diagnostics) {
+        const int interval = config.diagnostics.output_interval_seconds;
+        if (interval < 0) {
+            throw std::invalid_argument("diagnostics.output_interval_seconds must be >= 0; got " + std::to_string(interval) + ".");
+        }
+        const int timestep = config.driver_config.timestep_seconds;
+        if (interval > 0 && interval % timestep != 0) {
+            throw std::invalid_argument("diagnostics.output_interval_seconds (" + std::to_string(interval) +
+                                        ") must be a multiple of driver.timestep_seconds (" + std::to_string(timestep) + ").");
+        }
+        for (const auto& name : config.diagnostics.variables) {
+            if (IsWriterManagedName(name)) {
+                throw std::invalid_argument("diagnostics:variables entry '" + name + "' collides with a reserved coordinate variable name.");
+            }
+            if (config.species_layers.contains(name)) {
+                throw std::invalid_argument("diagnostics:variables entry '" + name + "' collides with a declared species name.");
+            }
+        }
     }
 
     config.output_config.fields.SetTimeUnits(config.driver_config.start_time);

@@ -249,12 +249,9 @@ TEST_F(SeaSaltGeos12RuntimeTest, ExportTotalsEqualPerBinSum) {
 }
 
 TEST_F(SeaSaltGeos12RuntimeTest, EffectiveRadiusDiagnosticMatchesConfig) {
-    // The diagnostic is static (species_radius_), filled once and cached across
-    // timesteps. Drive the SAME scheme instance over two consecutive steps and
-    // verify the per-bin effective radius is correct on both (the cache must not
-    // go stale or skip the initial fill).
     constexpr int nx = 1;
     constexpr int ny = 1;
+    constexpr int nz = 2;
     const Met met{};
 
     CeceImportState import_state;
@@ -279,14 +276,40 @@ TEST_F(SeaSaltGeos12RuntimeTest, EffectiveRadiusDiagnosticMatchesConfig) {
     conf::Config config = MakeConfig();
     SeaSaltGeos12Scheme scheme;
     scheme.Initialize(config.root(), &diag);
+    for (int n = 0; n < kNs; ++n) {
+        EXPECT_TRUE(diag.PendingDeclarations().contains(std::string("seasalt_effective_radius_") + BinName(n)));
+    }
+    diag.SetGrid(nx, ny, nz);
 
     for (int step = 0; step < 2; ++step) {
         scheme.Run(import_state, export_state);
-        auto radius_diag = diag.RegisterDiagnostic("seasalt_effective_radius", nx, ny, kNs);
-        radius_diag.sync_host();
         for (int n = 0; n < kNs; ++n) {
-            EXPECT_DOUBLE_EQ(radius_diag.view_host()(0, 0, n), r_eff_[static_cast<std::size_t>(n)]) << "step " << step << " bin " << n;
+            auto radius = diag.SyncHost(std::string("seasalt_effective_radius_") + BinName(n));
+            ASSERT_NE(radius.data(), nullptr);
+            ASSERT_EQ(radius.extent(2), nz);
+            for (int level = 0; level < nz; ++level) {
+                EXPECT_DOUBLE_EQ(radius(0, 0, level), r_eff_[static_cast<std::size_t>(n)]) << "step " << step << " bin " << n;
+            }
         }
+    }
+}
+
+TEST_F(SeaSaltGeos12RuntimeTest, EffectiveRadiusDiagnosticsBindAfterInitialization) {
+    conf::Config config = MakeConfig();
+    SeaSaltGeos12Scheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    ASSERT_EQ(scheme.PendingDeclarations().size(), kNs);
+
+    CeceDiagnosticManager diag;
+    scheme.BindDiagnostics(&diag);
+    for (int n = 0; n < kNs; ++n) {
+        const std::string name = std::string("seasalt_effective_radius_") + BinName(n);
+        ASSERT_TRUE(diag.PendingDeclarations().contains(name));
+        EXPECT_EQ(diag.PendingDeclarations().at(name).units, "um");
+    }
+    diag.SetGrid(1, 1, 2);
+    for (int n = 0; n < kNs; ++n) {
+        EXPECT_TRUE(diag.Fields().contains(std::string("seasalt_effective_radius_") + BinName(n)));
     }
 }
 

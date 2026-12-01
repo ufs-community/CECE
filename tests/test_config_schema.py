@@ -170,6 +170,32 @@ def test_output_diagnostics_is_rejected_as_unsupported():
         config.CeceConfig.from_dict({"output": {"diagnostics": True}})
 
 
+def test_diagnostics_publication_keys_round_trip():
+    parsed = config.CeceConfig.from_dict({
+        "diagnostics": {
+            "output_interval_seconds": 7200,
+            "variables": ["temperature_anomaly"],
+        },
+        "output": {"enabled": True, "include_diagnostics": True},
+    })
+
+    diagnostics = parsed.to_dict()["diagnostics"]
+    output = parsed.to_dict()["output"]
+    assert diagnostics["output_interval_seconds"] == 7200
+    assert output["include_diagnostics"] is True
+    assert config.CeceConfig.from_dict(parsed.to_dict()).to_dict() == parsed.to_dict()
+
+
+def test_deprecated_output_interval_alias_still_parses_and_canonical_wins():
+    parsed = config.CeceConfig.from_dict({
+        "diagnostics": {"output_interval": 3600, "output_interval_seconds": 7200}
+    })
+    assert parsed.diagnostics.output_interval_seconds == 7200
+
+    alias_only = config.CeceConfig.from_dict({"diagnostics": {"output_interval": 3600}})
+    assert alias_only.diagnostics.output_interval_seconds == 3600
+
+
 def test_stream_defaults_match_runtime_and_are_omitted_when_serialized():
     parsed = config.CeceConfig.from_dict({
         "cece_data": {
@@ -527,4 +553,299 @@ def test_nuopc_rejects_unknown_attribute():
         config.CeceConfig.from_dict({
             "species": {"oc": [{"field": "OC", "operation": "add"}]},
             "nuopc": {"export_fields": {"oc": {"standard_name": "x", "rank": 2}}},
+        })
+
+
+def _live_diagnostics(**diagnostics):
+    return {
+        "driver": {"timestep_seconds": 3600},
+        "diagnostics": diagnostics,
+        "output": {"enabled": True, "include_diagnostics": True},
+    }
+
+
+def test_diagnostics_interval_must_be_multiple_of_timestep():
+    with pytest.raises(
+        ValueError,
+        match=r"diagnostics\.output_interval_seconds \(5400\) must be a multiple "
+        r"of driver\.timestep_seconds \(3600\)",
+    ):
+        config.CeceConfig.from_dict(_live_diagnostics(output_interval_seconds=5400))
+
+
+def test_diagnostics_valid_interval_is_accepted():
+    parsed = config.CeceConfig.from_dict(
+        _live_diagnostics(output_interval_seconds=10800)
+    )
+    assert parsed.validate().is_valid
+
+
+def test_diagnostics_rejects_reserved_coordinate_name():
+    with pytest.raises(
+        ValueError,
+        match=r"diagnostics:variables entry 'lat' collides with a reserved "
+        r"coordinate variable name",
+    ):
+        config.CeceConfig.from_dict(
+            _live_diagnostics(output_interval_seconds=3600, variables=["lat"])
+        )
+
+
+def test_diagnostics_rejects_declared_species_name():
+    with pytest.raises(
+        ValueError,
+        match=r"diagnostics:variables entry 'NOx' collides with a declared "
+        r"species name",
+    ):
+        config.CeceConfig.from_dict({
+            "species": {"NOx": [{"field": "NOx", "operation": "add"}]},
+            **_live_diagnostics(output_interval_seconds=3600, variables=["NOx"]),
+        })
+
+
+def test_diagnostics_collision_rules_are_dormant_without_opt_in():
+    # Same colliding content, but include_diagnostics is off: the block stays
+    # inert so existing configs keep loading unchanged.
+    parsed = config.CeceConfig.from_dict({
+        "species": {"NOx": [{"field": "NOx", "operation": "add"}]},
+        "driver": {"timestep_seconds": 3600},
+        "diagnostics": {"output_interval_seconds": 5400, "variables": ["NOx", "lat"]},
+        "output": {"enabled": True, "include_diagnostics": False},
+    })
+    result = parsed.validate()
+    assert result.is_valid
+    assert not result.errors
+
+
+def test_dormant_species_selection_warns_without_failing():
+    # A pre-migration config that still lists species names in
+    # diagnostics:variables is only advisory while the channel is off.
+    parsed = config.CeceConfig.from_dict({
+        "species": {"NOx": [{"field": "NOx", "operation": "add"}]},
+        "driver": {"timestep_seconds": 3600},
+        "diagnostics": {"output_interval_seconds": 3600, "variables": ["NOx"]},
+        "output": {"enabled": True, "include_diagnostics": False},
+    })
+    result = parsed.validate()
+    assert result.is_valid
+    assert any("NOx" in warning and "species" in warning for warning in result.warnings)
+
+    # Enabling the channel turns the same entry into an error.
+    enabled = parsed.to_dict()
+    enabled["output"]["include_diagnostics"] = True
+    with pytest.raises(ValueError, match="collides with a declared species name"):
+        config.CeceConfig.from_dict(enabled)
+
+
+@pytest.mark.parametrize(
+    "policy", [member.value for member in config.GeometryReconstruction]
+)
+def test_geometry_reconstruction_policies_are_shared(valid_config, policy):
+    valid_config["driver"]["geometry_reconstruction"] = policy
+    valid_config["cece_data"]["streams"][0]["geometry_reconstruction"] = policy
+    result = config.CeceConfig.from_dict(valid_config)
+    assert result.driver.geometry_reconstruction == policy
+    assert (
+        result.to_dict()["cece_data"]["streams"][0].get(
+            "geometry_reconstruction", "none"
+        )
+        == policy
+    )
+
+
+@pytest.mark.parametrize("location", ["driver", "stream"])
+def test_invalid_geometry_reconstruction_is_rejected(valid_config, location):
+    node = (
+        valid_config["driver"]
+        if location == "driver"
+        else valid_config["cece_data"]["streams"][0]
+    )
+    node["geometry_reconstruction"] = "invalid"
+    with pytest.raises(ValueError, match="geometry_reconstruction"):
+        config.CeceConfig.from_dict(valid_config)
+
+
+@pytest.mark.parametrize("mapalgo", [None, "passthrough", "PASSTHROUGH"])
+def test_point_stream_valid(mapalgo):
+    source = {
+        "name": "volcano",
+        "file": "volc.nc",
+        "kind": "point",
+        "format": "volcano_rc",
+    }
+    if mapalgo is not None:
+        source["mapalgo"] = mapalgo
+    parsed = config.CeceConfig.from_dict({"cece_data": {"streams": [source]}})
+    stream = parsed.cece_data["streams"][0]
+    assert stream.kind == "point"
+    assert stream.format == "volcano_rc"
+    assert stream.mapalgo == "passthrough"
+    dumped = parsed.to_dict()
+    assert dumped["cece_data"]["streams"][0]["mapalgo"] == "passthrough"
+    assert config.CeceConfig.from_dict(dumped).to_dict() == dumped
+    assert config.CeceConfig.from_yaml(parsed.to_yaml()).to_dict() == dumped
+
+
+def test_point_stream_programmatic_default_and_serialization():
+    stream = config.DataStreamConfig(
+        name="point",
+        file_paths=["point.nc"],
+        variables=[config.DataVariableConfig(file="point", model="point")],
+        kind="point",
+        format="point_nc",
+    )
+    stream.validate()
+    assert stream.mapalgo == "passthrough"
+    assert stream.to_dict()["mapalgo"] == "passthrough"
+    assert "meshfile" not in stream.to_dict()
+
+    cfg = config.CeceConfig()
+    cfg.add_data_stream("point", "point.nc", kind="point", format="point_nc")
+    assert cfg.to_dict()["cece_data"]["streams"][0]["mapalgo"] == "passthrough"
+    cfg.add_data_stream(
+        "point2", "point.nc", kind="point", format="point_nc", mapalgo="passthrough"
+    )
+    assert cfg.cece_data["streams"][1].mapalgo == "passthrough"
+
+    stream.mapalgo = "consd"
+    with pytest.raises(
+        ValueError, match="mapalgo must be passthrough on point streams"
+    ):
+        stream.to_dict()
+
+
+def test_stream_rejects_invalid_kind():
+    stream = config.DataStreamConfig(
+        name="stream",
+        file_paths=["stream.nc"],
+        variables=[config.DataVariableConfig(file="field", model="field")],
+        kind="raster",
+    )
+
+    with pytest.raises(ValueError, match="Invalid kind: raster"):
+        stream.validate()
+
+
+def test_point_stream_rejects_invalid_format():
+    with pytest.raises(ValueError, match="Invalid format for point stream: bad_format"):
+        config.CeceConfig.from_dict({
+            "cece_data": {
+                "streams": [
+                    {
+                        "name": "volcano",
+                        "file": "volc.nc",
+                        "kind": "point",
+                        "format": "bad_format",
+                    }
+                ]
+            }
+        })
+
+
+def test_point_stream_rejects_mapalgo_meshfile_use_local_time():
+    base_stream = {
+        "name": "volcano",
+        "file": "volc.nc",
+        "kind": "point",
+        "format": "point_nc",
+    }
+
+    with pytest.raises(
+        ValueError, match="mapalgo must be passthrough on point streams"
+    ):
+        config.CeceConfig.from_dict({
+            "cece_data": {"streams": [{**base_stream, "mapalgo": "consd"}]}
+        })
+
+    with pytest.raises(ValueError, match="meshfile is not permitted on point streams"):
+        config.CeceConfig.from_dict({
+            "cece_data": {"streams": [{**base_stream, "meshfile": "mesh.nc"}]}
+        })
+
+    with pytest.raises(
+        ValueError, match="use_local_time is not supported on point streams"
+    ):
+        config.CeceConfig.from_dict({
+            "cece_data": {"streams": [{**base_stream, "use_local_time": True}]}
+        })
+
+
+def test_point_stream_accepts_empty_meshfile():
+    source = {
+        "name": "point",
+        "file": "point.nc",
+        "kind": "point",
+        "format": "point_nc",
+        "meshfile": "",
+    }
+    stream = config.DataStreamConfig.from_dict(source)
+    assert "meshfile" not in stream.to_dict()
+    cfg = config.CeceConfig()
+    cfg.add_data_stream(
+        "point", "point.nc", kind="point", format="point_nc", meshfile=""
+    )
+    assert "meshfile" not in cfg.to_dict()["cece_data"]["streams"][0]
+
+
+def test_point_stream_rejects_null_meshfile():
+    with pytest.raises(ValueError, match="meshfile"):
+        config.DataStreamConfig.from_dict({
+            "name": "point",
+            "file": "point.nc",
+            "kind": "point",
+            "format": "point_nc",
+            "meshfile": None,
+        })
+
+
+def test_direct_point_stream_rejects_meshfile():
+    stream = config.DataStreamConfig(
+        name="point",
+        file_paths=["point.nc"],
+        variables=[config.DataVariableConfig(file="point", model="point")],
+        kind="point",
+        format="point_nc",
+        meshfile="mesh.nc",
+    )
+    with pytest.raises(ValueError, match="meshfile is not permitted on point streams"):
+        stream.validate()
+    with pytest.raises(ValueError, match="meshfile is not permitted on point streams"):
+        stream.to_dict()
+
+
+def test_grid_stream_rejects_format():
+    with pytest.raises(ValueError, match="format is not permitted on grid streams"):
+        config.CeceConfig.from_dict({
+            "cece_data": {
+                "streams": [
+                    {
+                        "name": "grid_stream",
+                        "file": "grid.nc",
+                        "kind": "grid",
+                        "format": "point_nc",
+                    }
+                ]
+            }
+        })
+
+
+def test_add_data_stream_point_rejects_explicit_mapalgo():
+    cfg = config.CeceConfig()
+    with pytest.raises(
+        ValueError, match="mapalgo must be passthrough on point streams"
+    ):
+        cfg.add_data_stream(
+            "v", "v.nc", kind="point", format="point_nc", mapalgo="bilinear"
+        )
+
+
+@pytest.mark.parametrize("mapalgo", ["", "consd", 123])
+def test_point_stream_rejects_invalid_mapalgo(mapalgo):
+    with pytest.raises(ValueError, match="mapalgo"):
+        config.DataStreamConfig.from_dict({
+            "name": "point",
+            "file": "point.nc",
+            "kind": "point",
+            "format": "point_nc",
+            "mapalgo": mapalgo,
         })

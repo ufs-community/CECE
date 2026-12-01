@@ -176,6 +176,10 @@ void SeaSaltGeos12Scheme::Initialize(const conf::Value& config, CeceDiagnosticMa
         throw std::invalid_argument("SeaSaltGeos12Scheme: aerosol dataset '" + dataset + "' selected no aerosol bins");
     }
 
+    for (const auto& name : species_names_) {
+        ResolveDiagnostic("seasalt_effective_radius_" + name, "um", "GEOS-12 sea salt effective dry radius for " + name);
+    }
+
     // Mirror the per-bin properties onto the device for the compute kernel.
     density_d_ = Kokkos::View<double*, Kokkos::DefaultExecutionSpace>("ss_density", num_species_);
     rlow_d_ = Kokkos::View<double*, Kokkos::DefaultExecutionSpace>("ss_rlow", num_species_);
@@ -363,29 +367,15 @@ void SeaSaltGeos12Scheme::Run(CeceImportState& import_state, CeceExportState& ex
         }
     }
 
-    // Static per-bin effective radius diagnostic (decoupled from grid nz).
-    // species_radius_ is fixed after Initialize, so fill the host mirror and sync
-    // H2D once per grid instead of every timestep: skip when the diagnostic is
-    // already populated at the current extents.
-    if (diag_effective_radius_.view_host().data() != nullptr && diag_effective_radius_.extent(0) == static_cast<std::size_t>(nx) &&
-        diag_effective_radius_.extent(1) == static_cast<std::size_t>(ny) && diag_effective_radius_.extent(2) == static_cast<std::size_t>(ns)) {
-        return;
+    for (int n = 0; n < ns; ++n) {
+        const auto index = static_cast<std::size_t>(n);
+        auto radius = ResolveDiagnostic("seasalt_effective_radius_" + species_names_[index], "um",
+                                        "GEOS-12 sea salt effective dry radius for " + species_names_[index]);
+        if (radius.view_host().data() == nullptr) continue;
+        Kokkos::deep_copy(radius.view_host(), species_radius_[index]);
+        radius.modify_host();
+        radius.sync_device();
     }
-    diag_effective_radius_ = ResolveDiagnostic("seasalt_effective_radius", nx, ny, ns, "um", "GEOS-12 sea salt effective dry radius per bin");
-    if (diag_effective_radius_.view_host().data() == nullptr || diag_effective_radius_.extent(0) != static_cast<std::size_t>(nx) ||
-        diag_effective_radius_.extent(1) != static_cast<std::size_t>(ny) || diag_effective_radius_.extent(2) != static_cast<std::size_t>(ns)) {
-        return;
-    }
-    auto d_radius = diag_effective_radius_.view_host();
-    for (int i = 0; i < nx; ++i) {
-        for (int j = 0; j < ny; ++j) {
-            for (int n = 0; n < ns; ++n) {
-                d_radius(i, j, n) = species_radius_[static_cast<std::size_t>(n)];
-            }
-        }
-    }
-    diag_effective_radius_.modify<Kokkos::HostSpace>();
-    diag_effective_radius_.sync<Kokkos::DefaultExecutionSpace>();
 }
 
 }  // namespace cece

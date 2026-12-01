@@ -7,12 +7,12 @@
  * NOTE (Amendment 1, task 8.1): StreamKey was REDEFINED. It no longer returns
  * cfg.input_file_path + "|" + cfg.mapalgo. It now returns
  * HandleKey(cfg) + "|" + cfg.mapalgo, where
- * HandleKey(cfg) = input_file_path + "|" + data_model + "|" + worker_threads +
+ * HandleKey(cfg) = input_file_path + "|" + data_model + "|" + kind + "|" + format + "|" + worker_threads +
  * "|" + staging_buffer_count + "|" + staging_buffer_capacity_bytes + "|" +
  * prefetch_depth (the capacity/depth fields were added with the AMIO
  * lazy-allocation staging-pool fix so the key tracks every field
  * BuildManifestContent consumes). So the full StreamKey concatenation is:
- *   input_file_path + "|" + data_model + "|" +
+ *   input_file_path + "|" + data_model + "|" + kind + "|" + format + "|" +
  *   to_string(amio_worker_threads) + "|" +
  *   to_string(amio_staging_buffer_count) + "|" +
  *   to_string(amio_staging_buffer_capacity_bytes) + "|" +
@@ -23,14 +23,15 @@
  *
  * Properties tested (under the extended key):
  *   - Concatenation: StreamKey(cfg) == input_file_path + "|" + data_model +
+ *     "|" + kind + "|" + format +
  *     "|" + worker_threads + "|" + staging_buffer_count + "|" +
  *     staging_buffer_capacity_bytes + "|" + prefetch_depth + "|" + mapalgo.
- *   - Determinism / equality: two configs matching on the full seven-field key
- *     tuple {input_file_path, data_model, amio_worker_threads,
+ *   - Determinism / equality: two configs matching on the full nine-field key
+ *     tuple {input_file_path, data_model, kind, format, amio_worker_threads,
  *     amio_staging_buffer_count, amio_staging_buffer_capacity_bytes,
  *     amio_prefetch_depth, mapalgo} produce the same key regardless of
  *     any other field.
- *   - Injectivity on the key tuple: two configs differing in any of those seven
+ *   - Injectivity on the key tuple: two configs differing in any of those nine
  *     fields produce different keys.
  *
  * **Validates: Requirements 1.1, 1.2, 1.3, 8.1, 9.4** (under the Amendment 1
@@ -44,6 +45,7 @@
 #include <string>
 
 #include "cece/cece_driver_facade.hpp"
+#include "stream_config_generator.hpp"
 
 namespace cece {
 
@@ -62,47 +64,14 @@ struct StreamKeyTestAccess {
     }
 };
 
-namespace {
-
-// Generate an arbitrary StreamConfig. Every field is populated with arbitrary
-// (but constrained-to-sane) values so the tests exercise the key derivation
-// against noise in the non-key fields. input_file_path and mapalgo are drawn
-// from a broad space (including empty strings and characters such as '|' and
-// path separators) to stress the concatenation formula.
-rc::Gen<StreamConfig> genStreamConfig() {
-    return rc::gen::apply(
-        [](std::string input_file_path, std::string input_var_name, std::string mapalgo, std::string cadence, std::string tintalgo,
-           std::string data_model, bool data_model_explicit, int amio_worker_threads, int amio_staging_buffer_count,
-           int amio_staging_buffer_capacity_bytes, int amio_prefetch_depth) {
-            StreamConfig cfg;
-            cfg.input_file_path = std::move(input_file_path);
-            cfg.input_var_name = std::move(input_var_name);
-            cfg.mapalgo = std::move(mapalgo);
-            cfg.cadence = std::move(cadence);
-            cfg.tintalgo = std::move(tintalgo);
-            cfg.data_model = std::move(data_model);
-            cfg.data_model_explicit = data_model_explicit;
-            cfg.amio_worker_threads = amio_worker_threads;
-            cfg.amio_staging_buffer_count = amio_staging_buffer_count;
-            cfg.amio_staging_buffer_capacity_bytes = amio_staging_buffer_capacity_bytes;
-            cfg.amio_prefetch_depth = amio_prefetch_depth;
-            return cfg;
-        },
-        rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(),
-        rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<bool>(), rc::gen::inRange(1, 65),
-        rc::gen::inRange(1, 65), rc::gen::inRange(1, 65), rc::gen::inRange(1, 65));
-}
-
-}  // namespace
-
 // ============================================================================
 // Property 1a: Concatenation correctness (Amendment 1 extended key)
 // Feature: regrid-per-stream, Property 1: StreamKey concatenation correctness
 // **Validates: Requirements 1.1, 9.4**
 //
-// For any StreamConfig, StreamKey(cfg) equals exactly the seven-field
+// For any StreamConfig, StreamKey(cfg) equals exactly the nine-field
 // concatenation HandleKey(cfg) + "|" + cfg.mapalgo, i.e.
-//   input_file_path + "|" + data_model + "|" + to_string(worker_threads) +
+//   input_file_path + "|" + data_model + "|" + kind + "|" + format + "|" + to_string(worker_threads) +
 //   "|" + to_string(staging_buffer_count) + "|"
 //   + to_string(staging_buffer_capacity_bytes) + "|"
 //   + to_string(prefetch_depth) + "|" + mapalgo.
@@ -110,10 +79,13 @@ rc::Gen<StreamConfig> genStreamConfig() {
 // ============================================================================
 RC_GTEST_PROP(StreamKeyProperty, Property1_Concatenation, ()) {
     const StreamConfig cfg = *genStreamConfig();
-    const std::string expected = cfg.input_file_path + "|" + cfg.data_model + "|" + std::to_string(cfg.amio_worker_threads) + "|" +
-                                 std::to_string(cfg.amio_staging_buffer_count) + "|" + std::to_string(cfg.amio_staging_buffer_capacity_bytes) + "|" +
-                                 std::to_string(cfg.amio_prefetch_depth) + "|" + cfg.mapalgo;
-    RC_ASSERT(StreamKeyTestAccess::Key(cfg) == expected);
+    const std::string expected = cfg.input_file_path + "|" + cfg.data_model + "|" + cfg.kind + "|" + cfg.format + "|" +
+                                 std::to_string(cfg.amio_worker_threads) + "|" + std::to_string(cfg.amio_staging_buffer_count) + "|" +
+                                 std::to_string(cfg.amio_staging_buffer_capacity_bytes) + "|" + std::to_string(cfg.amio_prefetch_depth) + "|" +
+                                 cfg.mapalgo + "|" + cfg.input_gridspec_file;
+    const std::string expected_with_geometry = expected + "|" + cfg.source_geometry.longitude_variable + "|" + cfg.source_geometry.latitude_variable +
+                                               "|" + std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));
+    RC_ASSERT(StreamKeyTestAccess::Key(cfg) == expected_with_geometry);
 }
 
 // ============================================================================
@@ -121,10 +93,10 @@ RC_GTEST_PROP(StreamKeyProperty, Property1_Concatenation, ()) {
 // Feature: regrid-per-stream, Property 1: StreamKey concatenation correctness
 // **Validates: Requirements 1.2, 8.1**
 //
-// Under the Amendment 1 extended key, StreamKey depends on the seven-field
-// tuple {input_file_path, data_model, amio_worker_threads,
+// Under the Amendment 1 extended key, StreamKey depends on the nine-field
+// tuple {input_file_path, data_model, kind, format, amio_worker_threads,
 // amio_staging_buffer_count, amio_staging_buffer_capacity_bytes,
-// amio_prefetch_depth, mapalgo}. Two configs matching on ALL seven
+// amio_prefetch_depth, mapalgo}. Two configs matching on ALL nine
 // produce the same key, regardless of any other field.
 // ============================================================================
 RC_GTEST_PROP(StreamKeyProperty, Property1_EqualWhenPathAndAlgoMatch, ()) {
@@ -133,7 +105,10 @@ RC_GTEST_PROP(StreamKeyProperty, Property1_EqualWhenPathAndAlgoMatch, ()) {
     // b copies a's full key tuple but varies everything else arbitrarily.
     StreamConfig b = *genStreamConfig();
     b.input_file_path = a.input_file_path;
+    b.input_gridspec_file = a.input_gridspec_file;
     b.data_model = a.data_model;
+    b.kind = a.kind;
+    b.format = a.format;
     b.amio_worker_threads = a.amio_worker_threads;
     b.amio_staging_buffer_count = a.amio_staging_buffer_count;
     b.amio_staging_buffer_capacity_bytes = a.amio_staging_buffer_capacity_bytes;
@@ -161,8 +136,8 @@ RC_GTEST_PROP(StreamKeyProperty, Property1_DeterministicOnIdenticalConfig, ()) {
 // Feature: regrid-per-stream, Property 1: StreamKey concatenation correctness
 // **Validates: Requirements 1.3, 9.4**
 //
-// Under the Amendment 1 extended key, two configs differing in ANY of the seven
-// key-tuple fields {input_file_path, data_model, amio_worker_threads,
+// Under the Amendment 1 extended key, two configs differing in ANY of the nine
+// key-tuple fields {input_file_path, data_model, kind, format, amio_worker_threads,
 // amio_staging_buffer_count, amio_staging_buffer_capacity_bytes,
 // amio_prefetch_depth, mapalgo} produce different keys. Because "|"
 // cannot appear in the string key fields here (we guard with RC_PRE that none
@@ -178,14 +153,18 @@ RC_GTEST_PROP(StreamKeyProperty, Property1_UnequalWhenPathOrAlgoDiffers, ()) {
     // Discard cases where a string key field contains the reserved separator.
     RC_PRE(a.input_file_path.find('|') == std::string::npos);
     RC_PRE(a.data_model.find('|') == std::string::npos);
+    RC_PRE(a.kind.find('|') == std::string::npos);
+    RC_PRE(a.format.find('|') == std::string::npos);
     RC_PRE(a.mapalgo.find('|') == std::string::npos);
     RC_PRE(b.input_file_path.find('|') == std::string::npos);
     RC_PRE(b.data_model.find('|') == std::string::npos);
+    RC_PRE(b.kind.find('|') == std::string::npos);
+    RC_PRE(b.format.find('|') == std::string::npos);
     RC_PRE(b.mapalgo.find('|') == std::string::npos);
 
-    // Only meaningful when the seven-field key tuple actually differs.
-    RC_PRE(a.input_file_path != b.input_file_path || a.data_model != b.data_model || a.amio_worker_threads != b.amio_worker_threads ||
-           a.amio_staging_buffer_count != b.amio_staging_buffer_count ||
+    // Only meaningful when the key tuple actually differs.
+    RC_PRE(a.input_file_path != b.input_file_path || a.data_model != b.data_model || a.kind != b.kind || a.format != b.format ||
+           a.amio_worker_threads != b.amio_worker_threads || a.amio_staging_buffer_count != b.amio_staging_buffer_count ||
            a.amio_staging_buffer_capacity_bytes != b.amio_staging_buffer_capacity_bytes || a.amio_prefetch_depth != b.amio_prefetch_depth ||
            a.mapalgo != b.mapalgo);
 

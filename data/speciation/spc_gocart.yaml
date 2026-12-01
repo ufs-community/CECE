@@ -1,13 +1,16 @@
-# GOCART Species Definition (MICM/OpenAtmos format)
-#
-# Mechanism file: the GOCART 5 aerosol size bins.  Aerosol
-# bins carry size-bin properties (density and dry-radius bounds).
-# This single file serves the GOCART aerosol schemes (GEOS-12 sea salt).
-#
-# References:
-#   - GOCART sea salt size bins
+# GOCART biogenic precursors requested for NOAA UFS GCAFS version 1.
+# Molecular weights use the MICM/OpenAtmos kg/mol convention.
+# LIMO, MTPA, and MTPO use the C10H16 monoterpene molecular weight.
 name: GOCART
 species:
+  - name: ISOP
+    molecular weight [kg mol-1]: 0.06812
+  - name: LIMO
+    molecular weight [kg mol-1]: 0.13623
+  - name: MTPA
+    molecular weight [kg mol-1]: 0.13623
+  - name: MTPO
+    molecular weight [kg mol-1]: 0.13623
   # --- GOCART sea salt aerosol size bins (5 dry-radius bins) ---
   - name: seas1
     molecular weight [kg mol-1]: 0.05844

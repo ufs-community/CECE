@@ -153,25 +153,14 @@ def initialize(config: str | dict | CeceConfig) -> None:
     if not _cece_core.is_kokkos_initialized():
         _cece_core.initialize_kokkos()
 
-    # Load and validate configuration
-    config_obj = _load_config(config)
-    validation = config_obj.validate()
-    if not validation.is_valid:
-        raise CeceConfigError(f"Configuration validation failed:\n{validation}")
-
-    # Create C++ CeceConfig via pybind11
-    # If config is a file path, use ParseConfig directly
-    if isinstance(config, str):
-        path = Path(config)
-        if path.exists() and path.is_file():
-            try:
-                _cpp_config = _cece_core.ParseConfig(str(path))
-            except (RuntimeError, ValueError) as e:
-                raise CeceConfigError(f"Failed to parse config file: {e}")
-        else:
-            # YAML string — serialize to temp file or build config from dict
-            _cpp_config = _build_cpp_config(config_obj)
+    if isinstance(config, str) and (path := Path(config)).exists() and path.is_file():
+        _cpp_config = _cece_core.ParseConfig(str(path))
     else:
+        # Load and validate configuration
+        config_obj = _load_config(config)
+        validation = config_obj.validate()
+        if not validation.is_valid:
+            raise CeceConfigError(f"Configuration validation failed:\n{validation}")
         _cpp_config = _build_cpp_config(config_obj)
 
     _initialized = True
@@ -497,13 +486,12 @@ def get_diagnostics() -> dict:
     Returns
     -------
     dict
-        Dictionary containing diagnostic information such as timing data
-        and performance counters. Currently returns an empty dict as
-        diagnostics are not yet exposed via pybind11.
+        Dictionary with ``timings`` and ``memory`` mappings keyed by component
+        name. Timing records contain total, average, minimum, and maximum
+        milliseconds plus call count. Memory records contain current and peak
+        bytes. Either mapping may be empty when no values have been recorded.
     """
-    # pybind11 module does not expose a diagnostics endpoint yet;
-    # return empty dict as a safe default.
-    return {}
+    return _cece_core.get_diagnostics()
 
 
 def reset_diagnostics() -> None:
@@ -512,9 +500,8 @@ def reset_diagnostics() -> None:
 
     Notes
     -----
-    Currently a no-op as diagnostics are not yet exposed via pybind11.
     """
-    # No-op: diagnostics are not yet exposed via pybind11.
+    _cece_core.reset_diagnostics()
 
 
 def get_last_error() -> str | None:

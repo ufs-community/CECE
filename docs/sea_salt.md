@@ -60,8 +60,8 @@ One field per named size bin, plus column totals.
 | `seasalt_mass_total` | kg/m²/s | Sum of per-bin mass emissions |
 | `seasalt_number_total` | #/m²/s | Sum of per-bin number emissions |
 
-The static per-bin effective dry radius is exposed as the
-`seasalt_effective_radius` diagnostic.
+The static effective dry radius for each bin is exposed as the
+`seasalt_effective_radius_<bin>` diagnostic.
 
 ## Algorithm
 
