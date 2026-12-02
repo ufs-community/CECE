@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
-project(CECE LANGUAGES CXX C)
+project(
+  CECE
+  LANGUAGES CXX C
+  DESCRIPTION "High-performance emissions compute component for Earth System Models"
+  HOMEPAGE_URL "https://ufs-community.github.io/CECE/"
+)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
