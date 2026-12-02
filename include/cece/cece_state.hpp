@@ -11,6 +11,9 @@
 #include <unordered_map>
 
 #include "cece/cece_compute.hpp"
+#include "cece/cece_logger.hpp"
+
+using namespace std::literals::string_literals;
 
 namespace cece {
 
@@ -41,7 +44,7 @@ struct CeceExportState {
  */
 class CeceStateResolver : public FieldResolver {
     const CeceImportState& import_state;
-    const CeceExportState& export_state;
+    CeceExportState& export_state;
     const std::unordered_map<std::string, std::string>& met_mapping;
     const std::unordered_map<std::string, std::string>& sf_mapping;
     const std::unordered_map<std::string, std::string>& mask_mapping;
@@ -68,7 +71,7 @@ class CeceStateResolver : public FieldResolver {
     }
 
    public:
-    CeceStateResolver(const CeceImportState& imp, const CeceExportState& exp, const std::unordered_map<std::string, std::string>& met_map,
+    CeceStateResolver(const CeceImportState& imp, CeceExportState& exp, const std::unordered_map<std::string, std::string>& met_map,
                       const std::unordered_map<std::string, std::string>& sf_map = EmptyMap(),
                       const std::unordered_map<std::string, std::string>& mask_map = EmptyMap())
         : import_state(imp), export_state(exp), met_mapping(met_map), sf_mapping(sf_map), mask_mapping(mask_map) {}
@@ -86,15 +89,17 @@ class CeceStateResolver : public FieldResolver {
             // Handle 2D fields in a 3D context
             if (view.extent(2) == 1 && nz > 1) {
                 if (view.extent(0) != static_cast<size_t>(nx) || view.extent(1) != static_cast<size_t>(ny)) {
-                    std::cerr << "CECE_Resolver Error: 2D Dimension mismatch for import " << resolve_name << ". Expected " << nx << "x" << ny
-                              << ", got " << view.extent(0) << "x" << view.extent(1) << "\n";
+                    CECE_LOG_ERROR("CECE_Resolver Error: 2D Dimension mismatch for import "s + resolve_name + ". Expected "s + std::to_string(nx) +
+                                   "x" + std::to_string(ny) + ", got "s + std::to_string(view.extent(0)) + "x"s + std::to_string(view.extent(1)) +
+                                   "\n"s);
                     return {};
                 }
                 return view;
             }
             if (view.extent(0) != static_cast<size_t>(nx) || view.extent(1) != static_cast<size_t>(ny) || view.extent(2) != static_cast<size_t>(nz)) {
-                std::cerr << "CECE_Resolver Error: Dimension mismatch for import " << resolve_name << ". Expected " << nx << "x" << ny << "x" << nz
-                          << ", got " << view.extent(0) << "x" << view.extent(1) << "x" << view.extent(2) << "\n";
+                CECE_LOG_ERROR("CECE_Resolver Error: Dimension mismatch for import "s + resolve_name + ". Expected "s + std::to_string(nx) + "x"s +
+                               std::to_string(ny) + "x" + std::to_string(nz) + ", got "s + std::to_string(view.extent(0)) + "x"s +
+                               std::to_string(view.extent(1)) + "x"s + std::to_string(view.extent(2)) + "\n"s);
                 return {};
             }
             return view;
@@ -107,8 +112,9 @@ class CeceStateResolver : public FieldResolver {
         if (it != export_state.fields.end()) {
             auto view = it->second.view_host();
             if (view.extent(0) != static_cast<size_t>(nx) || view.extent(1) != static_cast<size_t>(ny) || view.extent(2) != static_cast<size_t>(nz)) {
-                std::cerr << "CECE_Resolver Error: Dimension mismatch for export " << name << ". Expected " << nx << "x" << ny << "x" << nz
-                          << ", got " << view.extent(0) << "x" << view.extent(1) << "x" << view.extent(2) << "\n";
+                CECE_LOG_ERROR("CECE_Resolver Error: Dimension mismatch for export "s + name + ". Expected "s + std::to_string(nx) + "x"s +
+                               std::to_string(ny) + "x" + std::to_string(nz) + ", got "s + std::to_string(view.extent(0)) + "x"s +
+                               std::to_string(view.extent(1)) + "x"s + std::to_string(view.extent(2)) + "\n"s);
                 return {};
             }
             return view;
@@ -130,15 +136,17 @@ class CeceStateResolver : public FieldResolver {
             // Handle 2D fields in a 3D context
             if (view.extent(2) == 1 && nz > 1) {
                 if (view.extent(0) != static_cast<size_t>(nx) || view.extent(1) != static_cast<size_t>(ny)) {
-                    std::cerr << "CECE_Resolver Error: 2D Dimension mismatch for import " << resolve_name << " (device). Expected " << nx << "x" << ny
-                              << ", got " << view.extent(0) << "x" << view.extent(1) << "\n";
+                    CECE_LOG_ERROR("CECE_Resolver Error: 2D Dimension mismatch for import "s + resolve_name + " (device). Expected "s +
+                                   std::to_string(nx) + "x" + std::to_string(ny) + ", got "s + std::to_string(view.extent(0)) + "x"s +
+                                   std::to_string(view.extent(1)) + "\n");
                     return {};
                 }
                 return view;
             }
             if (view.extent(0) != static_cast<size_t>(nx) || view.extent(1) != static_cast<size_t>(ny) || view.extent(2) != static_cast<size_t>(nz)) {
-                std::cerr << "CECE_Resolver Error: Dimension mismatch for import " << resolve_name << " (device). Expected " << nx << "x" << ny << "x"
-                          << nz << ", got " << view.extent(0) << "x" << view.extent(1) << "x" << view.extent(2) << "\n";
+                CECE_LOG_ERROR("CECE_Resolver Error: Dimension mismatch for import "s + resolve_name + " (device). Expected "s + std::to_string(nx) +
+                               "x"s + std::to_string(ny) + "x" + std::to_string(nz) + ", got "s + std::to_string(view.extent(0)) + "x"s +
+                               std::to_string(view.extent(1)) + "x"s + std::to_string(view.extent(2)) + "\n");
                 return {};
             }
             return view;
@@ -152,8 +160,9 @@ class CeceStateResolver : public FieldResolver {
         if (it != export_state.fields.end()) {
             auto view = it->second.view_device();
             if (view.extent(0) != static_cast<size_t>(nx) || view.extent(1) != static_cast<size_t>(ny) || view.extent(2) != static_cast<size_t>(nz)) {
-                std::cerr << "CECE_Resolver Error: Dimension mismatch for export " << name << " (device). Expected " << nx << "x" << ny << "x" << nz
-                          << ", got " << view.extent(0) << "x" << view.extent(1) << "x" << view.extent(2) << "\n";
+                CECE_LOG_ERROR("CECE_Resolver Error: Dimension mismatch for export "s + name + " (device). Expected "s + std::to_string(nx) + "x"s +
+                               std::to_string(ny) + "x" + std::to_string(nz) + ", got "s + std::to_string(view.extent(0)) + "x"s +
+                               std::to_string(view.extent(1)) + "x"s + std::to_string(view.extent(2)) + "\n"s);
                 return {};
             }
             return view;
@@ -162,9 +171,8 @@ class CeceStateResolver : public FieldResolver {
     }
 
     void MarkModified(const std::string& name) override {
-        auto& fields_rw = const_cast<std::unordered_map<std::string, DualView3D>&>(export_state.fields);
-        auto it = fields_rw.find(name);
-        if (it != fields_rw.end()) {
+        auto it = export_state.fields.find(name);
+        if (it != export_state.fields.end()) {
             it->second.modify_device();
         }
     }
