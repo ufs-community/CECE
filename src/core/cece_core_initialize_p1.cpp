@@ -294,7 +294,7 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
         internal_data->stacking_engine = std::make_unique<cece::StackingEngine>(config);
         CECE_LOG_INFO("INFO: StackingEngine initialized successfully");
     } catch (const std::exception& e) {
-        CECE_LOG_ERROR("ERROR: Failed to initialize StackingEngine: "s + e.what() + ""s);
+        CECE_LOG_ERROR("ERROR: Failed to initialize StackingEngine: "s + e.what());
         if (rc != nullptr) {
             *rc = -1;
         }

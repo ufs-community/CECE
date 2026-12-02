@@ -309,7 +309,6 @@ void CeceDriverOrchestrator::ResolveStreamConfigsFromConfig(const CeceConfig& co
             }
             CECE_LOG_WARNING("[DRIVER] cece_data stream '" + stream_name + "' has no variables; mapping file variable '" + stream_name +
                              "' to model field '" + stream_name + "'. Add an explicit 'variables' entry to silence this warning.");
-            // TODO: Work out if emplace actually does anything called like this
             out_configs.emplace(stream_name, BuildStreamConfig(stream, stream_name, stream_name, amio_worker_threads, amio_staging_buffer_count,
                                                                amio_staging_buffer_capacity_bytes, amio_prefetch_depth));
             continue;
@@ -609,7 +608,7 @@ CeceDriverOrchestrator::CeceDriverOrchestrator(const CeceInternalData& cece_inte
     // Compute this rank's destination latitude band once from ny_ and comm_c_.
     // This is the single source of truth for the band geometry, replacing the
     // inline band_start j0/j1 computations. Recomputed wherever comm_c_ is
-    // reassigned (Req 1.1, 1.2, 1.5).
+    // reassigned.
     band_ = BandDecomposition::compute(ny_, comm_c_);
 
     config_ = cece_internal.config;

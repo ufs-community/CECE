@@ -15,7 +15,7 @@ void CeceIO::Initialize(const CeceConfig& config, int nx, int ny, int nz) {
     const std::vector<CeceDataStreamConfig>& streams = config.cece_data.streams;
     for (std::size_t si = 0; si < streams.size(); ++si) {
         const CeceDataStreamConfig stream = streams[si];
-        if (stream.source == "earthaccess") {
+        if (stream.source == EARTHACCESS_SOURCE) {
             continue;
         }
         const std::vector<CeceDataVariableConfig>& variables = stream.variables;

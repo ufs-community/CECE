@@ -212,12 +212,12 @@ CeceConfig ParseConfigFromValue(const conf::Value root) {
             conf::Value node = streams[i];
             CeceDataStreamConfig stream;
             stream.name = string_or(node, "name");
-            if (string_or(node, "source") == "earthaccess") {
+            if (string_or(node, "source") == EARTHACCESS_SOURCE) {
                 if (node["use_local_time"].bool_or(false)) {
                     throw std::invalid_argument("cece_data.streams[" + std::to_string(i) +
                                                 "]: use_local_time is not supported for earthaccess streams.");
                 }
-                stream.source = "earthaccess";
+                stream.source = EARTHACCESS_SOURCE;
                 config.cece_data.streams.push_back(std::move(stream));
                 continue;
             }

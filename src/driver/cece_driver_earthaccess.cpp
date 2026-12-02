@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "cece/cece_config.hpp"
 #include "cece/cece_driver_facade.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_mpi_env.hpp"
@@ -99,7 +100,7 @@ fs::path resolve_earthaccess_helper(const CeceConfig& config, fs::path config_pa
 /** Return whether the config includes any streams handled by EarthAccess. */
 bool CeceDriverOrchestrator::HasEarthAccessStreams(const CeceConfig& config) {
     for (const auto& stream : config.cece_data.streams) {
-        if (stream.source == "earthaccess") {
+        if (stream.source == EARTHACCESS_SOURCE) {
             return true;
         }
     }

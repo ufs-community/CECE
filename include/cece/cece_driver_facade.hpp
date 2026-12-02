@@ -512,6 +512,21 @@ class CeceDriverOrchestrator {
 }  // namespace cece
 
 extern "C" {
+/** @brief Create the CECE driver
+ *
+ * @param[in] data_ptr The data pointer allocated by cece_core_initialize_p1
+ * @param[in] yaml_path The path to the configuration file: used as
+ *     a backup for finding the earthaccess helper script
+ * @param[in] path_len The length of yaml_path
+ * @param[in] nx,ny,nz The dimensions of the grid
+ * @param[in] lon_coords The longitude coordinates for the grid
+ * @param[in] lon_len The number of longitudes used to describe the grid
+ * @param[in] lat_coords The latitude coordinates for the grid
+ * @param[in] lat_len The number of latitudes used to describe the grid
+ * @param[in] mpi_comm_f The Fortran MPI Communicator descriptor
+ * @param[out] driver_ptr_out The newly-allocated pointer to the driver: destroy with cece_driver_destroy
+ * @param[out] rc The return code (0 for success, other values for failure?)
+ */
 void cece_driver_create(void* data_ptr, const char* yaml_path, int path_len, int nx, int ny, int nz, const double* lon_coords, int lon_len,
                         const double* lat_coords, int lat_len, int mpi_comm_f, void** driver_ptr_out, int* rc);
 

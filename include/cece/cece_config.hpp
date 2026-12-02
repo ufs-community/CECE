@@ -25,6 +25,8 @@ namespace fs = std::filesystem;
 
 namespace cece {
 
+const char* const EARTHACCESS_SOURCE = "earthaccess";
+
 /**
  * @enum SchemeLanguage
  * @brief Implementation language for a physics scheme.

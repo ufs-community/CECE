@@ -28,12 +28,7 @@ extern std::unique_ptr<cece::CeceStandaloneWriter> g_standalone_writer;
 
 namespace cece::test {
 
-class CeceUtilsTest : public ::testing::Test {
-   protected:
-    // Kokkos and MPI are managed by the shared cece_test_main environment
-};
-
-TEST_F(CeceUtilsTest, WrapESMCFieldUpdatesRawData) {
+TEST(CeceUtilsTest, WrapESMCFieldUpdatesRawData) {
     const int nx = 10;
     const int ny = 5;
     const int nz = 2;
@@ -64,7 +59,7 @@ TEST_F(CeceUtilsTest, WrapESMCFieldUpdatesRawData) {
     EXPECT_DOUBLE_EQ(view(2, 3, 1), 42.0);
 }
 
-TEST_F(CeceUtilsTest, Hemco4x5CoordinatesAreTheSameOrderedGrid) {
+TEST(CeceUtilsTest, Hemco4x5CoordinatesAreTheSameOrderedGrid) {
     constexpr int nx = 72;
     constexpr int ny = 46;
 
@@ -100,7 +95,7 @@ TEST_F(CeceUtilsTest, Hemco4x5CoordinatesAreTheSameOrderedGrid) {
     EXPECT_FALSE(io::same_spherical_grid_coordinates(nx, ny, lons, shifted_lats, lons, lats));
 }
 
-TEST_F(CeceUtilsTest, IdentityRegridPlanCopiesTheOwnedRowsExactly) {
+TEST(CeceUtilsTest, IdentityRegridPlanCopiesTheOwnedRowsExactly) {
     io::RegridPlan plan;
     plan.file_nx = 3;
     plan.file_ny = 4;
@@ -123,7 +118,7 @@ TEST_F(CeceUtilsTest, IdentityRegridPlanCopiesTheOwnedRowsExactly) {
     EXPECT_EQ(destination, source);
 }
 
-TEST_F(CeceUtilsTest, IdentityRegridPlanRejectsDimensionsDifferentFromVerifiedGrid) {
+TEST(CeceUtilsTest, IdentityRegridPlanRejectsDimensionsDifferentFromVerifiedGrid) {
     io::RegridPlan plan;
     plan.file_nx = 3;
     plan.file_ny = 4;
@@ -137,7 +132,7 @@ TEST_F(CeceUtilsTest, IdentityRegridPlanRejectsDimensionsDifferentFromVerifiedGr
     EXPECT_FALSE(io::apply_regrid_plan(plan, 0, false, source.data(), 2, 4, 3, destination));
 }
 
-TEST_F(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
+TEST(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
     constexpr int nx = 72;
     constexpr int ny = 46;
     const std::string test_dir = "test_output_dir_hemco_coords_" + std::to_string(getpid());
@@ -195,7 +190,7 @@ TEST_F(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
     }
 }
 
-TEST_F(CeceUtilsTest, StandaloneWriterDuplicateCoordsDetection) {
+TEST(CeceUtilsTest, StandaloneWriterDuplicateCoordsDetection) {
     std::string test_dir = "test_output_dir_" + std::to_string(getpid());
     CeceOutputConfig config;
     config.enabled = true;
@@ -230,7 +225,7 @@ TEST_F(CeceUtilsTest, StandaloneWriterDuplicateCoordsDetection) {
     }
 }
 
-TEST_F(CeceUtilsTest, StandaloneWriterCustomCommunicator) {
+TEST(CeceUtilsTest, StandaloneWriterCustomCommunicator) {
     std::string test_dir = "test_output_dir_comm_" + std::to_string(getpid());
     CeceOutputConfig config;
     config.enabled = true;
@@ -255,7 +250,7 @@ TEST_F(CeceUtilsTest, StandaloneWriterCustomCommunicator) {
     }
 }
 
-TEST_F(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
+TEST(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
     std::string test_dir = "test_output_dir_fields_" + std::to_string(getpid());
     CeceOutputConfig config;
     config.enabled = true;
@@ -302,7 +297,7 @@ TEST_F(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
     }
 }
 
-TEST_F(CeceUtilsTest, CoreWriteStepSkipsInitialStep) {
+TEST(CeceUtilsTest, CoreWriteStepSkipsInitialStep) {
     std::string test_dir = "test_output_dir_core_write_" + std::to_string(getpid());
 
     // Create internal data and configure output
@@ -402,7 +397,7 @@ static std::string find_grid_file(const std::string& filename) {
     return filename;
 }
 
-TEST_F(CeceUtilsTest, BuildAxisMeshFV3GridSpec) {
+TEST(CeceUtilsTest, BuildAxisMeshFV3GridSpec) {
     std::string spec_file = find_grid_file("C96_grid_spec.tile1.nc");
     ASSERT_TRUE(std::filesystem::exists(spec_file)) << "Missing test file: " << spec_file;
 
@@ -418,7 +413,7 @@ TEST_F(CeceUtilsTest, BuildAxisMeshFV3GridSpec) {
     EXPECT_EQ(node_coords.extent(1), static_cast<size_t>(2));
 }
 
-TEST_F(CeceUtilsTest, BuildAxisMeshFV3NativeGrid) {
+TEST(CeceUtilsTest, BuildAxisMeshFV3NativeGrid) {
     std::string grid_file = find_grid_file("C96_grid.tile1.nc");
     ASSERT_TRUE(std::filesystem::exists(grid_file)) << "Missing test file: " << grid_file;
 
@@ -434,7 +429,7 @@ TEST_F(CeceUtilsTest, BuildAxisMeshFV3NativeGrid) {
     EXPECT_EQ(node_coords.extent(1), static_cast<size_t>(2));
 }
 
-TEST_F(CeceUtilsTest, BuildAxisMeshMPIRankSlicing) {
+TEST(CeceUtilsTest, BuildAxisMeshMPIRankSlicing) {
     std::string spec_file = find_grid_file("C96_grid_spec.tile1.nc");
     ASSERT_TRUE(std::filesystem::exists(spec_file)) << "Missing test file: " << spec_file;
 
@@ -457,7 +452,7 @@ TEST_F(CeceUtilsTest, BuildAxisMeshMPIRankSlicing) {
     EXPECT_NE(coords0(0, 1), coords1(0, 1));
 }
 
-TEST_F(CeceUtilsTest, BuildAxisMeshFastFailOnInvalidGridspec) {
+TEST(CeceUtilsTest, BuildAxisMeshFastFailOnInvalidGridspec) {
     std::vector<double> dummy_lons(96, 0.0);
     std::vector<double> dummy_lats(96, 0.0);
 
@@ -476,7 +471,7 @@ TEST_F(CeceUtilsTest, BuildAxisMeshFastFailOnInvalidGridspec) {
 // odd (2*n + 1) geographic-degree corner lattice of an FV3 supergrid. The
 // supergrid branch must not claim such a file; it should fall through to the
 // unsupported-convention error.
-TEST_F(CeceUtilsTest, BuildAxisMeshRejectsProjectedXyAsSupergrid) {
+TEST(CeceUtilsTest, BuildAxisMeshRejectsProjectedXyAsSupergrid) {
     const std::filesystem::path nc_path = std::filesystem::temp_directory_path() / "cece_projected_xy_tile.nc";
     std::filesystem::remove(nc_path);
 
