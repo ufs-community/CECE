@@ -171,7 +171,6 @@ TEST_F(IngestorTest, CeceIoRejectsEmptyVariableNames) {
         cece::io::CeceIO io;
         cece::CeceConfig config;
         EXPECT_THROW(config = cece::ParseConfig(config_path.string()), std::invalid_argument) << stream;
-        // EXPECT_THROW(io.Initialize(config, 3, 2, 1), std::runtime_error) << stream;
     }
 
     std::error_code ec;
