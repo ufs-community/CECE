@@ -27,7 +27,7 @@ EXTRACT_PACKAGE        = NO
 EXTRACT_STATIC         = YES
 EXTRACT_LOCAL_CLASSES  = YES
 EXTRACT_LOCAL_METHODS  = NO
-EXTRACT_ANON_NSPCECE   = NO
+EXTRACT_ANON_NSPACES   = NO
 
 # Build related options
 CASE_SENSE_FILENAMES   = YES
@@ -214,7 +214,7 @@ GENERATE_BUGLIST       = YES
 MAX_INITIALIZERS       = 30
 SHOW_USED_FILES        = YES
 SHOW_FILES             = YES
-SHOW_NAMESPCECE        = YES
+SHOW_NAMESPACES        = YES
 FILE_VERSION_FILTER    =
 
 # Configuration options related to the alphabetical index
