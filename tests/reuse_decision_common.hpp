@@ -131,7 +131,7 @@ RecordBracket ResolveBracket(const std::string& cadence, const std::string& tint
 // Production's interp-mode flag: needs an upper record only when i1 != i0 and
 // the blend weight is strictly positive. (Tier 2 only ever fires when this is
 // true — a single-record step takes the unchanged Tier-3 single path.)
-bool NeedsUpperRecord(const RecordBracket& b) {
+constexpr bool NeedsUpperRecord(const RecordBracket& b) {
     return (b.i1 != b.i0 && b.weight > 0.0);
 }
 

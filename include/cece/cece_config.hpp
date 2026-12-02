@@ -155,15 +155,18 @@ struct CeceDataStreamConfig {
     std::string name;                               ///< Name of the stream.
     std::vector<std::string> file_paths;            ///< Paths to the NetCDF files.
     std::vector<CeceDataVariableConfig> variables;  ///< Variables to read from this stream.
+    std::string kind = "grid";                      ///< Stream kind (grid, point).
+    std::string format;                             ///< Stream format for point data (e.g. volcano_rc).
     std::string taxmode = "cycle";                  ///< Time axis mode (cycle, extend, etc.).
     std::string tintalgo = "nearest";               ///< Time interpolation algorithm.
-    std::string mapalgo = "consd";                 ///< Spatial mapping algorithm: bilinear, consd, nn, passthrough (skip regridding, same-grid data).
-    int dtlimit = 1500000000;                      ///< Delta time limit in seconds.
-    int yearFirst = 0;                             ///< First year in data; zero selects climatological indexing.
-    int yearLast = 0;                              ///< Last year in data; zero selects climatological indexing.
-    int yearAlign = 0;                             ///< Year to align with model time; zero applies no year shift.
-    int offset = 0;                                ///< Time offset in seconds.
-    std::string meshfile;                          ///< Path to source mesh file.
+    std::string mapalgo = "consd";  ///< Spatial mapping algorithm: bilinear, consd, nn, passthrough (skip regridding, same-grid data); point streams
+                                    ///< resolve to passthrough.
+    int dtlimit = 1500000000;       ///< Delta time limit in seconds.
+    int yearFirst = 0;              ///< First year in data; zero selects climatological indexing.
+    int yearLast = 0;               ///< Last year in data; zero selects climatological indexing.
+    int yearAlign = 0;              ///< Year to align with model time; zero applies no year shift.
+    int offset = 0;                 ///< Time offset in seconds.
+    std::string meshfile;           ///< Path to source mesh file.
     std::string input_gridspec_file;               ///< Optional source grid geometry; independent of driver destination gridspec.
     std::string geometry_reconstruction = "none";  ///< Explicit geometry reconstruction policy.
     std::string lev_dimname = "lev";               ///< Name of vertical dimension.
@@ -196,13 +199,22 @@ inline bool IsCoordinateName(std::string_view name) {
     return std::ranges::find(kCoordinateNames, name) != kCoordinateNames.end();
 }
 
+/// Every variable name the standalone writer manages itself: the four
+/// coordinates plus the bounds and mesh variables it always emits. A
+/// diagnostic may never reuse one — shared by the registry
+/// (registration-time check) and the config parser (selection-time check).
+constexpr std::array<std::string_view, 7> kWriterManagedNames{"lon", "lat", "lev", "time", "lon_bnds", "lat_bnds", "mesh"};
+
+inline bool IsWriterManagedName(std::string_view name) {
+    return std::ranges::find(kWriterManagedNames, name) != kWriterManagedNames.end();
+}
 /** @brief Convert a list of coordinates into a CF coordinate attribute
  *
  * @param coord_names The list of coordinates
  * @return A suitable value for the CF coordinates attribute
  */
 template <typename string_type, size_t N>
-inline std::string cf_coordinates_attribute_from_list(const std::array<string_type, N>& coord_names) {
+static inline std::string cf_coordinates_attribute_from_list(const std::array<string_type, N>& coord_names) {
     std::string result = "";
     if (N > 0) {
         result = coord_names[0];
