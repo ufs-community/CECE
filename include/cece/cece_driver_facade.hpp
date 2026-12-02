@@ -39,8 +39,10 @@ struct StreamConfig {
     std::string input_file_path;      ///< stream["file"]; "" => missing (Req 1.4)
     std::string input_var_name;       ///< resolved file var name (falls back to model name)
     std::string input_gridspec_file;  ///< stream["gridspec_file"]; "" => missing
+    std::string kind = "grid";        ///< stream kind (grid, point)
+    std::string format;               ///< stream format for point data
     cece::io::GeometrySettings source_geometry;
-    std::string mapalgo = "consd";  ///< default matches current AdvanceTime
+    std::string mapalgo = "consd";  ///< default matches current AdvanceTime; Grid default; point streams resolve to passthrough.
     std::string cadence;            ///< "" => series (time-aware default)
     int yearFirst = 0;              ///< 0 = unknown/climatology
     int yearLast = 0;

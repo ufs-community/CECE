@@ -4,6 +4,11 @@
 
 #include <rapidcheck.h>
 
+#include <string>
+#include <utility>
+
+#include "cece/cece_driver_facade.hpp"
+
 namespace cece {
 namespace {
 
@@ -13,7 +18,7 @@ namespace {
 // tintalgo, data_model_explicit) to prove they do NOT affect HandleKey.
 // input_file_path and data_model are drawn from a broad string space; the
 // integer knobs are bounded to sane ranges. The manifest-relevant fields
-// (input_file_path, data_model, amio_worker_threads, amio_staging_buffer_count,
+// (input_file_path, data_model, kind, format, amio_worker_threads, amio_staging_buffer_count,
 // amio_staging_buffer_capacity_bytes, amio_prefetch_depth) and mapalgo are
 // drawn from a broad space to stress the concatenation formulas.
 // input_gridspec_file is also drawn from a broad string space: it participates
@@ -22,8 +27,8 @@ namespace {
 rc::Gen<StreamConfig> genStreamConfig() {
     return rc::gen::apply(
         [](std::string input_file_path, std::string input_var_name, std::string input_gridspec_file, std::string mapalgo, std::string cadence,
-           std::string tintalgo, std::string data_model, bool data_model_explicit, int amio_worker_threads, int amio_staging_buffer_count,
-           int amio_staging_buffer_capacity_bytes, int amio_prefetch_depth) {
+           std::string tintalgo, std::string data_model, std::string kind, std::string format, bool data_model_explicit, int amio_worker_threads,
+           int amio_staging_buffer_count, int amio_staging_buffer_capacity_bytes, int amio_prefetch_depth) {
             StreamConfig cfg;
             cfg.input_file_path = std::move(input_file_path);
             cfg.input_var_name = std::move(input_var_name);
@@ -32,6 +37,8 @@ rc::Gen<StreamConfig> genStreamConfig() {
             cfg.cadence = std::move(cadence);
             cfg.tintalgo = std::move(tintalgo);
             cfg.data_model = std::move(data_model);
+            cfg.kind = std::move(kind);
+            cfg.format = std::move(format);
             cfg.data_model_explicit = data_model_explicit;
             cfg.amio_worker_threads = amio_worker_threads;
             cfg.amio_staging_buffer_count = amio_staging_buffer_count;
@@ -40,8 +47,9 @@ rc::Gen<StreamConfig> genStreamConfig() {
             return cfg;
         },
         rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(),
-        rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<bool>(),
-        rc::gen::inRange(1, 65), rc::gen::inRange(1, 65), rc::gen::inRange(1, 65), rc::gen::inRange(1, 65));
+        rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<std::string>(),
+        rc::gen::arbitrary<std::string>(), rc::gen::arbitrary<bool>(), rc::gen::inRange(1, 65), rc::gen::inRange(1, 65), rc::gen::inRange(1, 65),
+        rc::gen::inRange(1, 65));
 }
 
 }  // namespace
