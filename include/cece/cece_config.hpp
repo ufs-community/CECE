@@ -175,8 +175,6 @@ struct CeceDataStreamConfig {
     std::string geometry_reconstruction = "none";  ///< Explicit geometry reconstruction policy.
     std::string lev_dimname = "lev";               ///< Name of vertical dimension.
     std::string time_var = "time";                 ///< Name of time coordinate variable.
-                                                   // TODO: Clarify which of the following pairs is for the files in
-                                                   // file_paths, and which for those in input_gridspec_file
     std::string lon_var = "lon";                   ///< Name of longitude coordinate variable in file_paths.
     std::string lat_var = "lat";                   ///< Name of latitude coordinate variable in file_paths.
     std::string longitude_variable;                ///< Explicit source longitude center variable in input_gridspec_file, when configured.

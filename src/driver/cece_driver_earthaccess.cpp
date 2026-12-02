@@ -77,9 +77,6 @@ fs::path resolve_earthaccess_helper(const CeceConfig& config, fs::path config_pa
     if (!configured.empty()) {
         return configured;
     }
-    // // The main driver parse reports malformed configuration elsewhere.
-    // // Continue to conventional helper locations for a useful diagnostic.
-    // CECE_LOG_DEBUG(std::string("[DRIVER] Could not read earthaccess_helper override: ") + );
 
     const fs::path cwd_helper = fs::current_path() / "scripts" / "cece_earthaccess_standalone_ingest.py";
     if (fs::exists(cwd_helper)) {

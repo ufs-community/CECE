@@ -20,7 +20,6 @@ TEST(HelmTest, TestBMIPointerAllocation) {
     cece::io::CeceIO cece_io;
     cece::CeceConfig config;
     EXPECT_ANY_THROW(config = cece::ParseConfig("non_existent_file.yaml"));
-    // EXPECT_ANY_THROW(cece_io.Initialize(config, 72, 46, 1));
 }
 
 TEST(HelmTest, TestDynamicGraphCompilation) {

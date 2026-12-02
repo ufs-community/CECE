@@ -67,7 +67,7 @@ void cece_core_realize_impl(void* data_ptr, int* rc) {
     CECE_LOG_INFO("INFO: CECE Realize Phase - Validating configuration\n");
 
     // Parse YAML configuration to validate field requirements
-    cece::CeceConfig& config = internal_data->config;
+    const cece::CeceConfig& config = internal_data->config;
 
     std::string logmsg = "INFO: CECE Realize Phase - Expecting "s + std::to_string(config.species_layers.size()) + " export fields:\n"s;
     for (const auto& [species, layers] : config.species_layers) {

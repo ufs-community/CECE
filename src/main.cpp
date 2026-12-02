@@ -55,7 +55,6 @@ int main(int argc, char* argv[]) {
     }
 
     // 2. Initialize Kokkos (allocates execution resources on GPU or CPU)
-    Kokkos::initialize(argc, argv);
     {
         // Initialize the HALO Environment & Communicator
         halo::Environment::initialize();
@@ -74,13 +73,12 @@ int main(int argc, char* argv[]) {
         cece_core_initialize_p1(&cece_data, &rc);
 
         // --- Load configuration up front (grid, timing, streams parsed below) ---
-        cece::CeceConfig config = static_cast<cece::CeceInternalData*>(cece_data)->config;
+        const cece::CeceConfig& config = static_cast<cece::CeceInternalData*>(cece_data)->config;
 
         // Configure run logging (optional log file, per-rank stdout suppression)
         // and print the startup banner. Shared with the NUOPC cap so behavior is
         // identical regardless of how CECE is launched.
         cece_run_log_setup(config_file.c_str(), config_file.length());
-        // cece_run_log_setup(config);
 
         // 3. Resolve the target grid: named regular grids (F/R), an explicit or
         //    stream-inferred gridspec file read through AMIO, or uniform extents

@@ -118,7 +118,7 @@ struct LocalWeeklyCacheEntry {
 
 class CeceDriverOrchestrator {
    public:
-    CeceDriverOrchestrator(const CeceInternalData* cece_internal, const std::string& config_path, int nx, int ny, int nz, const double* lon_coords,
+    CeceDriverOrchestrator(const CeceInternalData& cece_internal, const std::string& config_path, int nx, int ny, int nz, const double* lon_coords,
                            int lon_len, const double* lat_coords, int lat_len, MPI_Comm comm_c);
     ~CeceDriverOrchestrator();
 
@@ -350,7 +350,7 @@ class CeceDriverOrchestrator {
     // regrid.
     AmioHandleSet* GetOrOpenHandleSet(const std::string& handle_key, const StreamConfig& cfg, std::string& failure_detail);
 
-    std::string config_file_;
+    fs::path config_file_;
     int nx_{0}, ny_{0}, nz_{0};
     std::vector<double> target_lons_;
     std::vector<double> target_lats_;

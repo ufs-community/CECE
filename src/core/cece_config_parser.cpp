@@ -338,9 +338,6 @@ CeceConfig ParseConfigFromValue(const conf::Value root) {
             stream.time_units = string_or(node, "time_units");
             stream.calendar = string_or(node, "calendar", "gregorian");
             stream.data_model = to_lower(string_or(node, "data_model", "auto"));
-            // if (stream.data_model != "auto" && stream.data_model != "classic" && stream.data_model != "enhanced") {
-            //     throw std::invalid_argument("data_model must be \"auto\", \"classic\", or \"enhanced\"");
-            // }
             config.cece_data.streams.push_back(std::move(stream));
         }
     }
@@ -480,21 +477,7 @@ CeceConfig ParseConfigFromValue(const conf::Value root) {
                 throw std::runtime_error("Earthaccess standalone ingest helper script not found");
             }
             config.driver_config.earthaccess_helper = helper_path;
-        } /* else {
-              const fs::path cwd_helper = fs::current_path() / "scripts" / "cece_earthaccess_standalone_ingest.py";
-              if (fs::exists(cwd_helper)) {
-                config.driver_config.earthaccess_helper = cwd_helper;
-              } else {
-                for (fs::path dir = config_path.parent_path(); !dir.empty(); dir = dir.parent_path()) {
-                  const fs::path candidate = dir / "scripts" / "cece_earthaccess_standalone_ingest.py";
-                  if (fs::exists(candidate)) {
-                    config.driver_config.earthaccess_helper{candidate};
-                    break;
-                  }
-                  if (dir == dir.root_path()) break;
-                }
-              }
-              } */
+        }
         config.driver_config.log_file = string_or(driver, "log_file");
     }
 
@@ -585,9 +568,23 @@ CeceConfig ParseConfig(const std::string& filename) {
     conf::Config parsed = conf::Config::from_file(filename);
     conf::Value root = parsed.root();
     CeceConfig config = ParseConfigFromValue(root);
-    // TODO: earthaccess helper lookup
     if (!config.driver_config.earthaccess_helper.empty() && config.driver_config.earthaccess_helper.is_relative()) {
         config.driver_config.earthaccess_helper = fs::path(filename).parent_path() / config.driver_config.earthaccess_helper;
+    } else {
+        const fs::path cwd_helper = fs::current_path() / "scripts" / "cece_earthaccess_standalone_ingest.py";
+        if (fs::exists(cwd_helper)) {
+            config.driver_config.earthaccess_helper = cwd_helper;
+        } else {
+            fs::path config_path = filename;
+            for (fs::path dir = config_path.parent_path(); !dir.empty(); dir = dir.parent_path()) {
+                const fs::path candidate = dir / "scripts" / "cece_earthaccess_standalone_ingest.py";
+                if (fs::exists(candidate)) {
+                    config.driver_config.earthaccess_helper = candidate;
+                    break;
+                }
+                if (dir == dir.root_path()) break;
+            }
+        }
     }
     return config;
 }
