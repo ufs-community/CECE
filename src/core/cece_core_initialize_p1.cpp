@@ -305,23 +305,6 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
         return;
     }
 
-    // 7. Initialize DiagnosticManager
-    CECE_LOG_INFO("INFO: Initializing DiagnosticManager");
-    try {
-        internal_data->diagnostic_manager = std::make_unique<cece::CeceDiagnosticManager>();
-        CECE_LOG_INFO("INFO: DiagnosticManager initialized successfully");
-    } catch (const std::exception& e) {
-        CECE_LOG_ERROR("ERROR: Failed to initialize DiagnosticManager: "s + e.what());
-        if (rc != nullptr) {
-            *rc = -1;
-        }
-        delete internal_data;
-        if (kokkos_initialized_here && Kokkos::is_initialized()) {
-            Kokkos::finalize();
-        }
-        return;
-    }
-
     // 7. Setup standalone mode flag if output config is enabled (Req 11.1, 11.4)
     if (config.output_config.enabled) {
         internal_data->standalone_mode = true;
