@@ -247,7 +247,7 @@ void cece_run_log_setup(const char* config_path, int path_len) {
             for (std::size_t i = 0; i < streams.size(); ++i) {
                 conf::Value s = streams[i];
                 std::string name = s["name"].string_or("(unnamed)");
-                std::string file = s["file"].string_or("");
+                fs::path file = s["file"].string_or("");
                 std::cout << "      - " << name;
                 if (!file.empty()) {
                     std::cout << "  <-  " << file;

@@ -175,7 +175,7 @@ TEST_F(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
     test_field.modify<Kokkos::HostSpace>();
     std::unordered_map<std::string, DualView3D> fields;
     fields["test_field"] = test_field;
-    ASSERT_EQ(writer.WriteTimeStep(fields, 3600.0, 1), 0);
+    ASSERT_EQ(writer.WriteTimeStep(fields, {}, 3600.0, 1), 0);
     writer.Finalize();
 
     const fs::path output_path = test_dir / "hemco_grid.nc";
@@ -292,7 +292,7 @@ TEST_F(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
     fields["lon"] = lon_field_view;  // This should be skipped safely!
 
     // Write a time step
-    int rc_write = writer.WriteTimeStep(fields, 0.0, 0);
+    int rc_write = writer.WriteTimeStep(fields, {}, 0.0, 0);
     EXPECT_EQ(rc_write, 0);  // Should succeed and write test_field, skipping lon!
 
     writer.Finalize();
@@ -520,7 +520,7 @@ TEST_F(CeceUtilsTest, BuildAxisMeshRejectsProjectedXyAsSupergrid) {
 // load_grid_geometry rejects. Production therefore pairs a CF-unit field
 // dataset with the gridspec file; this helper writes that field file by
 // mirroring the spec's own grid_lont/grid_latt centers.
-static std::filesystem::path write_c96_center_field_file(const std::string& spec_file) {
+static std::filesystem::path write_c96_center_field_file(const fs::path& spec_file) {
     constexpr int n = 96;
     int spec_id = -1;
     if (nc_open(spec_file.c_str(), NC_NOWRITE, &spec_id) != NC_NOERR) return {};
@@ -618,7 +618,7 @@ static std::filesystem::path write_rectilinear_inventory_file() {
 
 // Reads the tile-1 cell centers out of the C96 grid_spec fixture with plain
 // netcdf (the AMIO dataset in the fixture covers the separate field file).
-static bool read_c96_tile_centers(const std::string& spec_file, std::vector<double>& lon, std::vector<double>& lat) {
+static bool read_c96_tile_centers(const fs::path& spec_file, std::vector<double>& lon, std::vector<double>& lat) {
     constexpr int n = 96;
     int file_id = -1;
     if (nc_open(spec_file.c_str(), NC_NOWRITE, &file_id) != NC_NOERR) return false;
@@ -644,7 +644,7 @@ class RectilinearInventoryFixture : public ::testing::Test {
     amio_core_handle core{nullptr};
     amio_dataset_handle dataset{nullptr};
     std::filesystem::path inventory_file;
-    std::string spec_file;
+    fs::path spec_file;
 
     void SetUp() override {
         spec_file = find_grid_file("C96_grid_spec.tile1.nc");
@@ -734,7 +734,7 @@ class C96GridSpecAmioFixture : public ::testing::Test {
    protected:
     amio_core_handle core{nullptr};
     amio_dataset_handle dataset{nullptr};
-    std::string spec_file;
+    fs::path spec_file;
     std::filesystem::path field_file;
 
     void SetUp() override {

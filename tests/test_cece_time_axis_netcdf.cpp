@@ -98,10 +98,10 @@ bool write_axis_file(const fs::path& path, const AxisSpec& spec) {
     return ok;
 }
 
-void write_manifest(const fs::path& path, const std::string& data_path) {
+void write_manifest(const fs::path& path, const fs::path& data_path) {
     std::ofstream f(path);
     f << "backend: netcdf4\n"
-      << "path: " << data_path << "\n"
+      << "path: " << data_path.string() << "\n"
       << "data_model: classic\n"
       << "staging_pool:\n"
       << "  buffer_count: 4\n"

@@ -47,7 +47,7 @@ void SetConfigFilePath(const fs::path& config_path) {
  * holding a reference that can be invalidated by a concurrent SetConfigFilePath.
  * Defaults to "cece_config.yaml" if not explicitly set.
  *
- * @return std::string copy of the current config file path
+ * @return fs::path copy of the current config file path
  */
 fs::path GetConfigFilePath() {
     std::lock_guard<std::mutex> lock(g_config_path_mutex);

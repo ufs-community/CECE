@@ -221,9 +221,9 @@ void ConfigValidator::ValidateOutput(const conf::Value& config, ValidationResult
     const auto& output = config["output"];
 
     if (output["directory"]) {
-        std::string dir = output["directory"].as_string();
+        fs::path dir = output["directory"].as_string();
         if (!DirectoryIsWritable(dir)) {
-            result.warnings.push_back("output.directory: Directory not writable or does not exist: " + dir);
+            result.warnings.push_back("output.directory: Directory not writable or does not exist: " + dir.string());
         }
     }
 

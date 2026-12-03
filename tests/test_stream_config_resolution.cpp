@@ -223,7 +223,7 @@ struct TempFile {
 
 // Drive both the production helper and the legacy oracle from the same file and
 // assert exact field-for-field agreement over the union of resolved variables.
-void CompareResolutionAgainstLegacy(const std::string& config_path) {
+void CompareResolutionAgainstLegacy(const fs::path& config_path) {
     std::unordered_map<std::string, StreamConfig> actual;
     fs::path actual_gridspec;
     StreamConfigTestAccess::Resolve(config_path, actual, actual_gridspec);
@@ -564,6 +564,174 @@ RC_GTEST_PROP(StreamConfigResolutionProperty, Property4_ResolutionMatchesLegacy,
         RC_ASSERT(it != actual.end());
         RcAssertStreamConfigEq(it->second, exp_cfg);
     }
+}
+
+TEST(StreamConfigResolution, PointStreamValidConfig) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: point_nc
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec);
+    ASSERT_EQ(configs.size(), 1);
+    EXPECT_EQ(configs["CO"].kind, "point");
+    EXPECT_EQ(configs["CO"].format, "point_nc");
+    EXPECT_EQ(configs["CO"].mapalgo, "passthrough");
+}
+
+TEST(StreamConfigResolution, PointStreamAcceptsExplicitPassthrough) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: volcano_rc
+      mapalgo: PASSTHROUGH
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec);
+    ASSERT_EQ(configs.size(), 1);
+    EXPECT_EQ(configs["CO"].mapalgo, "passthrough");
+}
+
+TEST(StreamConfigResolution, PointStreamRejectsMapalgo) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: point_nc
+      mapalgo: consd
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    EXPECT_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec), std::invalid_argument);
+}
+
+TEST(StreamConfigResolution, PointStreamRejectsMeshfile) {
+    for (const std::string value : {"grid.nc", "null"}) {
+        TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: point_nc
+      meshfile: )" + value +
+                         R"(
+physics_schemes: []
+)");
+        std::unordered_map<std::string, StreamConfig> configs;
+        fs::path gridspec;
+        EXPECT_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec), std::invalid_argument);
+    }
+}
+
+TEST(StreamConfigResolution, PointStreamAcceptsEmptyMeshfile) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: point_nc
+      meshfile: ""
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    EXPECT_NO_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec));
+    ASSERT_EQ(configs.size(), 1);
+    EXPECT_EQ(configs["CO"].mapalgo, "passthrough");
+}
+
+TEST(StreamConfigResolution, PointStreamRejectsUseLocalTime) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: point_nc
+      use_local_time: true
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    EXPECT_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec), std::invalid_argument);
+}
+
+TEST(StreamConfigResolution, PointStreamRejectsInvalidFormat) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: point.nc
+      kind: point
+      format: invalid_format
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    EXPECT_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec), std::invalid_argument);
+}
+
+TEST(StreamConfigResolution, StreamRejectsInvalidKind) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: grid.nc
+      kind: points
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    EXPECT_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec), std::invalid_argument);
+}
+
+TEST(StreamConfigResolution, GridStreamRejectsFormat) {
+    TempFile fixture(R"(
+driver:
+
+cece_data:
+  streams:
+    - name: CO
+      file: grid.nc
+      kind: grid
+      format: point_nc
+physics_schemes: []
+)");
+    std::unordered_map<std::string, StreamConfig> configs;
+    fs::path gridspec;
+    EXPECT_THROW(StreamConfigTestAccess::Resolve(fixture.path, configs, gridspec), std::invalid_argument);
 }
 
 }  // namespace cece
