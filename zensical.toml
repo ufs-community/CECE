@@ -14,7 +14,7 @@ nav = [
     { "Scripts & Utilities" = "scripts.md" },
     { "Examples" = "examples.md" },
     { "Migration Examples" = "migration_examples.md" },
-    { "API Reference" = "api.md" }
+    { "API Reference" = "api/html/index.html" }
 ]
 
 [project.theme]
