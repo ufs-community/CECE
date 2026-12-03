@@ -76,7 +76,6 @@ struct CoordRead {
 /// radian conversion (when `is_radian`), and longitude wrapping (when
 /// `wrap_lon`). A decode failure logs and yields not-found (empty extents) so
 /// an unreadable variable can never pass as a loaded gridspec.
-// TODO: merge with cece_regridder_utils.cpp:build_regrid_plan:read_coord
 CoordRead read_coord(amio_dataset_handle dataset, const std::vector<std::string>& names, bool is_radian, bool wrap_lon) {
     CoordRead result;
     for (const auto& name : names) {
@@ -102,6 +101,7 @@ CoordRead read_coord(amio_dataset_handle dataset, const std::vector<std::string>
         try {
             std::vector<double> values = cece::detail::read_coordinate_array(dataset, name, is_radian, wrap_lon, total_len);
             result.found = true;
+            result.values = std::move(values);
             return result;
         } catch (const std::exception&) {
             // Resetting the result keeps a failed decode indistinguishable
