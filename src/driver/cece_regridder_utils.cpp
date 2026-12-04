@@ -18,79 +18,11 @@
 
 #include "cece/cece_amio_utils.hpp"
 #include "cece/cece_logger.hpp"
+#include "cece_amio_utils_private.hpp"
 
 namespace cece::io {
 
-static std::vector<double> read_coordinate_array(amio_dataset_handle dataset, const std::string& name, bool is_radian, bool wrap_lon,
-                                                 int& num_elements) {
-    amio_view_handle view = nullptr;
-    if (amio_read(dataset, name.c_str(), 0, nullptr, &view) != AMIO_OK) {
-        throw std::runtime_error("Failed to read coordinate variable: " + name);
-    }
-
-    const void* data = nullptr;
-    size_t size = 0;
-    if (amio_view_data(view, &data, &size) != AMIO_OK) {
-        amio_release_view(view);
-        throw std::runtime_error("Failed to retrieve data pointer for coordinate variable: " + name);
-    }
-
-    amio_shape_t shape{};
-    if (amio_view_shape(view, &shape) != AMIO_OK) {
-        amio_release_view(view);
-        throw std::runtime_error("Failed to retrieve shape for coordinate variable: " + name);
-    }
-
-    int total_pts = 1;
-    for (int r = 0; r < shape.rank; ++r) {
-        total_pts *= static_cast<int>(shape.extents[r]);
-    }
-    num_elements = total_pts;
-
-    // Read through the view's declared element type: the payload size alone
-    // cannot tell an integer coordinate from a float one.
-    amio_dtype_t dtype = AMIO_DTYPE_F64;
-    if (amio_view_dtype(view, &dtype) != AMIO_OK) {
-        amio_release_view(view);
-        throw std::runtime_error("Failed to retrieve element type for coordinate variable: " + name);
-    }
-    const std::size_t elem_size = cece::detail::amio_dtype_size(dtype);
-    if (elem_size == 0 || size < static_cast<std::size_t>(total_pts) * elem_size) {
-        amio_release_view(view);
-        throw std::runtime_error("Unsupported or truncated payload for coordinate variable: " + name);
-    }
-
-    double scale = 1.0;
-    double offset = 0.0;
-    {
-        double attr = 0.0;
-        if (amio_get_var_attribute_double(dataset, name.c_str(), "scale_factor", &attr) == AMIO_OK) scale = attr;
-        if (amio_get_var_attribute_double(dataset, name.c_str(), "add_offset", &attr) == AMIO_OK) offset = attr;
-    }
-
-    std::vector<double> values;
-    if (!cece::detail::widen_amio_elements(data, dtype, static_cast<std::size_t>(total_pts), scale, offset, values)) {
-        amio_release_view(view);
-        throw std::runtime_error("Could not widen element type of coordinate variable: " + name);
-    }
-
-    for (int i = 0; i < total_pts; ++i) {
-        double val = values[i];
-        if (is_radian) {
-            val *= 180.0 / M_PI;
-        }
-        if (wrap_lon) {
-            if (val >= 180.0)
-                val -= 360.0;
-            else if (val < -180.0)
-                val += 360.0;
-        }
-        values[i] = val;
-    }
-
-    amio_release_view(view);
-    return values;
-}
+using cece::detail::read_coordinate_array;
 
 // Decide whether a dataset is an FV3/UFS native supergrid rather than some other
 // file that merely happens to define horizontal coordinates named "x" and "y"
@@ -647,6 +579,9 @@ axis::topology::UnstructuredMesh<Kokkos::HostSpace> load_mesh_from_file(int nx, 
     std::string cf_lat_name = "";
     amio_shape_t dummy_shape{};
     int64_t dummy_ts = 0;
+
+    // TODO: work out how to get the longitude_variable and
+    // latitude_variable from the config file plumbed down here
 
     // 1. Determine the longitude variable name
     if (amio_describe(dataset, "lon", &dummy_shape, &dummy_ts) == AMIO_OK) {

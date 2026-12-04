@@ -148,9 +148,9 @@ class PerformanceDiagnostics {
      */
     void PrintTimingSummary() const {
         std::string timing_msg = "\n=== CECE Performance Timing Summary ===\n";
-        timing_msg += std::string(70, '-') + "\n"s;
+        timing_msg += std::string(70, '-') + "\n";
         timing_msg += "Component                    | Total (ms) | Calls | Avg (ms) | Min (ms) | Max (ms)\n";
-        timing_msg += std::string(70, '-') + "\n"s;
+        timing_msg += std::string(70, '-') + "\n";
 
         double total_time = 0.0;
         for (const auto& [name, timing] : timing_data_) {
@@ -159,13 +159,13 @@ class PerformanceDiagnostics {
             //             timing.min_time_ms, timing.max_time_ms);
             timing_msg += name + " | " + std::to_string(timing.total_time_ms) + " | " + std::to_string(timing.call_count) + " | " +
                           std::to_string(timing.GetAverageTime()) + " | " + std::to_string(timing.min_time_ms) + " | " +
-                          std::to_string(timing.max_time_ms) + "\n"s;
+                          std::to_string(timing.max_time_ms) + "\n";
         }
 
-        timing_msg += std::string(70, '-') + "\n"s;
+        timing_msg += std::string(70, '-') + "\n";
         // std::format("{:-28s} | {:10.2f} |\n", "TOTAL", total_time);
         timing_msg += "                       TOTAL | " + std::to_string(total_time) + " |\n";
-        timing_msg += std::string(70, '-') + "\n"s;
+        timing_msg += std::string(70, '-') + "\n";
         CECE_LOG_INFO(timing_msg);
     }
 
@@ -174,9 +174,9 @@ class PerformanceDiagnostics {
      */
     void PrintMemorySummary() const {
         std::string mem_msg = "\n=== CECE Memory Usage Summary ===\n";
-        mem_msg += std::string(60, '-') + "\n"s;
+        mem_msg += std::string(60, '-') + "\n";
         mem_msg += "Component                    | Current (MB) | Peak (MB)\n";
-        mem_msg += std::string(60, '-') + "\n"s;
+        mem_msg += std::string(60, '-') + "\n";
 
         long long total_current = 0;
         long long total_peak = 0;
@@ -185,14 +185,15 @@ class PerformanceDiagnostics {
             total_peak += mem.peak_memory_bytes;
             // std::format("{:-28s} | {:12.2f} | {:8.2f}\n", name, mem.current_memory_bytes / static_cast<double>(BYTES_PER_KILOBYTE),
             // mem.peak_memory_bytes / static_cast<double>(BYTES_PER_KILOBYTE));
-            mem_msg += name + " | " + bytes_to_megabytes(mem.current_memory_bytes) + " | " + bytes_to_megabytes(mem.peak_memory_bytes) + "\n"s;
+            mem_msg += name + " | " + std::to_string(bytes_to_megabytes(mem.current_memory_bytes)) + " | " +
+                       std::to_string(bytes_to_megabytes(mem.peak_memory_bytes)) + "\n";
         }
 
-        mem_msg += std::string(60, '-') + "\n"s;
+        mem_msg += std::string(60, '-') + "\n";
         // std::format("{:-28s} | {:12.2f} | {8.2f}\n", "TOTAL", total_current / static_cast<double>(BYTES_PER_KILOBYTE), total_peak /
         // static_cast<double>(BYTES_PER_KILOBYTE));
-        mem_msg += "TOTAL | " + bytes_to_megabytes(total_current) + " | " + bytes_to_megabytes(total_peak) + "\n"s;
-        mem_msg += std::string(60, '-') + "\n"s;
+        mem_msg += "TOTAL | " + std::to_string(bytes_to_megabytes(total_current)) + " | " + std::to_string(bytes_to_megabytes(total_peak)) + "\n";
+        mem_msg += std::string(60, '-') + "\n";
         CECE_LOG_INFO(mem_msg);
     }
 
