@@ -184,7 +184,7 @@ cece_add_gtest(
 )
 # Diagnostic publication through the AMIO writer: real NetCDF
 # output, no ESMF required. Own main() initializes MPI + Kokkos.
-cece_add_gtest(test_diagnostics_writer MAIN OWN PROPERTIES PROCESSORS 1)
+cece_add_gtest(test_diagnostics_writer MAIN OWN MPI_LAUNCHER PROPERTIES PROCESSORS 1)
 cece_add_gtest(test_rectilinear_gridspec MAIN MPI_KOKKOS PROPERTIES PROCESSORS 1)
 cece_add_gtest(test_regrid_method_resolution MAIN KOKKOS)
 cece_add_gtest(test_grid_geometry MAIN MPI_KOKKOS)
@@ -822,10 +822,10 @@ if(Python3_Interpreter_FOUND)
   set(
     CECE_PYTHON_TEST_DEPS
     pytest
-    PyYAML
+    PyYAML>=5.4
     matplotlib
     netCDF4
-    numpy
+    numpy>=2.2
   )
 
   # Prefetch the venv + packages at configure time: configure typically runs
@@ -917,7 +917,7 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${VENV_PYTHON} -m pytest ${CMAKE_CURRENT_SOURCE_DIR}/${script} ${ARGN}
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
-    set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "python_deps_installed")
+    set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "python_deps_installed" LABELS python)
     if(pythonpath)
       set_tests_properties(${name} PROPERTIES ENVIRONMENT "PYTHONPATH=${pythonpath}")
     endif()
