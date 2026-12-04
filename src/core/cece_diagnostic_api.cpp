@@ -28,6 +28,8 @@
 #include "cece/cece_logger.hpp"
 #include "cece/cece_physics_factory.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 namespace {
 
@@ -109,23 +111,23 @@ bool lookup_metadata(const cece::CeceDiagnosticManager& manager, int index, std:
 }
 
 /// Discover configured and intrinsic diagnostic declarations before the grid exists.
-std::vector<std::string> advertise_names(const std::string& yaml_path) {
+std::vector<std::string> advertise_names(const fs::path& yaml_path) {
     struct CacheEntry {
         std::filesystem::file_time_type modified;
         std::uintmax_t size;
         std::vector<std::string> names;
     };
     static std::mutex cache_mutex;
-    static std::unordered_map<std::string, CacheEntry> cache;
+    static std::unordered_map<fs::path, CacheEntry> cache;
 
     std::error_code ec;
     const auto modified = std::filesystem::last_write_time(yaml_path, ec);
     if (ec) {
-        throw std::runtime_error("cannot inspect diagnostics config '" + yaml_path + "': " + ec.message());
+        throw std::runtime_error("cannot inspect diagnostics config '" + yaml_path.string() + "': " + ec.message());
     }
     const auto size = std::filesystem::file_size(yaml_path, ec);
     if (ec) {
-        throw std::runtime_error("cannot inspect diagnostics config '" + yaml_path + "': " + ec.message());
+        throw std::runtime_error("cannot inspect diagnostics config '" + yaml_path.string() + "': " + ec.message());
     }
     {
         std::lock_guard<std::mutex> lock(cache_mutex);
@@ -354,7 +356,7 @@ void cece_nuopc_diagnostic_count(const char* config_path, int path_len, int* cou
         if (config_path == nullptr || path_len <= 0) {
             throw std::invalid_argument("invalid config path");
         }
-        std::string yaml_path(config_path, path_len);
+        fs::path yaml_path = std::string(config_path, path_len);
         *count = static_cast<int>(cece::advertise_names(yaml_path).size());
     } catch (const std::exception& e) {
         CECE_LOG_ERROR(std::string("[CECE] cece_nuopc_diagnostic_count - failed to parse config: ") + e.what());
@@ -375,7 +377,7 @@ void cece_nuopc_diagnostic_name(const char* config_path, int path_len, int index
         if (config_path == nullptr || path_len <= 0) {
             throw std::invalid_argument("invalid config path");
         }
-        std::string yaml_path(config_path, path_len);
+        fs::path yaml_path = std::string(config_path, path_len);
         std::vector<std::string> names = cece::advertise_names(yaml_path);
         if (index < 0 || static_cast<size_t>(index) >= names.size()) {
             CECE_LOG_ERROR("[CECE] cece_nuopc_diagnostic_name - index out of range: " + std::to_string(index) +
