@@ -17,6 +17,8 @@
 
 #include "cece/cece_config.hpp"
 
+namespace fs = std::filesystem;
+
 // ESMF C API for ISO8601 validation
 extern "C" {
 #include "ESMC.h"
@@ -31,14 +33,14 @@ void parse_iso8601_to_esmf_time_c_wrapper(const char* iso_str, int* yy, int* mm,
 namespace {
 
 // Helper function to write a test config file
-void WriteTestConfig(const std::string& filename, const std::string& content) {
+void WriteTestConfig(const fs::path& filename, const std::string& content) {
     std::ofstream file(filename);
     file << content;
     file.close();
 }
 
 // Helper function to clean up test files
-void CleanupTestFile(const std::string& filename) {
+void CleanupTestFile(const fs::path& filename) {
     std::remove(filename.c_str());
 }
 
@@ -94,7 +96,7 @@ class DriverConfigValidationTest : public ::testing::Test {
         CleanupTestFile(test_config_file);
     }
 
-    std::string test_config_file;
+    fs::path test_config_file;
 };
 
 // ============================================================================
@@ -270,7 +272,7 @@ TEST_F(DriverConfigValidationTest, PositiveTimestepValid) {
     }
 }
 
-// Test 9: Zero timestep should be detected as invalid
+// Test 9: Zero timestep is rejected at parse time.
 // Requirements: 3.3
 TEST_F(DriverConfigValidationTest, ZeroTimestepInvalid) {
     WriteTestConfig(test_config_file, R"(
@@ -282,14 +284,12 @@ species:
       operation: "add"
 )");
 
-    cece::CeceConfig config = cece::ParseConfig(test_config_file);
-
-    // Zero timestep is invalid
-    EXPECT_EQ(config.driver_config.timestep_seconds, 0);
-    EXPECT_LE(config.driver_config.timestep_seconds, 0) << "Zero timestep is invalid";
+    // A non-positive base timestep is rejected by the parser: it would make
+    // every refresh-interval / output-cadence modulo a division by zero.
+    EXPECT_THROW(cece::ParseConfig(test_config_file), std::invalid_argument);
 }
 
-// Test 10: Negative timestep should be detected as invalid
+// Test 10: Negative timestep is rejected at parse time.
 // Requirements: 3.3
 TEST_F(DriverConfigValidationTest, NegativeTimestepInvalid) {
     WriteTestConfig(test_config_file, R"(
@@ -301,11 +301,7 @@ species:
       operation: "add"
 )");
 
-    cece::CeceConfig config = cece::ParseConfig(test_config_file);
-
-    // Negative timestep is invalid
-    EXPECT_EQ(config.driver_config.timestep_seconds, -3600);
-    EXPECT_LT(config.driver_config.timestep_seconds, 0) << "Negative timestep is invalid";
+    EXPECT_THROW(cece::ParseConfig(test_config_file), std::invalid_argument);
 }
 
 // ============================================================================

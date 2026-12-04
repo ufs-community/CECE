@@ -7,6 +7,7 @@
 #include <mpi.h>
 
 #include <conf/conf.hpp>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <tick/tick.hpp>
@@ -44,7 +45,7 @@ struct GridSpec {
     GridTopology topology = GridTopology::Rectilinear;
     std::vector<double> lon_coords;
     std::vector<double> lat_coords;
-    std::string gridspec_file;  ///< Optional; forwarded to the writer for bounds.
+    std::filesystem::path gridspec_file;  ///< Optional; forwarded to the writer for bounds.
 
     /// Resolve the target grid from the CECE YAML configuration, exactly as
     /// the standalone driver has always done: named regular grids (F/R via
@@ -53,7 +54,7 @@ struct GridSpec {
     /// handling), or uniform extents from driver.grid. Throws
     /// std::invalid_argument with a named diagnostic on any failure —
     /// never a silent fallback.
-    static GridSpec from_yaml(const std::string& config_file, conf::Config& config);
+    static GridSpec from_yaml(const std::filesystem::path& config_file, conf::Config& config);
 
     /**
      * @brief Build the target grid from a parent NUOPC component's ESMF
@@ -82,7 +83,7 @@ struct GridSpec {
      * @param gridspec_file  Optional GRIDSPEC/mesh file backing the ESMF object.
      */
     static GridSpec from_esmf(int nx, int ny, int nz, bool is_rad, const std::vector<double>& lon, const std::vector<double>& lat,
-                              const std::string& gridspec_file = "");
+                              const std::filesystem::path& gridspec_file = "");
 
     /// Human-readable identity (topology + dims + coordinate counts), used
     /// in the precedence warning so a run names the grid it ignored.
@@ -129,6 +130,11 @@ struct StepOutcome {
  * The two drivers differ ONLY in how they produce the GridSpec passed to
  * create().
  */
+/**
+ * C++ operations return bool when callers need direct success branching;
+ * accompanying rc out-parameters carry the same outcome across the C ABI,
+ * where exceptions and C++ return conventions cannot be exposed.
+ */
 class CeceSimulation {
    public:
     /// Build the simulation. On success returns a non-null handle and sets
@@ -136,7 +142,7 @@ class CeceSimulation {
     /// logging a named diagnostic (bad grid, core init failure, ...).
     /// mpi_comm is the real MPI communicator for band decomposition and the
     /// writer gather (MPI_COMM_WORLD in both drivers today).
-    static std::unique_ptr<CeceSimulation> create(const std::string& config_path, const GridSpec& grid, MPI_Comm comm, int* rc_out);
+    static std::unique_ptr<CeceSimulation> create(const std::filesystem::path& config_path, const GridSpec& grid, MPI_Comm comm, int* rc_out);
 
     /// Advance one timestep: ingest at step_start_iso, run the compute core,
     /// write the output record stamped with elapsed time derived from
@@ -156,7 +162,7 @@ class CeceSimulation {
     }
 
     /// The configuration file the simulation was created from.
-    const std::string& config_path() const {
+    const std::filesystem::path& config_path() const {
         return config_path_;
     }
 
@@ -180,6 +186,43 @@ class CeceSimulation {
     /// @return true on success; false with *rc < 0 and a logged diagnostic
     ///         on unknown species, null/invalid extents, or a mismatch.
     bool bind_export_field(const std::string& species, double* data_ptr, int nx, int ny_local, int nz, int* rc);
+
+    /// Read the registry metadata (units, long_name) for an advertised
+    /// diagnostic by name. The cap calls this during Realize to stamp the
+    /// ESMF field's Units/LongName attributes before NUOPC_Realize:
+    /// NUOPC_Advertise metadata is NOT observable on the state item (verified
+    /// against ESMF 8.9.1), so the realized field is the first place a
+    /// consumer can read them.
+    ///
+    /// Throws if the diagnostic is absent from the registry.
+    void diagnostic_metadata(const std::string& name, std::string& units, std::string& long_name);
+
+    /// Bind a realized diagnostic field's ESMF-owned memory as the persistent
+    /// write-back target for `name`. Mirrors bind_export_field, but the
+    /// registry view and the ESMF field both use this rank's band shape; the
+    /// per-advance sync (SyncAndCopyState) copies the registry host values into
+    /// this buffer.
+    ///
+    /// The name MUST already be a registered or pending diagnostic (same typo
+    /// guard as the c-api set_diagnostic_field), and (nx, ny_local, nz) MUST
+    /// equal this rank's band geometry — the facade owns the decomposition, so
+    /// a mismatch between the ESMF field extents and the core band fails
+    /// loudly instead of writing back out of bounds. `data_ptr` is borrowed:
+    /// ESMF owns the memory and the core never frees or reallocates it.
+    ///
+    /// Throws on an unknown name, invalid buffer, or band mismatch.
+    void bind_diagnostic_field(const std::string& name, double* data_ptr, int nx, int ny_local, int nz);
+
+    /// Sync the registry field for `name` and copy its rank-local host values
+    /// into @p out (LayoutLeft order, nx*ny_local*nz doubles). Used by the coupled
+    /// integration test to compare the realized ESMF export buffer against the
+    /// registry's own host view for the same step. On a
+    /// single rank the ESMF field is the whole grid, so the two buffers must
+    /// be element-for-element identical once the per-advance sync has run.
+    ///
+    /// Throws on invalid input or insufficient capacity. On a capacity error,
+    /// *count_out still reports the required element count.
+    void diagnostic_host_copy(const std::string& name, double* out, int out_max, int* count_out);
 
     /// Copy a connected import field's ESMF-owned host memory into the core's
     /// import state for the current step (the NUOPC import binder). The
@@ -209,7 +252,7 @@ class CeceSimulation {
     /// from a CECE YAML. Exposed so the C-ABI facade's ESMF entry can supply
     /// GridSpec.nz — which must always come from config, never from a 2-D
     /// ESMF grid object. Throws std::invalid_argument on a non-positive value.
-    static int nz_from_config(const std::string& config_path);
+    static int nz_from_config(const std::filesystem::path& config_path);
 
     /// Reject a configured nz that conflicts with the input data's declared
     /// vertical levels. A stream variable may carry its own `levels:` count
@@ -217,7 +260,7 @@ class CeceSimulation {
     /// and differs from the configured nz, the input cannot be stacked onto
     /// the target layers, so creation fails loudly rather than silently
     /// reinterpreting the vertical dimension. Throws std::invalid_argument.
-    static void validate_nz_against_streams(const std::string& config_path, int nz);
+    static void validate_nz_against_streams(const std::filesystem::path& config_path, int nz);
 
     ~CeceSimulation();
 
@@ -231,7 +274,8 @@ class CeceSimulation {
     /// catch-all so no exception can cross the C ABI, and turns thrown
     /// diagnostics into the logged failure return. Reports status through
     /// rc_out exactly like create().
-    static std::unique_ptr<CeceSimulation> create_internal(const std::string& config_path, const GridSpec& grid, MPI_Comm comm, int* rc_out);
+    static std::unique_ptr<CeceSimulation> create_internal(const std::filesystem::path& config_path, const GridSpec& grid, MPI_Comm comm,
+                                                           int* rc_out);
 
     CeceSimulation() = default;
 
@@ -248,7 +292,7 @@ class CeceSimulation {
     GridSpec grid_;
     BandDecomposition band_;
     MPI_Comm comm_ = MPI_COMM_WORLD;
-    std::string config_path_;
+    std::filesystem::path config_path_;
     /// Band-local persistent export buffers (nx x ny_local x nz) keyed by
     /// field name. Kept alive for the simulation lifetime; the core writes
     /// results back through these pointers (SyncAndCopyState).
