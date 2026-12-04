@@ -23,6 +23,8 @@
 #include "cece/cece_state.hpp"
 #include "cece/physics/cece_seasalt_geos12.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 namespace {
 
@@ -60,7 +62,7 @@ class SeaSaltGeos12RuntimeTest : public ::testing::Test {
     // Serializes the current member properties into a temp MICM mechanism file
     // so that per-test mutations (e.g. density) take effect on reload.
     std::string WriteMechanismFile() const {
-        const std::string path = (std::filesystem::temp_directory_path() / "cece_seasalt_geos12_runtime_spc.yaml").string();
+        const fs::path path = std::filesystem::temp_directory_path() / "cece_seasalt_geos12_runtime_spc.yaml";
         std::ofstream f(path);
         f << "name: TEST_GOCART\nspecies:\n";
         for (int n = 0; n < kNs; ++n) {
@@ -77,7 +79,7 @@ class SeaSaltGeos12RuntimeTest : public ::testing::Test {
 
     // Writes the identity aerosol map (nested bin -> {bin: 1.0}) for dataset SEASALT.
     std::string WriteMapFile() const {
-        const std::string path = (std::filesystem::temp_directory_path() / "cece_seasalt_geos12_runtime_map.yaml").string();
+        const fs::path path = std::filesystem::temp_directory_path() / "cece_seasalt_geos12_runtime_map.yaml";
         std::ofstream f(path);
         f << "mechanism: TEST_GOCART\ndatasets:\n  SEASALT:\n";
         for (int n = 0; n < kNs; ++n) f << "    " << BinName(n) << ":\n      " << BinName(n) << ": 1.0\n";

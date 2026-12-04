@@ -36,6 +36,8 @@
 #include "cece/cece_driver_facade.hpp"
 #include "stream_config_generator.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 
 // ============================================================================
@@ -119,11 +121,11 @@ RC_GTEST_PROP(StreamKeyExtends, Property5_ManifestFieldDiffersBothKeysDiffer, ()
 
     // Ban the reserved separator from the string manifest fields so
     // the eight-field HandleKey concatenation is injective on the tuple.
-    RC_PRE(a.input_file_path.find('|') == std::string::npos);
+    RC_PRE(a.input_file_path.string().find('|') == std::string::npos);
     RC_PRE(a.data_model.find('|') == std::string::npos);
     RC_PRE(a.kind.find('|') == std::string::npos);
     RC_PRE(a.format.find('|') == std::string::npos);
-    RC_PRE(b.input_file_path.find('|') == std::string::npos);
+    RC_PRE(b.input_file_path.string().find('|') == std::string::npos);
     RC_PRE(b.data_model.find('|') == std::string::npos);
     RC_PRE(b.kind.find('|') == std::string::npos);
     RC_PRE(b.format.find('|') == std::string::npos);
@@ -171,7 +173,7 @@ TEST(StreamKeyExtends, KindOrFormatAloneChangesBothKeys) {
 // ============================================================================
 RC_GTEST_PROP(StreamKeyExtends, Property5_StreamKeyIsHandleKeyPlusMapalgoPlusStreamGridspecFile, ()) {
     const StreamConfig cfg = *genStreamConfig();
-    const std::string expected = StreamKeyExtendsAccess::HKey(cfg) + "|" + cfg.mapalgo + "|" + cfg.input_gridspec_file + "|" +
+    const std::string expected = StreamKeyExtendsAccess::HKey(cfg) + "|" + cfg.mapalgo + "|" + cfg.input_gridspec_file.string() + "|" +
                                  cfg.source_geometry.longitude_variable + "|" + cfg.source_geometry.latitude_variable + "|" +
                                  std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));
     RC_ASSERT(StreamKeyExtendsAccess::SKey(cfg) == expected);
