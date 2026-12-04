@@ -47,3 +47,7 @@ species:
     lower_radius [um]: 5.0
     upper_radius [um]: 10.0
     effective_radius [um]: 7.5
+  # --- GOCART sulfur precursors ---
+  # DMS uses GOCART2G's fMassDMS = 62 g/mol (not the exact 62.13) for parity.
+  - name: DMS
+    molecular weight [kg mol-1]: 0.062

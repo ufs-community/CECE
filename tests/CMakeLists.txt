@@ -239,6 +239,9 @@ cece_add_gtest(test_bdsnp_runtime MAIN KOKKOS)
 # GEOS-12 Sea Salt native Kokkos scheme tests
 cece_add_gtest(test_seasalt_geos12 MAIN KOKKOS)
 cece_add_gtest(test_seasalt_geos12_runtime MAIN KOKKOS)
+# GOCART2G DMS native Kokkos scheme tests
+cece_add_gtest(test_dms_gocart MAIN KOKKOS SOURCE_DIR_DEFINE)
+cece_add_gtest(test_dms_gocart_runtime MAIN KOKKOS)
 # HEMCO 3.12.1 MEGAN isoprene stateless source-conformance tests
 cece_add_gtest(test_hemco_megan_runtime MAIN KOKKOS SOURCE_DIR_DEFINE)
 # HEMCO 3.12.1 MEGAN synthetic global 4°×5° invariant tests

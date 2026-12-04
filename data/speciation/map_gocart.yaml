@@ -34,3 +34,7 @@ datasets:
       seas4: 1.0
     seas5:
       seas5: 1.0
+  # GOCART2G DMS (dms_gocart): identity mapping; the scheme emits DMS directly.
+  DMS:
+    DMS:
+      DMS: 1.0
