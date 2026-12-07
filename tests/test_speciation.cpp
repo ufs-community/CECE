@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -32,6 +33,8 @@
 #include "cece/cece_state.hpp"
 #include "cece/physics/cece_speciation_config.hpp"
 #include "cece/physics/cece_speciation_engine.hpp"
+
+namespace fs = std::filesystem;
 
 namespace cece {
 
@@ -59,7 +62,7 @@ static std::string GenAlphaString(std::size_t len) {
 
 /// RAII helper for temporary files.
 struct TempFile {
-    std::string path;
+    fs::path path;
     TempFile(const std::string& content, const std::string& suffix) {
         // Use a unique path based on address to avoid conflicts
         path = "/tmp/cece_spec_test_" + std::to_string(reinterpret_cast<uintptr_t>(this)) + suffix;
@@ -755,9 +758,9 @@ class CB6ConfigLoadingTest : public ::testing::Test {
 };
 
 TEST_F(CB6ConfigLoadingTest, LoadCB6SpeciationConfig) {
-    std::string src_dir = CECE_SOURCE_DIR;
-    std::string spc_path = src_dir + "/data/speciation/spc_cb6.yaml";
-    std::string map_path = src_dir + "/data/speciation/map_cb6.yaml";
+    fs::path src_dir = CECE_SOURCE_DIR;
+    fs::path spc_path = src_dir / fs::path("data/speciation/spc_cb6.yaml");
+    fs::path map_path = src_dir / fs::path("data/speciation/map_cb6.yaml");
 
     SpeciationConfigLoader loader;
     SpeciationConfig config = loader.Load(spc_path, map_path, "MEGAN");
@@ -808,9 +811,9 @@ TEST_F(CB6ConfigLoadingTest, LoadCB6SpeciationConfig) {
 }
 
 TEST_F(CB6ConfigLoadingTest, LoadGocartSpeciationConfig) {
-    std::string src_dir = CECE_SOURCE_DIR;
+    fs::path src_dir = CECE_SOURCE_DIR;
     SpeciationConfigLoader loader;
-    auto config = loader.Load(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml");
+    auto config = loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"));
     EXPECT_EQ(config.mechanism_name, "GOCART");
     EXPECT_EQ(config.dataset_name, "MEGAN");
     ASSERT_EQ(config.species.size(), 9u);
@@ -847,9 +850,9 @@ TEST_F(CB6ConfigLoadingTest, LoadGocartSpeciationConfig) {
 }
 
 TEST_F(CB6ConfigLoadingTest, GocartExplicitClassOutputs) {
-    std::string src_dir = CECE_SOURCE_DIR;
+    fs::path src_dir = CECE_SOURCE_DIR;
     SpeciationConfigLoader loader;
-    auto config = loader.Load(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml");
+    auto config = loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"));
     SpeciationEngine engine;
     engine.Initialize(config);
     constexpr int nx = 2;
@@ -899,10 +902,10 @@ TEST_F(CB6ConfigLoadingTest, GocartExplicitClassOutputs) {
 // Without the fix, reload throws ("Invalid emission class 'UNKNOWN'") and aerosol
 // bins degrade to gas species.
 TEST_F(CB6ConfigLoadingTest, ToYamlRoundTripsSeaSaltAerosol) {
-    const std::string src_dir = CECE_SOURCE_DIR;
+    const fs::path src_dir = CECE_SOURCE_DIR;
     SpeciationConfigLoader loader;
     const SpeciationConfig original =
-        loader.Load(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml", "SEASALT");
+        loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"), "SEASALT");
 
     // Confirm the fixture actually exercises the aerosol path.
     bool any_aerosol = false;
