@@ -33,12 +33,13 @@
 #include "cece/cece_config_path.hpp"
 #include "cece/cece_diagnostics.hpp"
 #include "cece/cece_internal.hpp"
-#include "cece/cece_kokkos_config.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_physics_factory.hpp"
 #include "cece/cece_stacking_engine.hpp"
 #include "cece/physics/cece_fire.hpp"
 #include "cece/physics_scheme.hpp"
+
+namespace fs = std::filesystem;
 
 using namespace std::literals::string_literals;
 
@@ -165,17 +166,15 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
         kokkos_initialized_here = true;
         CECE_LOG_INFO("INFO: Kokkos initialized successfully\n");
         CECE_LOG_INFO("INFO: Default execution space: "s + Kokkos::DefaultExecutionSpace::name() + "\n"s);
-
-        cece::PrintKokkosConfiguration();
     } else {
         CECE_LOG_INFO("INFO: Kokkos already initialized - using existing instance\n");
         CECE_LOG_INFO("INFO: Default execution space: "s + Kokkos::DefaultExecutionSpace::name() + "\n"s);
     }
 
     // 2. Parse YAML configuration
-    const std::string config_path = cece::GetConfigFilePath();
-    CECE_LOG_INFO("INFO: Parsing "s + config_path + "\n"s);
-    CECE_LOG_DEBUG("DEBUG: Full config path: '"s + config_path + "'\n"s);
+    const fs::path config_path = cece::GetConfigFilePath();
+    CECE_LOG_INFO("INFO: Parsing "s + config_path.string() + "\n"s);
+    CECE_LOG_DEBUG("DEBUG: Full config path: '"s + config_path.string() + "'\n"s);
     cece::CeceConfig config;
     try {
         config = cece::ParseConfig(config_path);
@@ -228,8 +227,31 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
     internal_data->unique_input_fields.assign(unique_fields.begin(), unique_fields.end());
     CECE_LOG_INFO("INFO: Found "s + std::to_string(internal_data->unique_input_fields.size()) + " unique input fields required\n"s);
 
-    // 4. Initialize PhysicsFactory and instantiate all physics schemes
-    CECE_LOG_INFO("INFO: Initializing physics schemes\n");
+    // 4. Initialize DiagnosticManager
+    CECE_LOG_INFO("INFO: Initializing DiagnosticManager");
+    try {
+        internal_data->diagnostic_manager = std::make_unique<cece::CeceDiagnosticManager>();
+        std::vector<std::string> species_names;
+        species_names.reserve(config.species_layers.size());
+        for (const auto& [name, layers] : config.species_layers) {
+            species_names.push_back(name);
+        }
+        internal_data->diagnostic_manager->SetReservedNames(std::move(species_names));
+        CECE_LOG_INFO("INFO: DiagnosticManager initialized successfully");
+    } catch (const std::exception& e) {
+        CECE_LOG_ERROR("ERROR: Failed to initialize DiagnosticManager: "s + e.what());
+        if (rc != nullptr) {
+            *rc = -1;
+        }
+        delete internal_data;
+        if (kokkos_initialized_here && Kokkos::is_initialized()) {
+            Kokkos::finalize();
+        }
+        return;
+    }
+
+    // 5. Initialize PhysicsFactory and instantiate all physics schemes
+    CECE_LOG_INFO("INFO: Initializing physics schemes");
     for (const auto& scheme_config : config.physics_schemes) {
         try {
             if (scheme_config.fire) {
@@ -259,10 +281,9 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
             }
 
             // Initialize the scheme with its configuration
-            // Note: DiagnosticManager will be initialized next, so we pass nullptr for now
-            // Schemes will be re-initialized with the diagnostic manager in Phase 2 if needed
-            CECE_LOG_INFO("INFO: Initializing physics scheme: "s + scheme_config.name + "\n"s);
-            scheme->Initialize(scheme_config.options, nullptr);
+            // The manager records declarations until Phase 2 sets the grid.
+            CECE_LOG_INFO("INFO: Initializing physics scheme: "s + scheme_config.name);
+            scheme->Initialize(scheme_config.options, internal_data->diagnostic_manager.get());
             if (auto* fire_scheme = dynamic_cast<cece::FireScheme*>(scheme.get())) {
                 cece::ValidateFireExportDescriptors(config, *fire_scheme);
             }
@@ -294,30 +315,13 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
 
     CECE_LOG_INFO("INFO: Successfully initialized "s + std::to_string(internal_data->active_schemes.size()) + " physics schemes\n"s);
 
-    // 5. Initialize StackingEngine
-    CECE_LOG_INFO("INFO: Initializing StackingEngine\n");
+    // 6. Initialize StackingEngine
+    CECE_LOG_INFO("INFO: Initializing StackingEngine");
     try {
         internal_data->stacking_engine = std::make_unique<cece::StackingEngine>(config);
         CECE_LOG_INFO("INFO: StackingEngine initialized successfully\n");
     } catch (const std::exception& e) {
         CECE_LOG_ERROR("ERROR: Failed to initialize StackingEngine: "s + e.what() + "\n"s);
-        if (rc != nullptr) {
-            *rc = -1;
-        }
-        delete internal_data;
-        if (kokkos_initialized_here && Kokkos::is_initialized()) {
-            Kokkos::finalize();
-        }
-        return;
-    }
-
-    // 6. Initialize DiagnosticManager
-    CECE_LOG_INFO("INFO: Initializing DiagnosticManager\n");
-    try {
-        internal_data->diagnostic_manager = std::make_unique<cece::CeceDiagnosticManager>();
-        CECE_LOG_INFO("INFO: DiagnosticManager initialized successfully\n");
-    } catch (const std::exception& e) {
-        CECE_LOG_ERROR("ERROR: Failed to initialize DiagnosticManager: "s + e.what() + "\n"s);
         if (rc != nullptr) {
             *rc = -1;
         }

@@ -13,7 +13,7 @@ namespace cece {
 // comparison directly, not a copy.
 // ============================================================================
 struct EndpointCacheTestAccess {
-    static constexpr bool Equal(const RecordBracket& a, const RecordBracket& b) {
+    static bool Equal(const RecordBracket& a, const RecordBracket& b) {
         return CeceDriverOrchestrator::bracket_equal(a, b);
     }
 };
