@@ -48,12 +48,14 @@ cece_data:
   # (or symlink) before running.
   streams:
     - name: OFFLINE_MET
-      ##file: data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
-      file: /scratch4/NAGAPE/arl/Wei.K.Li/Data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
+      file: data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
       yearFirst: 2021
       yearLast: 2021
       yearAlign: 2021
-      taxmode: cycle # cycle | extend
+      # extend, not cycle: this is a single-day file (records 00:30-23:30), so
+      # cycle would wrap times before 00:30 onto the end of the same day and
+      # blend winds 23 h apart; extend holds the first/last record instead.
+      taxmode: extend # cycle | extend
       tintalgo: linear # linear | nearest
       mapalgo: bilinear # bilinear | consd | nn | ...
       variables:
@@ -61,19 +63,17 @@ cece_data:
         - { file: U10M, model: U10M }
         - { file: V10M, model: V10M }
     - name: OFFLINE_LWI
-      ##file: data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
-      file: /scratch4/NAGAPE/arl/Wei.K.Li/Data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
+      file: data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
       yearFirst: 2021
       yearLast: 2021
       yearAlign: 2021
-      taxmode: cycle
+      taxmode: extend # single-day file; see OFFLINE_MET
       tintalgo: nearest
       mapalgo: nn # LWI is a categorical flag compared exactly against 0
       variables:
         - { file: LWI, model: LWI }
     - name: DMSO_CLIM
-      ##file: data/Lana/DMSclim_sfcconcentration.x360_y181_t12.Lana2011.nc4
-      file: /scratch4/NAGAPE/arl/Wei.K.Li/CATChem_standalone/run_dir/ExtData/MERRA2/sfc/DMSclim_sfcconcentration.x360_y181_t12.Lana2011.nc4
+      file: ExtData/MERRA2/sfc/DMSclim_sfcconcentration.x360_y181_t12.Lana2011.nc4
       yearFirst: 2011 # set to the year of the climatology's time axis
       yearLast: 2011
       yearAlign: 2021
