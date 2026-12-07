@@ -29,7 +29,6 @@ __pycache__/
 # Python packaging
 dist/
 *.egg-info/
-*.whl
 
 # Python venv
 venv*/
@@ -42,7 +41,6 @@ venv*/
 *.tmp
 *.temp
 *~
-\#*\#
 site/
 bin/
 data/*.nc
@@ -68,6 +66,8 @@ specs/
 .github/prompts/
 .kiro/
 .vscode/
-.agents/
 
 .scratch/
+
+docs/api/  # generated Doxygen site, not the tracked sources in docs/
+cache/
