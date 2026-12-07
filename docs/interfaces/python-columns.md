@@ -1,6 +1,7 @@
 # Python column and grid physics
 
-This is the first generic-interface increment, based on CECE develop 25f7209.
+This is the first generic-interface increment. The exact source revisions it was
+verified against are recorded in `tests/data/interfaces/compatibility-lock.json`.
 It invokes existing native kernels through a persistent `SchemeRuntime`, not the
 standalone driver facade. Standalone and NUOPC retain their existing execution paths.
 

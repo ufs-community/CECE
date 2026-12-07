@@ -1,6 +1,6 @@
 # Scheme interface audit
 
-Baseline 25f7209. This table is a source-access inventory, not a claim that every scheme is column-ready. Computed field names and direct legacy accesses require separate audit. New adapters initially support native_example, MEGAN3 and BDSNP; other schemes must fail explicitly until their contracts are reviewed.
+Verified source revisions are recorded in `tests/data/interfaces/compatibility-lock.json`. This table is a source-access inventory, not a claim that every scheme is column-ready. Computed field names and direct legacy accesses require separate audit. Reviewed column adapters: native_example, MEGAN3, BDSNP and FENGSHA; other schemes must fail explicitly until their contracts are reviewed.
 
 | Scheme | Implementation | Literal import/input accesses | Literal export accesses |
 |---|---|---|---|
@@ -9,7 +9,7 @@ Baseline 25f7209. This table is a source-access inventory, not a claim that ever
 | dms | `src/core/physics/cece_dms.cpp` | seawater_conc, tskin, wind_speed | dms_emissions |
 | dms_fortran | `src/core/physics/cece_dms_fortran_bridge.cpp` |  |  |
 | dust | `src/core/physics/cece_dust.cpp` | erodibility, soil_moisture, wind_speed | dust_emissions |
-| fengsha | `src/core/physics/cece_fengsha.cpp` | air_density, clay_fraction, drag_partition, erodibility, friction_velocity, lake_fraction, land_mask, sand_fraction, silt_fraction, snow_fraction, soil_moisture, threshold_velocity | fengsha_dust_emissions |
+| fengsha | `src/core/physics/cece_fengsha.cpp` | air_density, clay_fraction, drag_partition, erodibility, friction_velocity, lake_fraction, land_mask, sand_fraction, silt_fraction, snow_fraction, soil_moisture, threshold_velocity; optional: leaf_area_index, obukhov_length, pbl_height, soil_temperature, stem_area_index | fengsha_dust_emissions |
 | fortran_bridge_example | `src/core/physics/cece_fortran_bridge.cpp` |  |  |
 | ginoux | `src/core/physics/cece_ginoux.cpp` | dust_source, lake_fraction, land_mask, particle_radius, surface_soil_wetness, u10m, v10m | ginoux_dust_emissions |
 | k14 | `src/core/physics/cece_k14.cpp` | air_density, clay_fraction, dust_source, friction_velocity, height, land_fraction, roughness_length, sand_fraction, silt_fraction, snow_fraction, soil_temperature, soil_texture, u_wind, v_wind, vegetation_fraction, vegetation_type, volumetric_soil_moisture | k14_dust_emissions |
