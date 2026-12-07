@@ -5,7 +5,8 @@
  * @file cece_speciation_config.hpp
  * @brief Data structures and loader for chemical mechanism speciation configuration.
  *
- * Defines the 19 MEGAN3 emission classes, speciation data structures (MechanismSpecies,
+ * Defines the 28 MEGAN3 emission classes (19 lumped MEGAN3 classes plus 9
+ * explicit MEGANv2.1 terpenoid compound classes), speciation data structures (MechanismSpecies,
  * SpeciationMapping, SpeciationConfig), and the SpeciationConfigLoader class that reads
  * mechanism species from MICM/OpenAtmos configuration files and emission speciation
  * mappings from CECE-specific dataset-oriented YAML files.
@@ -21,15 +22,22 @@
  */
 
 #include <conf/value.hpp>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace cece {
 
 /**
  * @enum EmissionClass
- * @brief The 19 MEGAN3 biogenic emission categories.
+ * @brief The MEGAN3 biogenic emission categories.
+ *
+ * Indices 0-18 are the lumped MEGAN3 classes. Indices 19-27 are explicit
+ * MEGANv2.1 compound classes (Guenther et al., 2012, Tables 1, 2, and 4) used by
+ * mappings that need individual terpenoids, e.g. GOCART MTPA/MTPO/LIMO.
  */
 enum class EmissionClass : int {
     ISOP = 0,
@@ -51,8 +59,20 @@ enum class EmissionClass : int {
     STRESS,
     OTHER,
     CO,
-    COUNT = 19
+    APIN,  ///< alpha-pinene
+    BPIN,  ///< beta-pinene
+    SABI,  ///< sabinene
+    CARE,  ///< 3-carene
+    LIMO,  ///< limonene
+    MYRC,  ///< myrcene
+    OCIM,  ///< t-beta-ocimene
+    OMON,  ///< other monoterpenes (MEGANv2.1 34-compound class)
+    FARN,  ///< alpha-farnesene
+    COUNT = 28
 };
+
+/// Number of MEGAN3 emission classes (EmissionClass::COUNT).
+inline constexpr int kNumEmissionClasses = static_cast<int>(EmissionClass::COUNT);
 
 /**
  * @brief Converts an EmissionClass enum value to its string name.
@@ -61,7 +81,9 @@ enum class EmissionClass : int {
  */
 inline std::string EmissionClassToString(EmissionClass ec) {
     static const char* names[] = {"ISOP", "MBO",  "MT_PINE", "MT_ACYC", "MT_CAMP", "MT_SABI", "MT_AROM", "NO",    "SQT_HR", "SQT_LR",
-                                  "MEOH", "ACTO", "ETOH",    "ACID",    "LVOC",    "OXPROD",  "STRESS",  "OTHER", "CO"};
+                                  "MEOH", "ACTO", "ETOH",    "ACID",    "LVOC",    "OXPROD",  "STRESS",  "OTHER", "CO",     "APIN",
+                                  "BPIN", "SABI", "CARE",    "LIMO",    "MYRC",    "OCIM",    "OMON",    "FARN"};
+    static_assert(sizeof(names) / sizeof(names[0]) == kNumEmissionClasses, "EmissionClass name table out of sync");
     int idx = static_cast<int>(ec);
     if (idx >= 0 && idx < static_cast<int>(EmissionClass::COUNT)) {
         return names[idx];
@@ -83,7 +105,10 @@ inline bool StringToEmissionClass(const std::string& name, EmissionClass& ec) {
         {"SQT_LR", EmissionClass::SQT_LR},   {"MEOH", EmissionClass::MEOH},       {"ACTO", EmissionClass::ACTO},
         {"ETOH", EmissionClass::ETOH},       {"ACID", EmissionClass::ACID},       {"LVOC", EmissionClass::LVOC},
         {"OXPROD", EmissionClass::OXPROD},   {"STRESS", EmissionClass::STRESS},   {"OTHER", EmissionClass::OTHER},
-        {"CO", EmissionClass::CO},
+        {"CO", EmissionClass::CO},           {"APIN", EmissionClass::APIN},       {"BPIN", EmissionClass::BPIN},
+        {"SABI", EmissionClass::SABI},       {"CARE", EmissionClass::CARE},       {"LIMO", EmissionClass::LIMO},
+        {"MYRC", EmissionClass::MYRC},       {"OCIM", EmissionClass::OCIM},       {"OMON", EmissionClass::OMON},
+        {"FARN", EmissionClass::FARN},
     };
     auto it = lookup.find(name);
     if (it != lookup.end()) {
@@ -100,10 +125,19 @@ inline bool StringToEmissionClass(const std::string& name, EmissionClass& ec) {
  * Parsed from MICM/OpenAtmos mechanism configuration files.
  * The molecular weight uses MICM convention (kg/mol) internally but
  * is stored as g/mol for consistency with CMAQ speciation factors.
+ *
+ * A species may additionally carry aerosol size-bin properties (density and
+ * dry-radius bounds) when it represents a size-resolved aerosol bin. These are
+ * optional and default to zero for gas-phase species.
  */
 struct MechanismSpecies {
-    std::string name;         ///< Species name (e.g., "ISOP", "TERP", "PAR")
-    double molecular_weight;  ///< Molecular weight in g/mol
+    std::string name;               ///< Species name (e.g., "ISOP", "TERP", "SS001")
+    double molecular_weight = 0.0;  ///< Molecular weight in g/mol
+    bool is_aerosol = false;        ///< True if the species defines aerosol bin properties
+    double density = 0.0;           ///< Aerosol dry particle density [kg/m^3]
+    double lower_radius = 0.0;      ///< Aerosol lower dry radius [um]
+    double upper_radius = 0.0;      ///< Aerosol upper dry radius [um]
+    double effective_radius = 0.0;  ///< Aerosol effective dry radius [um]
 };
 
 /**
@@ -167,7 +201,7 @@ class SpeciationConfigLoader {
      * @throws conf::Conf_Error if configuration syntax is invalid.
      * @throws std::invalid_argument if validation fails or dataset not found.
      */
-    SpeciationConfig Load(const std::string& mechanism_path, const std::string& mapping_path, const std::string& dataset = "MEGAN") const;
+    SpeciationConfig Load(const fs::path& mechanism_path, const fs::path& mapping_path, const std::string& dataset = "MEGAN") const;
 
     /**
      * @brief Serialize a SpeciationConfig back to valid YAML strings.

@@ -18,7 +18,17 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum, unique
 from typing import Any
+
+try:
+    from enum import StrEnum
+except ImportError:
+
+    class StrEnum(str, Enum):
+        __str__ = str.__str__
+        __format__ = str.__format__
+
 
 # Support both package (relative) and direct-module import
 try:
@@ -549,6 +559,35 @@ class DataVariableConfig:
         return result
 
 
+# Names the NetCDF writer always owns. A ``diagnostics:variables`` entry may
+# never reuse one; kept in sync with ``IsWriterManagedName`` in
+# ``include/cece/cece_config.hpp``.
+_WRITER_MANAGED_NAMES = frozenset({
+    "lon",
+    "lat",
+    "lev",
+    "time",
+    "lon_bnds",
+    "lat_bnds",
+    "mesh",
+})
+
+
+class GeometryReconstruction(str, Enum):
+    """Supported geometry reconstruction policies (also compatible with Python 3.10)."""
+
+    NONE = "none"
+    RECTILINEAR_MIDPOINT = "rectilinear_midpoint"
+    GAUSSIAN_LATLON = "gaussian_latlon"
+    CURVILINEAR_APPROXIMATE = "curvilinear_approximate"
+
+
+@unique
+class DataStreamKind(StrEnum):
+    GRID = "grid"
+    POINT = "point"
+
+
 _STREAM_ENUM_VALUES = {
     "taxmode": {"cycle", "extend", "limit"},
     "tintalgo": {"linear", "nearest"},
@@ -570,8 +609,6 @@ _STREAM_ENUM_VALUES = {
         "conservative",
         "cons",
         "conservative1st",
-        "consf",
-        "redist",
     },
     "cadence": {"series", "daily", "monthly", "hourly", "weekly", "stepwise", "step"},
     "time_label": {"auto", "start", "center", "end"},
@@ -602,9 +639,11 @@ class DataStreamConfig:
         Default is ``"nearest"``.
     mapalgo : str, optional
         Spatial mapping algorithm. One of ``"bilinear"``, ``"consd"``,
-        ``"consf"``, ``"nn"``, ``"redist"``, or ``"passthrough"``
+        ``"nn"``, or ``"passthrough"``
         (skip regridding when data is already on the model grid).
-        Default is ``"consd"``.
+        The default is ``"consd"`` for grid streams
+        and ``"passthrough"`` for point streams; no other value is allowed
+        for point streams.
     cadence : str, optional
         How file records are addressed. One of ``"series"`` (decode the
         file's time axis), ``"daily"``/``"monthly"`` (series with a calendar
@@ -633,9 +672,11 @@ class DataStreamConfig:
     name: str
     file_paths: list[str] = field(default_factory=list)
     variables: list[DataVariableConfig] = field(default_factory=list)
+    kind: str = "grid"
+    format: str = ""
     taxmode: str = "cycle"
     tintalgo: str = "nearest"
-    mapalgo: str = "consd"
+    mapalgo: str | None = None
     cadence: str = "series"
     time_label: str = "auto"
     dtlimit: int = 1500000000
@@ -644,15 +685,23 @@ class DataStreamConfig:
     yearAlign: int = 0
     offset: int = 0
     meshfile: str = ""
+    input_gridspec_file: str = ""
+    geometry_reconstruction: str = "none"
     lev_dimname: str = "lev"
     time_var: str = "time"
     lon_var: str = "lon"
     lat_var: str = "lat"
+    longitude_variable: str = ""
+    latitude_variable: str = ""
     time_units: str = ""
     calendar: str = ""
     data_model: str = "auto"
     refresh_interval_seconds: int = 0
     use_local_time: bool = False
+
+    def __post_init__(self) -> None:
+        if self.mapalgo is None:
+            self.mapalgo = "passthrough" if self.kind == "point" else "consd"
 
     def validate(self) -> None:
         """
@@ -678,6 +727,16 @@ class DataStreamConfig:
             raise ValueError("variables must be a non-empty list")
         for variable in self.variables:
             variable.validate()
+
+        _validate_string(self.kind, "stream kind")
+        try:
+            DataStreamKind(self.kind)
+        except ValueError:
+            raise ValueError(f"Invalid kind: {self.kind}") from None
+
+        _validate_string(self.format, "stream format", allow_empty=True)
+        self._validate_point_stream()
+
         for key, allowed in _STREAM_ENUM_VALUES.items():
             value = _validate_string(getattr(self, key), key)
             if value not in allowed:
@@ -704,14 +763,52 @@ class DataStreamConfig:
         self._validate_local_time()
         for key in (
             "meshfile",
+            "input_gridspec_file",
+            "geometry_reconstruction",
             "lev_dimname",
             "time_var",
             "lon_var",
             "lat_var",
+            "longitude_variable",
+            "latitude_variable",
             "time_units",
             "calendar",
         ):
             _validate_string(getattr(self, key), key, allow_empty=True)
+        if self.geometry_reconstruction not in {
+            value.value for value in GeometryReconstruction
+        }:
+            raise ValueError(
+                f"Invalid geometry_reconstruction: {self.geometry_reconstruction}"
+            )
+
+    def _validate_point_stream(self) -> None:
+        if self.kind == "point":
+            if self.format not in ("volcano_rc", "point_nc"):
+                raise ValueError(f"Invalid format for point stream: {self.format}")
+            if self.mapalgo != "passthrough":
+                raise ValueError("mapalgo must be passthrough on point streams")
+            if self.meshfile:
+                raise ValueError("meshfile is not permitted on point streams")
+            if self.use_local_time:
+                raise ValueError("use_local_time is not supported on point streams")
+        else:
+            if self.format:
+                raise ValueError("format is not permitted on grid streams")
+
+    def _validate_point_stream(self) -> None:
+        if self.kind == "point":
+            if self.format not in ("volcano_rc", "point_nc"):
+                raise ValueError(f"Invalid format for point stream: {self.format}")
+            if self.mapalgo != "passthrough":
+                raise ValueError("mapalgo must be passthrough on point streams")
+            if self.meshfile:
+                raise ValueError("meshfile is not permitted on point streams")
+            if self.use_local_time:
+                raise ValueError("use_local_time is not supported on point streams")
+        else:
+            if self.format:
+                raise ValueError("format is not permitted on grid streams")
 
     def _validate_local_time(self) -> None:
         if not isinstance(self.use_local_time, bool):
@@ -732,6 +829,8 @@ class DataStreamConfig:
             "name",
             "file",
             "variables",
+            "kind",
+            "format",
             "taxmode",
             "tintalgo",
             "mapalgo",
@@ -743,10 +842,15 @@ class DataStreamConfig:
             "yearAlign",
             "offset",
             "meshfile",
+            "input_gridspec_file",
+            "gridspec_file",
+            "geometry_reconstruction",
             "lev_dimname",
             "time_var",
             "lon_var",
             "lat_var",
+            "longitude_variable",
+            "latitude_variable",
             "time_units",
             "calendar",
             "data_model",
@@ -754,6 +858,12 @@ class DataStreamConfig:
             "use_local_time",
         }
         _reject_unknown_keys(values, allowed, where)
+        input_grid = values.get("input_gridspec_file", "")
+        grid_alias = values.get("gridspec_file", "")
+        if input_grid and grid_alias and input_grid != grid_alias:
+            raise ValueError(
+                f"{where}: input_gridspec_file and gridspec_file specify different paths"
+            )
         files = values.get("file", [])
         if isinstance(files, str):
             files = [files]
@@ -777,15 +887,22 @@ class DataStreamConfig:
         def normalized(key: str, default: str) -> str:
             return _validate_string(values.get(key, default), f"{where}.{key}").lower()
 
+        kind = normalized("kind", "grid")
+        format = _validate_string(
+            values.get("format", ""), f"{where}.format", allow_empty=True
+        ).lower()
+
+        mapalgo = normalized("mapalgo", "passthrough" if kind == "point" else "consd")
+
         result = cls(
             name=name,
             file_paths=files,
             variables=variables,
+            kind=kind,
+            format=format,
             taxmode=normalized("taxmode", "cycle"),
             tintalgo=normalized("tintalgo", "nearest"),
-            mapalgo=_validate_string(
-                values.get("mapalgo", "consd"), f"{where}.mapalgo"
-            ).lower(),
+            mapalgo=mapalgo,
             cadence=normalized("cadence", "series"),
             time_label=normalized("time_label", "auto"),
             dtlimit=values.get("dtlimit", 1500000000),
@@ -794,10 +911,14 @@ class DataStreamConfig:
             yearAlign=values.get("yearAlign", 0),
             offset=values.get("offset", 0),
             meshfile=values.get("meshfile", ""),
+            input_gridspec_file=input_grid or grid_alias,
+            geometry_reconstruction=normalized("geometry_reconstruction", "none"),
             lev_dimname=values.get("lev_dimname", "lev"),
             time_var=values.get("time_var", "time"),
             lon_var=values.get("lon_var", "lon"),
             lat_var=values.get("lat_var", "lat"),
+            longitude_variable=values.get("longitude_variable", ""),
+            latitude_variable=values.get("latitude_variable", ""),
             time_units=values.get("time_units", ""),
             calendar=values.get("calendar", ""),
             data_model=normalized("data_model", "auto"),
@@ -811,6 +932,12 @@ class DataStreamConfig:
         return result
 
     def to_dict(self) -> dict:
+        if self.kind == "point" and self.mapalgo != "passthrough":
+            raise ValueError("mapalgo must be passthrough on point streams")
+        if self.kind == "point":
+            _validate_string(self.meshfile, "meshfile", allow_empty=True)
+            if self.meshfile:
+                raise ValueError("meshfile is not permitted on point streams")
         result = {
             "name": self.name,
             "file": self.file_paths[0]
@@ -830,6 +957,8 @@ class DataStreamConfig:
             ],
         }
         defaults = {
+            "kind": "grid",
+            "format": "",
             "taxmode": "cycle",
             "tintalgo": "nearest",
             "mapalgo": "consd",
@@ -841,10 +970,14 @@ class DataStreamConfig:
             "yearAlign": 0,
             "offset": 0,
             "meshfile": "",
+            "input_gridspec_file": "",
+            "geometry_reconstruction": "none",
             "lev_dimname": "lev",
             "time_var": "time",
             "lon_var": "lon",
             "lat_var": "lat",
+            "longitude_variable": "",
+            "latitude_variable": "",
             "time_units": "",
             "calendar": "",
             "data_model": "auto",
@@ -853,7 +986,7 @@ class DataStreamConfig:
         }
         for key, default in defaults.items():
             value = getattr(self, key)
-            if value != default:
+            if value != default or (key == "mapalgo" and self.kind == "point"):
                 result[key] = value
         return result
 
@@ -915,6 +1048,10 @@ class DriverConfig:
     timestep_seconds: int = 3600
     log_file: str | None = None
     gridspec_file: str | None = None
+    longitude_variable: str = ""
+    latitude_variable: str = ""
+    geometry_reconstruction: str = "none"
+
     earthaccess_helper: str | None = None
     grid: GridConfig = field(default_factory=GridConfig)
     stacking_refresh_interval_seconds: int = 0
@@ -947,6 +1084,16 @@ class DriverConfig:
             _validate_string(self.log_file, "driver.log_file")
         if self.gridspec_file is not None:
             _validate_string(self.gridspec_file, "driver.gridspec_file")
+        for key in ("longitude_variable", "latitude_variable"):
+            _validate_string(getattr(self, key), f"driver.{key}", allow_empty=True)
+        _validate_string(self.geometry_reconstruction, "driver.geometry_reconstruction")
+        if self.geometry_reconstruction not in {
+            value.value for value in GeometryReconstruction
+        }:
+            raise ValueError(
+                f"Invalid driver.geometry_reconstruction: {self.geometry_reconstruction}"
+            )
+
         if self.earthaccess_helper is not None:
             _validate_string(self.earthaccess_helper, "driver.earthaccess_helper")
         self.grid.validate()
@@ -987,6 +1134,9 @@ class DriverConfig:
                 "timestep_seconds",
                 "log_file",
                 "gridspec_file",
+                "longitude_variable",
+                "latitude_variable",
+                "geometry_reconstruction",
                 "earthaccess_helper",
                 "grid",
                 "stacking_refresh_interval_seconds",
@@ -1039,6 +1189,7 @@ class OutputConfig:
     directory: str = "."
     filename_pattern: str = "cece_output_{YYYY}{MM}{DD}_{HH}{mm}{ss}.nc"
     frequency_steps: int = 1
+    include_diagnostics: bool = False
     fields: list[OutputFieldConfig] = field(default_factory=list)
     amio_worker_threads: int | None = None
     amio_staging_buffer_count: int = 2
@@ -1049,6 +1200,8 @@ class OutputConfig:
     def validate(self) -> None:
         if not isinstance(self.enabled, bool):
             raise ValueError("output.enabled must be a boolean")
+        if not isinstance(self.include_diagnostics, bool):
+            raise ValueError("output.include_diagnostics must be a boolean")
         _validate_string(self.directory, "output.directory")
         _validate_string(self.filename_pattern, "output.filename_pattern")
         _validate_global_attributes(self.global_attributes, "output.global_attributes")
@@ -1094,6 +1247,7 @@ class OutputConfig:
                 "directory",
                 "filename_pattern",
                 "frequency_steps",
+                "include_diagnostics",
                 "fields",
                 "amio_worker_threads",
                 "amio_staging_buffer_count",
@@ -1113,6 +1267,7 @@ class OutputConfig:
                 "filename_pattern", "cece_output_{YYYY}{MM}{DD}_{HH}{mm}{ss}.nc"
             ),
             frequency_steps=values.get("frequency_steps", 1),
+            include_diagnostics=values.get("include_diagnostics", False),
             fields=[
                 OutputFieldConfig.from_dict(item, f"{where}.fields[{index}]")
                 for index, item in enumerate(raw_fields)
@@ -1133,7 +1288,12 @@ class OutputConfig:
 
 @dataclass
 class DiagnosticsConfig:
-    output_interval: int = 0
+    output_interval_seconds: int = 0
+    # Deprecated alias for output_interval_seconds, kept so configs written
+    # before the rename still validate. None means the alias was absent.
+    # When both keys are present the canonical one wins, matching the C++
+    # parser.
+    output_interval: int | None = None
     grid_type: str = "native"
     grid_file: str = ""
     nx: int = 0
@@ -1143,9 +1303,15 @@ class DiagnosticsConfig:
 
     def validate(self) -> None:
         _validate_string(self.grid_type, "diagnostics.grid_type")
-        _validate_integer(self.output_interval, "diagnostics.output_interval")
-        if self.output_interval < 0:
-            raise ValueError("diagnostics.output_interval must be non-negative")
+        _validate_integer(
+            self.output_interval_seconds, "diagnostics.output_interval_seconds"
+        )
+        if self.output_interval_seconds < 0:
+            raise ValueError("diagnostics.output_interval_seconds must be non-negative")
+        if self.output_interval is not None:
+            _validate_integer(self.output_interval, "diagnostics.output_interval")
+            if self.output_interval < 0:
+                raise ValueError("diagnostics.output_interval must be non-negative")
         if self.grid_type not in {"native", "gaussian", "mesh"}:
             raise ValueError(f"Invalid diagnostics.grid_type: {self.grid_type}")
         _validate_string(self.grid_file, "diagnostics.grid_file", allow_empty=True)
@@ -1169,11 +1335,24 @@ class DiagnosticsConfig:
             values = _require_mapping(data, where)
             _reject_unknown_keys(
                 values,
-                {"output_interval", "grid_type", "grid_file", "nx", "ny", "variables"},
+                {
+                    "output_interval",
+                    "output_interval_seconds",
+                    "grid_type",
+                    "grid_file",
+                    "nx",
+                    "ny",
+                    "variables",
+                },
                 where,
             )
+            alias = values.get("output_interval")
+            canonical = values.get("output_interval_seconds")
+            if canonical is None:
+                canonical = alias if alias is not None else 0
             result = cls(
-                output_interval=values.get("output_interval", 0),
+                output_interval_seconds=canonical,
+                output_interval=alias,
                 grid_type=values.get("grid_type", "native"),
                 grid_file=values.get("grid_file", ""),
                 nx=values.get("nx", 0),
@@ -1380,7 +1559,12 @@ class ValidationResult:
     ...         print(err)
     """
 
-    def __init__(self, is_valid: bool = True, errors: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        is_valid: bool = True,
+        errors: list[str] | None = None,
+        warnings: list[str] | None = None,
+    ) -> None:
         """
         Initialize validation result.
 
@@ -1390,9 +1574,14 @@ class ValidationResult:
             Whether validation passed. Default is ``True``.
         errors : list of str or None, optional
             List of error messages. Default is ``None`` (empty list).
+        warnings : list of str or None, optional
+            List of non-fatal advisories. They never flip ``is_valid`` and
+            never fail ``from_dict``; they surface likely-stale config for a
+            human to look at. Default is ``None`` (empty list).
         """
         self.is_valid = is_valid
         self.errors = errors or []
+        self.warnings = warnings or []
 
     def __bool__(self) -> bool:
         """Return ``True`` if validation passed."""
@@ -1400,9 +1589,16 @@ class ValidationResult:
 
     def __str__(self) -> str:
         """Return a human-readable summary of the validation result."""
+        parts: list[str] = []
         if self.is_valid:
-            return "Validation passed"
-        return "Validation failed:\n" + "\n".join(f"  - {e}" for e in self.errors)
+            parts.append("Validation passed")
+        else:
+            parts.append(
+                "Validation failed:\n" + "\n".join(f"  - {e}" for e in self.errors)
+            )
+        if self.warnings:
+            parts.append("Warnings:\n" + "\n".join(f"  - {w}" for w in self.warnings))
+        return "\n".join(parts)
 
 
 class CeceConfig:
@@ -1531,9 +1727,11 @@ class CeceConfig:
         name: str,
         file_paths: str | list[str],
         variables: dict[str, str] | list[DataVariableConfig] | None = None,
+        kind: str = "grid",
+        format: str = "",
         taxmode: str = "cycle",
         tintalgo: str = "nearest",
-        mapalgo: str = "consd",
+        mapalgo: str | None = None,
         cadence: str = "series",
         time_label: str = "auto",
         **stream_options: Any,
@@ -1551,6 +1749,10 @@ class CeceConfig:
             Mapping of file variable names to model variable names, or a list
             of ``DataVariableConfig`` objects. If omitted or empty, the stream
             name is mapped to itself.
+        kind : str, optional
+            Stream kind. One of ``"grid"`` or ``"point"``. Default is ``"grid"``.
+        format : str, optional
+            Stream format. Required if kind is ``"point"``, forbidden otherwise. Default is empty string.
         taxmode : str, optional
             Behavior outside the file's coverage. One of ``"cycle"``,
             ``"extend"``, or ``"limit"``. Default is ``"cycle"``.
@@ -1559,9 +1761,11 @@ class CeceConfig:
             ``"nearest"``. Default is ``"nearest"``.
         mapalgo : str, optional
             Spatial mapping algorithm. One of ``"bilinear"``, ``"consd"``,
-            ``"consf"``, ``"nn"``, ``"redist"``, or ``"passthrough"``
+            ``"nn"``, or ``"passthrough"``
             (skip regridding when data is already on the model grid).
-            Default is ``"consd"``.
+            The default is ``"consd"`` for grid
+            streams and ``"passthrough"`` for point streams; no other value is
+            allowed for point streams.
         cadence : str, optional
             How file records are addressed: ``"series"``, ``"daily"``,
             ``"monthly"``, ``"hourly"``, ``"weekly"``, or ``"stepwise"``
@@ -1597,10 +1801,14 @@ class CeceConfig:
             "yearAlign",
             "offset",
             "meshfile",
+            "input_gridspec_file",
+            "geometry_reconstruction",
             "lev_dimname",
             "time_var",
             "lon_var",
             "lat_var",
+            "longitude_variable",
+            "latitude_variable",
             "time_units",
             "calendar",
             "data_model",
@@ -1611,14 +1819,16 @@ class CeceConfig:
         if unknown_options:
             raise ValueError(f"Unknown data stream option: {min(unknown_options)}")
         stream = DataStreamConfig(
-            name,
-            file_paths,
-            variables,
-            taxmode,
-            tintalgo,
-            mapalgo,
-            cadence,
-            time_label,
+            name=name,
+            file_paths=file_paths,
+            variables=variables,
+            kind=kind,
+            format=format,
+            taxmode=taxmode,
+            tintalgo=tintalgo,
+            mapalgo=mapalgo,
+            cadence=cadence,
+            time_label=time_label,
             **stream_options,
         )
         stream.validate()
@@ -1765,6 +1975,22 @@ class CeceConfig:
                     lambda factors=factors: _validate_temporal_factors(factors),
                 )
 
+        errors.extend(self._temporal_cycle_reference_errors())
+
+        diag_errors, diag_warnings = self._diagnostics_surface_checks()
+        errors.extend(diag_errors)
+
+        return ValidationResult(
+            is_valid=len(errors) == 0, errors=errors, warnings=diag_warnings
+        )
+
+    def _temporal_cycle_reference_errors(self) -> list[str]:
+        """Species-layer temporal cycle references against defined cycles.
+
+        Returns the error strings; they are appended to the aggregate list by
+        ``validate`` so the per-section ``capture`` helper stays local there.
+        """
+        errors: list[str] = []
         available_cycles = set(self._temporal_cycles) | set(self._temporal_profiles)
         expected_lengths = {
             "diurnal_cycle": 24,
@@ -1794,8 +2020,55 @@ class CeceConfig:
                             f"{expected_length} factors; "
                             f"got {len(factors)}"
                         )
+        return errors
 
-        return ValidationResult(is_valid=len(errors) == 0, errors=errors)
+    def _diagnostics_surface_checks(self) -> tuple[list[str], list[str]]:
+        """Cross-section rules for the diagnostics publication surface.
+
+        Mirrors the C++ parser: the checks only run when the channel is live
+        (``output.include_diagnostics`` true), so a dormant block stays inert
+        and existing configs keep loading unchanged. Returns ``(errors,
+        warnings)``; warnings never fail validation.
+        """
+        errors: list[str] = []
+        warnings: list[str] = []
+        diagnostics = self._diagnostics_config
+        output = self._output_config
+        driver = self._driver_config
+        if diagnostics is None or output is None:
+            return errors, warnings
+        if not output.include_diagnostics:
+            # Dormant block: advisory only. Species names here were valid
+            # before the diagnostics surface existed and would be rejected
+            # the moment the channel is enabled.
+            for name in diagnostics.variables:
+                if name in self._species:
+                    warnings.append(
+                        f"diagnostics:variables entry '{name}' names a declared "
+                        "species; enabling output.include_diagnostics would "
+                        "reject it (the list filters scheme diagnostics, not "
+                        "species emissions)."
+                    )
+            return errors, warnings
+        interval = diagnostics.output_interval_seconds
+        timestep = driver.timestep_seconds if driver is not None else 0
+        if interval > 0 and timestep >= 1 and interval % timestep != 0:
+            errors.append(
+                f"diagnostics.output_interval_seconds ({interval}) must be a "
+                f"multiple of driver.timestep_seconds ({timestep})."
+            )
+        for name in diagnostics.variables:
+            if name in _WRITER_MANAGED_NAMES:
+                errors.append(
+                    f"diagnostics:variables entry '{name}' collides with a "
+                    "reserved coordinate variable name."
+                )
+            elif name in self._species:
+                errors.append(
+                    f"diagnostics:variables entry '{name}' collides with a "
+                    "declared species name."
+                )
+        return errors, warnings
 
     def to_yaml(self) -> str:
         """
@@ -1907,7 +2180,12 @@ class CeceConfig:
                 diagnostics.variables
                 if diagnostics.sequence_form
                 else {
-                    "output_interval": diagnostics.output_interval,
+                    "output_interval_seconds": diagnostics.output_interval_seconds,
+                    **(
+                        {"output_interval": diagnostics.output_interval}
+                        if diagnostics.output_interval is not None
+                        else {}
+                    ),
                     "grid_type": diagnostics.grid_type,
                     "grid_file": diagnostics.grid_file,
                     "nx": diagnostics.nx,
@@ -1922,6 +2200,7 @@ class CeceConfig:
                 "directory": output.directory,
                 "filename_pattern": output.filename_pattern,
                 "frequency_steps": output.frequency_steps,
+                "include_diagnostics": output.include_diagnostics,
                 "fields": [
                     {"name": item.name, "attributes": item.attributes}
                     for item in output.fields
@@ -1946,6 +2225,9 @@ class CeceConfig:
                 "timestep_seconds": driver.timestep_seconds,
                 "log_file": driver.log_file,
                 "gridspec_file": driver.gridspec_file,
+                "longitude_variable": driver.longitude_variable,
+                "latitude_variable": driver.latitude_variable,
+                "geometry_reconstruction": driver.geometry_reconstruction,
                 "earthaccess_helper": driver.earthaccess_helper,
                 "grid": {
                     "grid_name": driver.grid.grid_name,
