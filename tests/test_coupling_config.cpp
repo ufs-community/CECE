@@ -242,14 +242,14 @@ nuopc:
       units: "kg m-2 s-1"
 )YAML"));
     int count = -1, rc = -1;
-    cece_nuopc_export_count(path_.c_str(), static_cast<int>(path_.size()), &count, &rc);
+    cece_nuopc_export_count(path_.c_str(), static_cast<int>(path_.native().size()), &count, &rc);
     EXPECT_EQ(rc, 0);
     EXPECT_EQ(count, 1);
 
     WriteFile(path_, WithFire("nuopc: {}\n"));
     count = -1;
     rc = -1;
-    cece_nuopc_export_count(path_.c_str(), static_cast<int>(path_.size()), &count, &rc);
+    cece_nuopc_export_count(path_.c_str(), static_cast<int>(path_.native().size()), &count, &rc);
     EXPECT_NE(rc, 0);
     EXPECT_EQ(count, 0);
 }
