@@ -88,42 +88,171 @@ degrees, represented as 235 to 294 degrees to match the products' 0-to-360
 longitude coordinates. They select source-resolved allocation, fixed UTC
 cutoffs and unscaled inputs. Runtime target-cell areas use AXIS's great-circle
 edge convention; RAVE curvilinear source areas use the same polygon method,
-while GBBEPx source areas retain the regular 0.1-degree product bounds. Run
-preflight from the repository root:
+while GBBEPx source areas retain the regular 0.1-degree product bounds.
+
+## Preparing and running GBBEPx and RAVE
+
+The workflow is: local product files -> source manifest -> preflight ->
+normalized interval files and manifest -> CECE driver. The following commands
+run from the repository root and use existing gridded emissions products, not
+raw satellite observations.
+
+### 1. Build CECE
+
+In an environment with CECE's build dependencies configured, use an existing
+build directory or configure one as described in the [README](../README.md).
+Python 3.10 or later and PyYAML are also required.
+
+```bash
+cmake --build build --target cece_fire_product_normalize cece_standalone_driver
+export CECE_FIRE_PRODUCT_NORMALIZER=build/cece_fire_product_normalize
+```
+
+Substitute your build directory if it is not named `build`.
+
+### 2. Obtain and hash the product files
+
+Place the sample files at the locations referenced by the example source
+manifests. The [product sample manifest](../data/fire/product_samples_manifest.yaml)
+records their sources and expected hashes. Check the files with:
+
+```bash
+sha256sum \
+  data/fire/product_samples/GBBEPx-all01GRID_v4r0_20230224_sample.nc \
+  data/fire/product_samples/RAVE-HrlyEmiss-13km_v2r0_20260701_sample.nc
+```
+
+Expected SHA256 values:
+
+```text
+GBBEPx  4dbcff118dd4bf78013d69a260c4700225464f1c0c3301839eb62d74ba40b56c
+RAVE    0ac99097022d50bd9128af93df8268a3d53f96b70bad8d267cfde497ab264141
+```
+
+For different product files, calculate their hashes instead of reusing these.
+
+### 3. Create or update source manifests
+
+Use the [GBBEPx source manifest](../examples/fire_sources/gbbepx_v4r0.yaml)
+and [RAVE source manifest](../examples/fire_sources/rave_v2r0.yaml) as
+templates. For each source interval, provide a unique `source_id`, adapter
+and product versions, variant, interval start and end, acquisition and
+availability timestamps, `local_path`, and the input file's `content_sha256`.
+Relative `local_path` values are resolved relative to the source manifest.
+
+GBBEPx uses `gbbepx-v4r0` and daily intervals; RAVE uses `rave-v2r0` and
+hourly intervals. The declarations must agree with the files. Normalization
+currently requires local files; preparation does not download remote products.
+
+### 4. Configure the CECE run
+
+Start with one of the native or factor configurations for each product in the
+table above. For your data, adjust the driver dates, timestep and target grid;
+`source_manifest`; `input_manifest`; output directory; and fixed
+`availability_cutoff`. Sources must cover the requested intervals and be
+acquired and available by the applicable cutoff. CECE driver clock values use
+`YYYY-MM-DDTHH:MM:SS` without a timezone suffix; preparation interprets them
+as UTC. Product, source-manifest and cutoff timestamps use UTC with a trailing
+`Z`.
+
+The preparation `--output-dir` must contain the `manifest.yaml` named by the
+configuration's `input_manifest`. The supplied native and factor examples for
+each product share a prepared manifest; choose one configuration per run and
+do not add their outputs together.
+
+### 5. Preflight
 
 ```bash
 python scripts/prepare_fire_inputs.py \
   --config examples/cece_config_fire_rave_cb6_speciation.yaml \
   --output-dir examples/fire_inputs/rave --preflight-only
+
+python scripts/prepare_fire_inputs.py \
+  --config examples/cece_config_fire_gbbepx_cb6_speciation.yaml \
+  --output-dir examples/fire_inputs/gbbepx --preflight-only
 ```
 
-Equivalent config/source-manifest pairs are provided for RAVE native, GBBEPx
-native and GBBEPx factor mode. Preflight checks their actual sample hashes and
-metadata declarations; it does not normalize or run CECE. From the repository
-root, build the normalizer and driver, normalize once per product, then run
-each native or factor configuration separately:
+Preflight checks configuration, source hashes and selection policies without
+creating normalized files or running CECE. Decoder checks against actual
+product metadata happen during normalization.
+
+### 6. Normalize
 
 ```bash
-cmake --build build --target cece_fire_product_normalize cece_standalone_driver
-export CECE_FIRE_PRODUCT_NORMALIZER=build/cece_fire_product_normalize
 python scripts/prepare_fire_inputs.py \
   --config examples/cece_config_fire_rave_cb6_speciation.yaml \
   --output-dir examples/fire_inputs/rave
+
 python scripts/prepare_fire_inputs.py \
   --config examples/cece_config_fire_gbbepx_cb6_speciation.yaml \
   --output-dir examples/fire_inputs/gbbepx
+```
+
+Each output directory receives `manifest.yaml` and an `intervals/` directory
+containing normalized NetCDF files. Preparation computes the generated hashes
+automatically. If an existing manifest is incompatible, inspect the change and
+use `--overwrite` when replacement is intended.
+
+### 7. Understand and verify the SHA256 values
+
+| Field | What is hashed | How it is supplied or checked |
+|---|---|---|
+| Source manifest `sources[].content_sha256` | Original product NetCDF file bytes | Calculate it when creating the source manifest; preparation verifies it. |
+| Prepared manifest `sources[].content_sha256` | The same original product file | Preparation records it. |
+| Prepared manifest `intervals[].source_content_sha256` | The same original product file | Preparation records it as interval provenance. |
+| Prepared manifest `intervals[].content_sha256` | Generated normalized interval NetCDF file bytes | Preparation calculates it; runtime verifies the file. |
+| Prepared manifest `intervals[].grid_sha256` | Serialized grid identity and geometry, not a file | The decoder calculates it. |
+| Prepared manifest `source_manifest_sha256` | Exact bytes of the input source-manifest YAML | Preparation calculates it; even YAML formatting changes can change it. |
+
+The grid identity includes the grid ID, coordinate system, longitude
+convention, selected window, coordinates, bounds and cell areas. The interval
+filename includes the first 12 characters of the hash of the source ID string
+and the first 12 characters of the normalized file hash; the manifest records
+the full file hashes.
+
+For example, verify the source manifests and generated interval files with:
+
+```bash
+sha256sum examples/fire_sources/gbbepx_v4r0.yaml
+sha256sum examples/fire_inputs/gbbepx/intervals/*.nc
+
+sha256sum examples/fire_sources/rave_v2r0.yaml
+sha256sum examples/fire_inputs/rave/intervals/*.nc
+```
+
+Compare the results with the corresponding fields in each generated
+`manifest.yaml`, matching interval files by their `path`. Older interval files
+may also remain in the directory after replacement.
+
+Other hashes appear with additional options. `cutoff_schedule_sha256` hashes
+the schedule file; a product-time profile's `content_sha256` hashes its profile
+file. Scaling and component profiles can carry separate identity hashes; for
+RAVE's embedded scaled variant, the scaling identity uses the source-file hash.
+Profile assets may also have their own pinned file hashes. These are distinct
+from the interval and source hashes. The examples above use fixed cutoffs,
+source-resolved timing and unscaled inputs.
+
+### 8. Run the driver
+
+For example, run the native configuration for each product:
+
+```bash
 ./build/cece_standalone_driver examples/cece_config_fire_rave_cb6_native.yaml
-./build/cece_standalone_driver examples/cece_config_fire_rave_cb6_speciation.yaml
 ./build/cece_standalone_driver examples/cece_config_fire_gbbepx_cb6_native.yaml
+```
+
+Alternatively, run either product's factor configuration against its prepared
+manifest:
+
+```bash
+./build/cece_standalone_driver examples/cece_config_fire_rave_cb6_speciation.yaml
 ./build/cece_standalone_driver examples/cece_config_fire_gbbepx_cb6_speciation.yaml
 ```
 
-CECE driver clock values use `YYYY-MM-DDTHH:MM:SS` without a timezone suffix;
-the preparation helper interprets these driver values as UTC. Product and
-source-manifest timestamps remain explicitly UTC with a trailing `Z`.
-
-Both chemistry choices for a product reuse its normalized input manifest; they
-are alternatives and must not be added together.
+Outputs are written to the selected configuration's `output.directory`, with
+fluxes in `kg m-2 s-1`. The chemistry and diagnostic limitations above apply.
+GBBEPx lacks source CH4, TPM and VOC; requesting an unavailable source species
+is an error.
 
 ## Proposed GOCART-2G product examples
 
