@@ -254,6 +254,129 @@ fluxes in `kg m-2 s-1`. The chemistry and diagnostic limitations above apply.
 GBBEPx lacks source CH4, TPM and VOC; requesting an unavailable source species
 is an error.
 
+## Longer tests: three days per product
+
+The same workflow applies to longer periods. The following example runs the
+products **separately**: GBBEPx from 2023-02-24 through 2023-02-26, and RAVE
+from 2026-07-01 through 2026-07-03. Both end times are exclusive. Obtain the
+additional actual product files first; the one-interval examples above do not
+provide all the files needed for these three-day runs.
+
+1. **Collect and hash the files.** Use three GBBEPx daily files covering
+   `[2023-02-24T00:00:00Z, 2023-02-27T00:00:00Z)` and 72 RAVE hourly files
+   covering `[2026-07-01T00:00:00Z, 2026-07-04T00:00:00Z)`. Calculate a
+   separate hash for each file, substituting your actual directories:
+
+   ```bash
+   sha256sum /path/to/gbbepx/*.nc
+   sha256sum /path/to/rave/*.nc
+   ```
+
+   A hash identifies the exact file bytes, not its date. Different files need
+   not have different hashes if their bytes are identical.
+
+2. **Create separate source manifests and configurations.** From the
+   repository root, copy the existing examples to new files so the original
+   examples remain unchanged:
+
+   ```bash
+   mkdir -p fire_3day
+   cp examples/fire_sources/gbbepx_v4r0.yaml fire_3day/gbbepx_sources.yaml
+   cp examples/fire_sources/rave_v2r0.yaml fire_3day/rave_sources.yaml
+   cp examples/cece_config_fire_gbbepx_cb6_native.yaml fire_3day/gbbepx_config.yaml
+   cp examples/cece_config_fire_rave_cb6_native.yaml fire_3day/rave_config.yaml
+   ```
+
+   Edit each source manifest's `sources` list to contain one entry per file:
+   three GBBEPx entries or 72 RAVE entries. Copy the respective template
+   entry, then set a unique `source_id`, actual `local_path`, file-specific
+   `content_sha256`, interval bounds, and actual `acquired_at` and
+   `available_at` values for every file. Keep the matching product, adapter,
+   version, variant and chemistry declarations. Paths are absolute or relative
+   to the new source manifest's directory; the copied example's relative path
+   must therefore be updated. Do not invent acquisition times or reuse a hash
+   for a different file.
+
+   Intervals must cover the run period without gaps or overlapping selected
+   intervals. Include only sources overlapping the requested model period:
+   preflight rejects a selected source outside it. Each manifest is for its
+   own product, not a mixture of GBBEPx and RAVE.
+
+3. **Configure each run.** In `fire_3day/gbbepx_config.yaml`, set:
+
+   ```yaml
+   driver:
+     start_time: '2023-02-24T00:00:00'
+     end_time: '2023-02-27T00:00:00'
+     timestep_seconds: 86400
+   ```
+
+   In `fire_3day/rave_config.yaml`, set:
+
+   ```yaml
+   driver:
+     start_time: '2026-07-01T00:00:00'
+     end_time: '2026-07-04T00:00:00'
+     timestep_seconds: 3600
+   ```
+
+   These are partial snippets: retain the copied `driver.grid` and the rest of
+   each configuration. Set the fire options `source_manifest` to
+   `fire_3day/gbbepx_sources.yaml` or `fire_3day/rave_sources.yaml`, and
+   `input_manifest` to `fire_3day/gbbepx_inputs/manifest.yaml` or
+   `fire_3day/rave_inputs/manifest.yaml`, respectively. Set separate
+   `output.directory` values as well.
+
+   Choose a fixed UTC `availability_cutoff` at or after the actual acquisition
+   and availability times of every selected source. For a test with
+   different cutoffs per model interval, use the supported `host_supplied`
+   cutoff schedule instead. Retain the matching adapter and
+   `product_time_allocation: source_resolved` from each copied example.
+
+4. **Preflight and normalize.** Build and set
+   `CECE_FIRE_PRODUCT_NORMALIZER` as in step 1 above. Then run:
+
+   ```bash
+   python scripts/prepare_fire_inputs.py \
+     --config fire_3day/gbbepx_config.yaml \
+     --output-dir fire_3day/gbbepx_inputs --preflight-only
+   python scripts/prepare_fire_inputs.py \
+     --config fire_3day/rave_config.yaml \
+     --output-dir fire_3day/rave_inputs --preflight-only
+
+   python scripts/prepare_fire_inputs.py \
+     --config fire_3day/gbbepx_config.yaml \
+     --output-dir fire_3day/gbbepx_inputs
+   python scripts/prepare_fire_inputs.py \
+     --config fire_3day/rave_config.yaml \
+     --output-dir fire_3day/rave_inputs
+   ```
+
+   Preparation verifies each input hash and creates one normalized interval
+   file per selected source. Each prepared manifest records the individual
+   source and normalized-file hashes, plus one `source_manifest_sha256` for
+   the complete source YAML. `grid_sha256` may be shared by intervals with the
+   same decoded grid identity and geometry; it is not a combined emissions
+   hash.
+
+5. **Run and check outputs.**
+
+   ```bash
+   ./build/cece_standalone_driver fire_3day/gbbepx_config.yaml
+   ./build/cece_standalone_driver fire_3day/rave_config.yaml
+   ```
+
+   CECE checks the relevant normalized files and requires complete temporal
+   coverage for every requested model interval. It does not reopen the
+   original product files during prepared runtime. Inspect the configured
+   output directories for the three daily or 72 hourly outputs.
+
+If a source file changes, recalculate its hash and update its manifest entry
+before preparing again. Adding or editing entries also changes the hash of the
+entire source manifest. Use `--overwrite` when intentionally replacing an
+incompatible prepared manifest; older normalized files may remain on disk, but
+the current manifest identifies the files used by the run.
+
 ## Proposed GOCART-2G product examples
 
 The nonproduction [GOCART-2G profile](../data/fire/ufschem_gocart2g_profile.yaml)
