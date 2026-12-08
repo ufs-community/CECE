@@ -454,6 +454,7 @@ set(
   src/core/cece_band_decomposition.cpp
   src/core/cece_clock.cpp
   src/core/cece_config_parser.cpp
+  src/core/cece_date_tokens.cpp
   src/core/cece_compute.cpp
   src/core/cece_local_time.cpp
   src/core/cece_utc_grid.cpp
@@ -779,6 +780,14 @@ if(TARGET test_driver_integration_end_to_end)
       CECE_DIAGNOSTICS_MPIEXEC="${MPIEXEC_EXECUTABLE}"
       CECE_DIAGNOSTICS_MPI_NP_FLAG="${MPIEXEC_NUMPROC_FLAG}"
       CECE_DIAGNOSTICS_MPI_PREFLAGS="${_cece_diagnostics_mpi_preflags}"
+  )
+endif()
+
+if(TARGET test_stream_date_tokens)
+  add_dependencies(test_stream_date_tokens cece_standalone_driver)
+  target_compile_definitions(
+    test_stream_date_tokens
+    PRIVATE CECE_DATE_TOKENS_DRIVER="$<TARGET_FILE:cece_standalone_driver>"
   )
 endif()
 

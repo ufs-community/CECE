@@ -7,6 +7,7 @@
 #include <string>
 
 #include "cece/cece_config.hpp"
+#include "cece/cece_date_tokens.hpp"
 #include "cece/cece_geometry_config.hpp"
 #include "cece/cece_string_utils.hpp"
 #include "conf/config.hpp"
@@ -331,6 +332,15 @@ CeceConfig ParseConfig(const std::string& filename) {
                 if (to_lower(stream.tintalgo) != "nearest") {
                     throw std::invalid_argument(where + ": use_local_time requires tintalgo: nearest.");
                 }
+            }
+            const bool templated =
+                std::any_of(stream.file_paths.begin(), stream.file_paths.end(), [](const std::string& path) { return has_date_tokens(path); });
+            if (templated && !node["taxmode"]) {
+                stream.taxmode = kTemplatedDefaultTaxmode;
+            }
+            for (const auto& path : stream.file_paths) {
+                validate_stream_file_pattern(path, stream.taxmode, stream.yearFirst, stream.yearLast, stream.yearAlign,
+                                             "cece_data.streams[" + std::to_string(i) + "] ('" + stream.name + "')");
             }
             config.cece_data.streams.push_back(std::move(stream));
         }

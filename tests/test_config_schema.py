@@ -431,6 +431,54 @@ def test_stream_enum_types_fail_as_configuration_errors():
         config.CeceConfig.from_dict(invalid)
 
 
+def _templated_stream_config(**stream_keys):
+    stream = {
+        "name": "SO2",
+        "file": "qfed2.emis_so2.006.%y4%m2%d2.nc4",
+        "variables": ["SO2"],
+    }
+    stream.update(stream_keys)
+    return {"cece_data": {"streams": [stream]}}
+
+
+def test_stream_date_tokens_default_to_limit_and_round_trip():
+    parsed = config.CeceConfig.from_dict(_templated_stream_config())
+
+    assert parsed.cece_data["streams"][0].taxmode == "limit"
+    dumped = parsed.to_dict()
+    assert (
+        dumped["cece_data"]["streams"][0]["file"] == "qfed2.emis_so2.006.%y4%m2%d2.nc4"
+    )
+    assert config.CeceConfig.from_dict(dumped).to_dict() == dumped
+
+
+def test_stream_date_tokens_accept_extend():
+    parsed = config.CeceConfig.from_dict(
+        _templated_stream_config(file="flux_%y4%m2%d2_%h2%n2.nc", taxmode="extend")
+    )
+    assert parsed.cece_data["streams"][0].taxmode == "extend"
+
+
+@pytest.mark.parametrize(
+    ("stream_keys", "message"),
+    [
+        ({"file": "daily_%y4%m2%D2.nc"}, r"unknown date token '%D2'"),
+        ({"file": "daily_%Y%m%d.nc"}, r"unknown date token '%Y%'"),
+        ({"taxmode": "cycle"}, r"taxmode 'cycle' is not supported with date tokens"),
+        ({"yearAlign": 2019}, r"yearFirst/yearLast/yearAlign are not supported"),
+    ],
+)
+def test_stream_date_tokens_reject_unsupported_options(stream_keys, message):
+    with pytest.raises(ValueError, match=message):
+        config.CeceConfig.from_dict(_templated_stream_config(**stream_keys))
+
+
+def test_add_data_stream_date_tokens_default_to_limit():
+    cfg = config.CeceConfig()
+    cfg.add_data_stream("SO2", "so2_%y4%m2%d2.nc", {"SO2": "SO2"})
+    assert cfg.cece_data["streams"][0].taxmode == "limit"
+
+
 def test_mapalgo_is_normalized_to_lowercase():
     parsed = config.CeceConfig.from_dict({
         "cece_data": {

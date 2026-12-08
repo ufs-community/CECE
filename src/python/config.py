@@ -588,6 +588,27 @@ class DataStreamKind(StrEnum):
     POINT = "point"
 
 
+# Date tokens a stream file name may contain (CATChem / MAPL ExtData spelling).
+_DATE_TOKENS = ("%y4", "%m2", "%d2", "%h2", "%n2")
+# taxmode a templated stream uses when none is configured.
+_TEMPLATED_DEFAULT_TAXMODE = "limit"
+
+
+def _unknown_date_token(path: str) -> str:
+    """Return the first ``%`` sequence in ``path`` that is not a date token, or ``""``."""
+    pos = path.find("%")
+    while pos != -1:
+        token = path[pos : pos + 3]
+        if token not in _DATE_TOKENS:
+            return token
+        pos = path.find("%", pos + 3)
+    return ""
+
+
+def _has_date_tokens(path: str) -> bool:
+    return any(token in path for token in _DATE_TOKENS)
+
+
 _STREAM_ENUM_VALUES = {
     "taxmode": {"cycle", "extend", "limit"},
     "tintalgo": {"linear", "nearest"},
@@ -633,7 +654,9 @@ class DataStreamConfig:
     taxmode : str, optional
         Behavior when the simulation time falls outside the file's coverage.
         One of ``"cycle"`` (wrap), ``"extend"`` (clamp to the nearest end),
-        or ``"limit"`` (fail). Default is ``"cycle"``.
+        or ``"limit"`` (fail). Default is ``"cycle"``, or ``"limit"`` when a
+        file name contains date tokens (``%y4``, ``%m2``, ``%d2``, ``%h2``,
+        ``%n2``); such streams accept only ``"limit"`` and ``"extend"``.
     tintalgo : str, optional
         Time interpolation algorithm. One of ``"linear"``, ``"nearest"``.
         Default is ``"nearest"``.
@@ -674,7 +697,7 @@ class DataStreamConfig:
     variables: list[DataVariableConfig] = field(default_factory=list)
     kind: str = "grid"
     format: str = ""
-    taxmode: str = "cycle"
+    taxmode: str | None = None
     tintalgo: str = "nearest"
     mapalgo: str | None = None
     cadence: str = "series"
@@ -702,6 +725,12 @@ class DataStreamConfig:
     def __post_init__(self) -> None:
         if self.mapalgo is None:
             self.mapalgo = "passthrough" if self.kind == "point" else "consd"
+        if self.taxmode is None:
+            templated = isinstance(self.file_paths, list) and any(
+                isinstance(path, str) and _has_date_tokens(path)
+                for path in self.file_paths
+            )
+            self.taxmode = _TEMPLATED_DEFAULT_TAXMODE if templated else "cycle"
 
     def validate(self) -> None:
         """
@@ -719,6 +748,7 @@ class DataStreamConfig:
         _validate_string_list(self.file_paths, "file")
         for path in self.file_paths:
             _validate_string(path, "file path")
+        self._validate_date_tokens()
         if not isinstance(self.variables, list) or any(
             not isinstance(variable, DataVariableConfig) for variable in self.variables
         ):
@@ -810,6 +840,28 @@ class DataStreamConfig:
             if self.format:
                 raise ValueError("format is not permitted on grid streams")
 
+    def _validate_date_tokens(self) -> None:
+        for path in self.file_paths:
+            unknown = _unknown_date_token(path)
+            if unknown:
+                raise ValueError(
+                    f"unknown date token '{unknown}' in file '{path}' "
+                    f"(supported tokens: {' '.join(_DATE_TOKENS)})"
+                )
+            if not _has_date_tokens(path):
+                continue
+            if self.taxmode not in ("limit", "extend"):
+                raise ValueError(
+                    f"taxmode '{self.taxmode}' is not supported with date tokens "
+                    f"in file '{path}'; use 'limit' (default) or 'extend'"
+                )
+            if self.yearFirst or self.yearLast or self.yearAlign:
+                raise ValueError(
+                    "yearFirst/yearLast/yearAlign are not supported with date "
+                    f"tokens in file '{path}'; the file is chosen by the "
+                    "simulation date"
+                )
+
     def _validate_local_time(self) -> None:
         if not isinstance(self.use_local_time, bool):
             raise ValueError("use_local_time must be a boolean")
@@ -900,7 +952,7 @@ class DataStreamConfig:
             variables=variables,
             kind=kind,
             format=format,
-            taxmode=normalized("taxmode", "cycle"),
+            taxmode=normalized("taxmode", "cycle") if "taxmode" in values else None,
             tintalgo=normalized("tintalgo", "nearest"),
             mapalgo=mapalgo,
             cadence=normalized("cadence", "series"),
@@ -1729,7 +1781,7 @@ class CeceConfig:
         variables: dict[str, str] | list[DataVariableConfig] | None = None,
         kind: str = "grid",
         format: str = "",
-        taxmode: str = "cycle",
+        taxmode: str | None = None,
         tintalgo: str = "nearest",
         mapalgo: str | None = None,
         cadence: str = "series",
@@ -1755,7 +1807,8 @@ class CeceConfig:
             Stream format. Required if kind is ``"point"``, forbidden otherwise. Default is empty string.
         taxmode : str, optional
             Behavior outside the file's coverage. One of ``"cycle"``,
-            ``"extend"``, or ``"limit"``. Default is ``"cycle"``.
+            ``"extend"``, or ``"limit"``. Default is ``"cycle"``, or
+            ``"limit"`` when a file name contains date tokens.
         tintalgo : str, optional
             Time interpolation algorithm. One of ``"linear"`` or
             ``"nearest"``. Default is ``"nearest"``.

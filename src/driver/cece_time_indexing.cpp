@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -724,13 +725,23 @@ static RecordBracket find_bracket_nanos(const std::vector<std::int64_t>& times, 
  * @p bounds, which states each record's interval exactly but is only present
  * when the file declares a CF `bounds` attribute pointing at it.
  */
-RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
-                                  const std::string& tintalgo, int yearAlign, const std::string& taxmode, const std::string& time_label,
-                                  const std::vector<double>& bounds) {
-    RecordBracket br;
-    if (!dt.valid || time_vals.empty()) return br;
+namespace {
+// A CF axis decoded onto TICK's absolute timeline, with each record moved to
+// the instant its time_label makes it valid at, and the simulation time mapped
+// onto the same timeline.
+struct DecodedAxis {
+    std::vector<std::int64_t> rec_nanos;
+    std::int64_t sim_nanos = 0;
+    std::int64_t cycle_period = 0;  ///< exact annual cycle length, 0 to let find_bracket infer it
+};
+}  // namespace
 
-    try {
+// Returns false when the axis is not decodable. May throw on calendar errors.
+static bool decode_axis(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
+                        int yearAlign, const std::string& taxmode, const std::string& time_label, const std::vector<double>& bounds,
+                        DecodedAxis& out) {
+    if (!dt.valid || time_vals.empty()) return false;
+    {
         const CFTimeUnits cf = parse_cf_units(units);
         if (!cf.valid) {
             // "months since"/"years since" are legal CF but calendar-ambiguous,
@@ -741,7 +752,7 @@ RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const st
                                  "axis cannot be decoded. Set 'time_units' if the file's attribute is missing or non-standard, or use "
                                  "cadence 'daily'/'monthly' to select records arithmetically.");
             }
-            return br;
+            return false;
         }
 
         const CalKind cal = parse_calendar(calendar);
@@ -749,7 +760,7 @@ RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const st
             if (report_once("calendar", calendar)) {
                 CECE_LOG_WARNING("[DRIVER] Unsupported stream calendar '" + calendar + "'; the time axis cannot be decoded.");
             }
-            return br;
+            return false;
         }
         // Normalise the reference to UTC. Shifting in the time-point domain is
         // calendar-agnostic, whereas adding hours to the reference date could
@@ -773,7 +784,7 @@ RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const st
         const double span_days = rec_days.back() - rec_days.front();
         const double span_nanos = span_days * static_cast<double>(tick::nanos_per_day);
         if (rec_days.size() > 1 && !(span_nanos >= 1.0 && span_nanos < 9.2e18)) {
-            return br;
+            return false;
         }
 
         std::vector<std::int64_t> rec_nanos(time_vals.size());
@@ -781,7 +792,7 @@ RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const st
             rec_nanos[k] = cf_value_to_nanos(time_vals[k], cf, ref_nanos);
         }
         // Ordered records keep every neighbour difference within the checked span.
-        if (!std::is_sorted(rec_nanos.begin(), rec_nanos.end())) return br;
+        if (!std::is_sorted(rec_nanos.begin(), rec_nanos.end())) return false;
         const std::int64_t first_nanos = rec_nanos.front();
 
         const int first_year = cal_to_dt(cal, first_nanos).year;
@@ -867,39 +878,62 @@ RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const st
                     // A mirrored centre can fall past the end of TICK's range.
                     if (label == "start") {
                         const std::int64_t interval = (k + 1 < raw.size()) ? raw[k + 1] - raw[k] : raw[k] - raw[k - 1];
-                        if (raw[k] > max_nanos - interval / 2) return br;
+                        if (raw[k] > max_nanos - interval / 2) return false;
                         rec_nanos[k] = raw[k] + interval / 2;
                     } else {
                         const std::int64_t interval = (k > 0) ? raw[k] - raw[k - 1] : raw[k + 1] - raw[k];
                         const std::int64_t half = interval - interval / 2;
-                        if (raw[k] < min_nanos + half) return br;
+                        if (raw[k] < min_nanos + half) return false;
                         rec_nanos[k] = raw[k] - half;
                     }
                 }
             }
         }
 
-        const std::string talgo = to_lower(tintalgo);
-        return find_bracket_nanos(rec_nanos, sim_nanos, talgo == "linear", taxmode, annual_cycle ? annual_nanos : 0);
+        out.rec_nanos = std::move(rec_nanos);
+        out.sim_nanos = sim_nanos;
+        out.cycle_period = annual_cycle ? annual_nanos : 0;
+        return true;
+    }
+}
+
+RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
+                                  const std::string& tintalgo, int yearAlign, const std::string& taxmode, const std::string& time_label,
+                                  const std::vector<double>& bounds) {
+    RecordBracket br;
+    try {
+        DecodedAxis axis;
+        if (!decode_axis(time_vals, units, calendar, dt, yearAlign, taxmode, time_label, bounds, axis)) return br;
+        return find_bracket_nanos(axis.rec_nanos, axis.sim_nanos, to_lower(tintalgo) == "linear", taxmode, axis.cycle_period);
     } catch (const std::exception&) {
         return br;  // any calendar/parse error -> degrade
     }
 }
 
+std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
+                                  const std::string& time_label, const std::vector<double>& bounds) {
+    try {
+        DecodedAxis axis;
+        if (!decode_axis(time_vals, units, calendar, dt, 0, "limit", time_label, bounds, axis)) return std::nullopt;
+        if (axis.sim_nanos < axis.rec_nanos.front()) return -1;
+        if (axis.sim_nanos > axis.rec_nanos.back()) return 1;
+        return 0;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 /**
- * @brief Read the file's time axis via AMIO and resolve the record bracket.
+ * @brief Read a file's time coordinate, its CF units/calendar and bounds via AMIO.
  *
- * Thin I/O wrapper around bracket_from_coords(): reads the time
- * coordinate variable (trying common alternate names), then delegates the
- * numeric computation. Returns an invalid bracket (so the caller falls back to
- * bracket_from_cadence) on any read failure or when the view is sliced to
- * fewer than @c file_nt values.
+ * Tries common alternate names for the time variable. Returns an invalid axis
+ * on any read failure or when the view is sliced to fewer than @c file_nt
+ * values. Only the first @c file_nt values are kept.
  */
-RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::string& time_var, const SimDateTime& dt, int file_nt,
-                                   const std::string& tintalgo, int yearAlign, const std::string& taxmode, const std::string& units_override,
-                                   const std::string& calendar_override, const std::string& time_label, const std::string& context) {
-    RecordBracket br;
-    if (!dataset || !dt.valid || file_nt < 1) return br;
+TimeAxis read_time_axis(amio_dataset_handle dataset, const std::string& time_var, int file_nt, const std::string& units_override,
+                        const std::string& calendar_override) {
+    TimeAxis axis;
+    if (!dataset || file_nt < 1) return axis;
 
     // Read the time coordinate variable. It's typically a 1D array of
     // doubles representing offsets from a reference date.
@@ -920,20 +954,20 @@ RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::strin
                 break;
             }
         }
-        if (rc != AMIO_OK) return br;
+        if (rc != AMIO_OK) return axis;
     }
 
     const void* view_data = nullptr;
     size_t view_size = 0;
     if (amio_view_data(view, &view_data, &view_size) != AMIO_OK) {
         amio_release_view(view);
-        return br;
+        return axis;
     }
 
     amio_shape_t shape{};
     if (amio_view_shape(view, &shape) != AMIO_OK) {
         amio_release_view(view);
-        return br;
+        return axis;
     }
 
     // Determine number of time values returned.
@@ -946,7 +980,7 @@ RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::strin
         // The view didn't return all time values — perhaps AMIO sliced it.
         // Fall back to arithmetic approach.
         amio_release_view(view);
-        return br;
+        return axis;
     }
 
     // Convert to double using the view's own element type. CF time coordinates
@@ -955,12 +989,12 @@ RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::strin
     amio_dtype_t dtype = AMIO_DTYPE_F64;
     if (amio_view_dtype(view, &dtype) != AMIO_OK) {
         amio_release_view(view);
-        return br;
+        return axis;
     }
     const std::size_t elem_size = amio_dtype_size(dtype);
     if (elem_size == 0 || view_size < n_vals * elem_size) {
         amio_release_view(view);
-        return br;
+        return axis;
     }
 
     // A packed time axis is unusual but legal.
@@ -977,7 +1011,7 @@ RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::strin
     std::vector<double> time_vals;
     const bool widened = widen_amio_elements(view_data, dtype, n_axis, time_scale, time_offset, time_vals);
     amio_release_view(view);
-    if (!widened) return br;
+    if (!widened) return axis;
 
     // Decode the axis using the file's own CF metadata. Missing/undecodable
     // units make bracket_from_coords return an invalid bracket, so
@@ -1024,12 +1058,64 @@ RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::strin
         }
     }
 
-    if (normalize_time_label(time_label) == "auto" && bounds_vals.empty()) {
-        const std::string subject = context.empty() ? ("Time axis '" + tvar + "' (units '" + units + "')") : ("Time axis for " + context);
-        warn_auto_label_once(subject, time_vals, units, calendar);
-    }
+    axis.values = std::move(time_vals);
+    axis.bounds = std::move(bounds_vals);
+    axis.units = units;
+    axis.calendar = calendar;
+    axis.var = tvar;
+    axis.valid = true;
+    return axis;
+}
 
-    return bracket_from_coords(time_vals, units, calendar, dt, tintalgo, yearAlign, taxmode, time_label, bounds_vals);
+void warn_auto_time_label_once(const TimeAxis& axis, const std::string& time_label, const std::string& context) {
+    if (normalize_time_label(time_label) == "auto" && axis.bounds.empty()) {
+        const std::string subject = context.empty() ? ("Time axis '" + axis.var + "' (units '" + axis.units + "')") : ("Time axis for " + context);
+        warn_auto_label_once(subject, axis.values, axis.units, axis.calendar);
+    }
+}
+
+/**
+ * @brief Read the file's time axis via AMIO and resolve the record bracket.
+ *
+ * Thin I/O wrapper around bracket_from_coords(). Returns an invalid bracket
+ * (so the caller falls back to bracket_from_cadence) when read_time_axis()
+ * cannot read the axis.
+ */
+RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::string& time_var, const SimDateTime& dt, int file_nt,
+                                   const std::string& tintalgo, int yearAlign, const std::string& taxmode, const std::string& units_override,
+                                   const std::string& calendar_override, const std::string& time_label, const std::string& context) {
+    if (!dt.valid) return RecordBracket{};
+    const TimeAxis axis = read_time_axis(dataset, time_var, file_nt, units_override, calendar_override);
+    if (!axis.valid) return RecordBracket{};
+    warn_auto_time_label_once(axis, time_label, context);
+    return bracket_from_coords(axis.values, axis.units, axis.calendar, dt, tintalgo, yearAlign, taxmode, time_label, axis.bounds);
+}
+
+bool rebase_time_axis(TimeAxis& axis, const std::string& units) {
+    if (axis.units == units) return true;
+    try {
+        const CFTimeUnits from = parse_cf_units(axis.units);
+        const CFTimeUnits to = parse_cf_units(units);
+        const CalKind cal = parse_calendar(axis.calendar);
+        if (!from.valid || !to.valid || cal == CalKind::Unsupported) return false;
+        const auto reference = [&](const CFTimeUnits& cf) {
+            return cal_to_nanos(cal, cf.reference) -
+                   static_cast<std::int64_t>(std::llround(cf.offset_days * static_cast<double>(tick::nanos_per_day)));
+        };
+        const std::int64_t from_ref = reference(from);
+        const std::int64_t to_ref = reference(to);
+        const double nanos_per_to_unit = to.unit_days * static_cast<double>(tick::nanos_per_day);
+        const auto convert = [&](double value) {
+            const std::int64_t nanos = cf_value_to_nanos(value, from, from_ref);
+            return static_cast<double>(nanos - to_ref) / nanos_per_to_unit;
+        };
+        for (double& value : axis.values) value = convert(value);
+        for (double& value : axis.bounds) value = convert(value);
+        axis.units = units;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 }  // namespace detail

@@ -172,6 +172,13 @@ cece_add_gtest(
 if(netCDF_FOUND)
   # Real-driver diagnostics E2E inspects the produced NetCDF files directly.
   target_link_libraries(test_driver_integration_end_to_end PRIVATE netCDF::netcdf)
+  # Date tokens in stream file names: real driver on daily NetCDF fixtures.
+  cece_add_gtest(
+    test_stream_date_tokens
+    NO_CECE
+    LINK netCDF::netcdf
+    PROPERTIES ENVIRONMENT "${CECE_TEST_MPI_ROOT_ENVIRONMENT}"
+  )
 endif()
 cece_add_gtest(test_cece_ingestor)
 cece_add_gtest(test_cece_utils MAIN MPI_KOKKOS SOURCE_DIR_DEFINE PROPERTIES PROCESSORS 1)
@@ -251,6 +258,8 @@ cece_add_gtest(test_cece_clock_properties LINK ${RAPIDCHECK})
 # so --as-needed would drop libcece_core from DT_NEEDED; Kokkos statics are
 # duplicated in both libraries and double-free at teardown when it does.
 cece_add_gtest(test_cece_time_indexing NO_AS_NEEDED)
+# Date tokens in stream file names
+cece_add_gtest(test_date_tokens)
 # CF Time-Units Decoding Unit Tests
 cece_add_gtest(test_cece_calendar NO_AS_NEEDED)
 # AMIO View Widening Unit Tests
