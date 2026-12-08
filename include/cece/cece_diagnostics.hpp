@@ -1,6 +1,7 @@
 #ifndef CECE_DIAGNOSTICS_HPP
 #define CECE_DIAGNOSTICS_HPP
 
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
