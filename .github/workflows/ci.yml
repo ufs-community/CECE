@@ -44,10 +44,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-              data
-              build/data
+            data
+            build/data
           key: cece-data-${{ hashfiles('scripts/data_download/*.sh', 'scripts/download_hemco_data.py', 'scripts/setup_hemco_examples.sh') }}
           restore-keys: cece-data-
+          enableCrossOsArchive: true
 
       - name: Install Python dependencies
         run: |
