@@ -80,16 +80,23 @@ TEST(DateTokens, ConfigValidatorReportsInvalidScalarPatterns) {
         "    - file: daily_%d2.nc\n"
         "      taxmode: cycle\n"
         "    - file: daily_%y4.nc\n"
-        "      yearAlign: 2019\n");
+        "      yearAlign: 2019\n"
+        "    - file: [fixed.nc]\n"
+        "    - file: [daily_%d2.nc]\n"
+        "    - file: [fixed.nc, daily_%y4.nc]\n");
     const auto result = ConfigValidator::ValidateConfig(config.root());
     EXPECT_FALSE(result.IsValid());
-    ASSERT_EQ(result.errors.size(), 3u);
+    ASSERT_EQ(result.errors.size(), 5u);
     EXPECT_EQ(result.errors[0].field, "cece_data.streams[2].file");
     EXPECT_NE(result.errors[0].message.find("unknown date token '%q2'"), std::string::npos);
     EXPECT_EQ(result.errors[1].field, "cece_data.streams[3].file");
     EXPECT_NE(result.errors[1].message.find("taxmode 'cycle'"), std::string::npos);
     EXPECT_EQ(result.errors[2].field, "cece_data.streams[4].file");
     EXPECT_NE(result.errors[2].message.find("yearFirst/yearLast/yearAlign"), std::string::npos);
+    EXPECT_EQ(result.errors[3].field, "cece_data.streams[6].file[0]");
+    EXPECT_NE(result.errors[3].message.find("not a file list"), std::string::npos);
+    EXPECT_EQ(result.errors[4].field, "cece_data.streams[7].file[1]");
+    EXPECT_NE(result.errors[4].message.find("not a file list"), std::string::npos);
 }
 
 }  // namespace

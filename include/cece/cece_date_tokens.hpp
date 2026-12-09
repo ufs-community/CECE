@@ -58,7 +58,7 @@ std::string format_token_date(const TokenDate& date);
  * supported yet. @p where prefixes every message.
  */
 void validate_stream_file_pattern(const std::string& pattern, const std::string& taxmode, int yearFirst, int yearLast, int yearAlign,
-                                  const std::string& where);
+                                  const std::string& where, bool in_file_list = false);
 
 /// taxmode a templated stream uses when the configuration does not set one.
 inline constexpr const char* kTemplatedDefaultTaxmode = "limit";

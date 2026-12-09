@@ -176,6 +176,7 @@ if(netCDF_FOUND)
   cece_add_gtest(
     test_stream_date_tokens
     NO_CECE
+    SOURCE_DIR_DEFINE
     LINK netCDF::netcdf
     PROPERTIES ENVIRONMENT "${CECE_TEST_MPI_ROOT_ENVIRONMENT}"
   )

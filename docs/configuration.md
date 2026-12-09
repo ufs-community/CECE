@@ -962,7 +962,8 @@ Any other value is a configuration error.
 
 #### Date tokens in file names
 
-For an inventory split by date, set `file` to one path pattern. CECE fills
+Set a stream's `file` to one path pattern for an inventory split by date. This
+works in both the standalone driver and coupled NUOPC runs. CECE fills
 `%y4`, `%m2`, `%d2`, `%h2`, and `%n2` with the zero-padded simulation year,
 month, day, hour, and minute, respectively. The finest token defines the
 file period. For example:

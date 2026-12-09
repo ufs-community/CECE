@@ -340,7 +340,8 @@ CeceConfig ParseConfig(const std::string& filename) {
             }
             for (const auto& path : stream.file_paths) {
                 validate_stream_file_pattern(path, stream.taxmode, stream.yearFirst, stream.yearLast, stream.yearAlign,
-                                             "cece_data.streams[" + std::to_string(i) + "] ('" + stream.name + "')");
+                                             "cece_data.streams[" + std::to_string(i) + "] ('" + stream.name + "')",
+                                             files.kind() == conf::Node_Kind::Sequence);
             }
             config.cece_data.streams.push_back(std::move(stream));
         }

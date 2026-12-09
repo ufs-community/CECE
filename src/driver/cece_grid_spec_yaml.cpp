@@ -27,10 +27,12 @@
 #include <vector>
 
 #include "cece/cece_amio_utils.hpp"
+#include "cece/cece_date_tokens.hpp"
 #include "cece/cece_grid_detail.hpp"
 #include "cece/cece_grid_geometry.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_simulation.hpp"
+#include "cece/cece_time_indexing.hpp"
 
 namespace {
 
@@ -187,7 +189,22 @@ std::string gridspec_input_file(conf::Config& config, bool& explicit_gridspec) {
         if (streams.size() > 0) {
             auto file_val = streams[static_cast<std::size_t>(0)]["file"];
             if (file_val.is_defined()) {
-                return file_val.as_string();
+                const std::string file = file_val.as_string();
+                if (!has_date_tokens(file)) {
+                    return file;
+                }
+                // Every file a template expands to shares one grid, so the
+                // file for the start date stands in for all of them.
+                const auto start_opt = config.try_string("driver.start_time");
+                if (start_opt.has_value()) {
+                    const detail::SimDateTime start = detail::parse_sim_datetime(*start_opt);
+                    if (start.valid) {
+                        return expand_date_tokens(file, TokenDate{start.year, start.month, start.day, start.hour, start.minute});
+                    }
+                }
+                CECE_LOG_WARNING("[GRID] Cannot infer grid coordinates from date-templated stream file '" + file +
+                                 "' without a valid driver.start_time");
+                return {};
             }
         }
     }

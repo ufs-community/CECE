@@ -466,6 +466,8 @@ def test_stream_date_tokens_accept_extend():
         ({"file": "daily_%Y%m%d.nc"}, r"unknown date token '%Y%'"),
         ({"taxmode": "cycle"}, r"taxmode 'cycle' is not supported with date tokens"),
         ({"yearAlign": 2019}, r"yearFirst/yearLast/yearAlign are not supported"),
+        ({"file": ["daily_%d2.nc"]}, r"not a file list"),
+        ({"file": ["fixed.nc", "daily_%d2.nc"]}, r"not a file list"),
     ],
 )
 def test_stream_date_tokens_reject_unsupported_options(stream_keys, message):

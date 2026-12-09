@@ -39,10 +39,10 @@ double FieldValue(int day, int hour, int j, int i) {
 
 // One file of hourly records for days [first_day, first_day + n_days), with
 // time referenced to the first day's midnight.
-bool WriteRecords(const fs::path& path, int first_day, int n_days) {
+bool WriteRecords(const fs::path& path, int first_day, int n_days, int records_per_day = kRecordsPerDay) {
     int ncid = -1;
     if (nc_create(path.c_str(), NC_NETCDF4 | NC_CLOBBER, &ncid) != NC_NOERR) return false;
-    const int nt = n_days * kRecordsPerDay;
+    const int nt = n_days * records_per_day;
     int t_dim = -1, y_dim = -1, x_dim = -1;
     nc_def_dim(ncid, "time", NC_UNLIMITED, &t_dim);
     nc_def_dim(ncid, "lat", kNy, &y_dim);
@@ -65,10 +65,11 @@ bool WriteRecords(const fs::path& path, int first_day, int n_days) {
     for (int j = 0; j < kNy; ++j) lat[j] = -90.0 + (j + 0.5) * 180.0 / kNy;
     for (int i = 0; i < kNx; ++i) lon[i] = -180.0 + (i + 0.5) * 360.0 / kNx;
     for (int t = 0; t < nt; ++t) {
-        time[t] = t;
+        const int hour = (t % records_per_day) * kRecordsPerDay / records_per_day;
+        time[t] = (t / records_per_day) * kRecordsPerDay + hour;
         for (int j = 0; j < kNy; ++j) {
             for (int i = 0; i < kNx; ++i) {
-                flux[(static_cast<size_t>(t) * kNy + j) * kNx + i] = FieldValue(first_day + t / kRecordsPerDay, t % kRecordsPerDay, j, i);
+                flux[(static_cast<size_t>(t) * kNy + j) * kNx + i] = FieldValue(first_day + t / records_per_day, hour, j, i);
             }
         }
     }
@@ -145,18 +146,21 @@ class StreamDateTokens : public ::testing::Test {
         fs::create_directories(out_dir);
         const fs::path config = scratch_ / (tag + ".yaml");
         std::ofstream yaml(config);
+        const bool weekly = extra_stream_keys.find("use_local_time: true") != std::string::npos;
+        if (weekly) {
+            yaml << "local_time:\n  enabled: true\n  grid_file: \"" << (fs::path(CECE_SOURCE_DIR) / "data" / "utc_grid_720r.rle").string() << "\"\n";
+        }
         yaml << "driver:\n"
              << "  start_time: \"" << start << "\"\n"
              << "  end_time: \"" << end << "\"\n"
              << "  timestep_seconds: 1800\n"
              << "  geometry_reconstruction: \"rectilinear_midpoint\"\n"
              << "  grid:\n    nx: " << kNx << "\n    ny: " << kNy << "\n"
-             << "    lon_min: -180.0\n    lon_max: 180.0\n    lat_min: -90.0\n    lat_max: 90.0\n"
-             << "species:\n  flux:\n    - field: \"FLUX\"\n      operation: \"add\"\n"
+             << grid_extents_ << "species:\n  flux:\n    - field: \"FLUX\"\n      operation: \"add\"\n"
              << "cece_data:\n  streams:\n"
              << "    - name: \"DAILY\"\n"
              << "      file: \"" << (scratch_ / file).string() << "\"\n"
-             << "      tintalgo: \"linear\"\n"
+             << "      tintalgo: " << (weekly ? "nearest" : "linear") << "\n"
              << "      time_label: \"" << time_label << "\"\n"
              << "      mapalgo: \"consd\"\n"
              << "      geometry_reconstruction: \"rectilinear_midpoint\"\n"
@@ -178,6 +182,7 @@ class StreamDateTokens : public ::testing::Test {
 
     fs::path driver_;
     fs::path scratch_;
+    std::string grid_extents_ = "    lon_min: -180.0\n    lon_max: 180.0\n    lat_min: -90.0\n    lat_max: 90.0\n";
     int exit_status_ = 0;
 };
 
@@ -222,6 +227,18 @@ TEST_F(StreamDateTokens, CrossingMidnightMatchesTheConcatenatedFile) {
     EXPECT_LE(max_open, 2u);
 }
 
+TEST_F(StreamDateTokens, GridIsInferredFromTheStartDateFile) {
+    // Extents that disagree with the files show whether the grid was read from
+    // the expanded file or generated from these fallbacks.
+    grid_extents_ = "    lon_min: 0.0\n    lon_max: 90.0\n    lat_min: 0.0\n    lat_max: 45.0\n";
+    const auto out = Run("grid_from_file", "daily_%y4%m2%d2.nc", "2019-03-22T06:00:00", "2019-03-22T06:30:00");
+    ASSERT_EQ(exit_status_, 0) << Log("grid_from_file");
+    const auto files = OutputFiles(out);
+    ASSERT_EQ(files.size(), 1u);
+    EXPECT_EQ(ReadValues(files.front(), "lon"), ReadValues(scratch_ / "daily_20190322.nc", "lon")) << Log("grid_from_file");
+    EXPECT_EQ(ReadValues(files.front(), "lat"), ReadValues(scratch_ / "daily_20190322.nc", "lat")) << Log("grid_from_file");
+}
+
 TEST_F(StreamDateTokens, StartLabelUsesThePreviousFileAtMidnight) {
     const auto templated = Run("templated_start", "daily_%y4%m2%d2.nc", "2019-03-22T00:00:00", "2019-03-22T00:30:00", "", "start");
     ASSERT_EQ(exit_status_, 0) << Log("templated_start");
@@ -235,6 +252,43 @@ TEST_F(StreamDateTokens, StartLabelUsesThePreviousFileAtMidnight) {
     const auto values = ReadValues(templated_files.front(), "flux");
     ASSERT_FALSE(values.empty());
     EXPECT_EQ(values, ReadValues(single_files.front(), "flux"));
+}
+
+TEST_F(StreamDateTokens, SingleRecordDailyFilesMatchConcatenatedAutoLabels) {
+    for (int d = 0; d < 3; ++d) ASSERT_TRUE(WriteRecords(scratch_ / ("daily_" + std::string(kDays[d]) + ".nc"), d, 1, 1));
+    ASSERT_TRUE(WriteRecords(scratch_ / "all_days.nc", 0, 3, 1));
+    const auto templated = Run("templated_auto", "daily_%y4%m2%d2.nc", "2019-03-22T00:00:00", "2019-03-23T06:00:00", "", "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("templated_auto");
+    const auto single = Run("single_auto", "all_days.nc", "2019-03-22T00:00:00", "2019-03-23T06:00:00", "", "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("single_auto");
+    const auto expected = OutputFiles(single);
+    const auto actual = OutputFiles(templated);
+    ASSERT_EQ(actual.size(), 60u);
+    ASSERT_EQ(actual.size(), expected.size());
+    for (size_t i = 0; i < actual.size(); ++i) {
+        const auto values = ReadValues(actual[i], "flux");
+        ASSERT_FALSE(values.empty());
+        EXPECT_EQ(values, ReadValues(expected[i], "flux")) << actual[i].filename();
+    }
+    Run("auto_limit", "daily_%y4%m2%d2.nc", "2019-03-23T13:00:00", "2019-03-23T13:30:00", "", "auto");
+    EXPECT_NE(exit_status_, 0);
+    EXPECT_NE(Log("auto_limit").find("no file for 2019-03-24T00:00"), std::string::npos);
+}
+
+TEST_F(StreamDateTokens, LocalWeeklyCacheReloadsRecordsOnFileChange) {
+    for (int d = 0; d < 2; ++d) ASSERT_TRUE(WriteRecords(scratch_ / ("daily_" + std::string(kDays[d]) + ".nc"), d, 1, 7));
+    const std::string weekly_keys = "      cadence: weekly\n      use_local_time: true\n";
+    const auto actual = Run("weekly", "daily_%y4%m2%d2.nc", "2019-03-21T23:30:00", "2019-03-22T00:30:00", weekly_keys);
+    ASSERT_EQ(exit_status_, 0) << Log("weekly");
+    const auto expected = Run("fixed_weekly", "daily_20190322.nc", "2019-03-22T00:00:00", "2019-03-22T00:30:00", weekly_keys);
+    ASSERT_EQ(exit_status_, 0) << Log("fixed_weekly");
+    const auto actual_files = OutputFiles(actual);
+    const auto expected_files = OutputFiles(expected);
+    ASSERT_EQ(actual_files.size(), 2u);
+    ASSERT_EQ(expected_files.size(), 1u);
+    const auto values = ReadValues(actual_files.back(), "flux");
+    ASSERT_FALSE(values.empty());
+    EXPECT_EQ(values, ReadValues(expected_files.front(), "flux"));
 }
 
 TEST_F(StreamDateTokens, MissingNeighbourFailsByNameUnderLimit) {

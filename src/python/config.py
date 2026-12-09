@@ -850,6 +850,10 @@ class DataStreamConfig:
                 )
             if not _has_date_tokens(path):
                 continue
+            if len(self.file_paths) != 1:
+                raise ValueError(
+                    "date tokens require a single file string, not a file list"
+                )
             if self.taxmode not in ("limit", "extend"):
                 raise ValueError(
                     f"taxmode '{self.taxmode}' is not supported with date tokens "
@@ -923,6 +927,12 @@ class DataStreamConfig:
             not isinstance(path, str) for path in files
         ):
             raise ValueError(f"{where}.file must be a string or list of strings")
+        if isinstance(values.get("file"), list) and any(
+            _has_date_tokens(path) for path in files
+        ):
+            raise ValueError(
+                f"{where}.file: date tokens require a single file string, not a file list"
+            )
         raw_variables = values.get("variables", [])
         if raw_variables is None:
             raw_variables = []
@@ -1836,6 +1846,12 @@ class CeceConfig:
         """
         if isinstance(file_paths, str):
             file_paths = [file_paths]
+        elif isinstance(file_paths, list) and any(
+            isinstance(path, str) and _has_date_tokens(path) for path in file_paths
+        ):
+            raise ValueError(
+                "date tokens require a single file string, not a file list"
+            )
         if isinstance(variables, Mapping):
             variables = [
                 DataVariableConfig(file=key, model=value)

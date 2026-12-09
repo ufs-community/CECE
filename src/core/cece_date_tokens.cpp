@@ -156,13 +156,14 @@ std::string format_token_date(const TokenDate& date) {
 }
 
 void validate_stream_file_pattern(const std::string& pattern, const std::string& taxmode, int yearFirst, int yearLast, int yearAlign,
-                                  const std::string& where) {
+                                  const std::string& where, bool in_file_list) {
     const std::string unknown = find_unknown_date_token(pattern);
     if (!unknown.empty()) {
         throw std::invalid_argument(where + ": unknown date token '" + unknown + "' in file '" + pattern +
                                     "' (supported tokens: %y4 %m2 %d2 %h2 %n2)");
     }
     if (!has_date_tokens(pattern)) return;
+    if (in_file_list) throw std::invalid_argument(where + ": date tokens require a single file string, not a file list");
     const std::string tax = to_lower(taxmode);
     if (tax != "limit" && tax != "extend") {
         throw std::invalid_argument(where + ": taxmode '" + taxmode + "' is not supported with date tokens in file '" + pattern +

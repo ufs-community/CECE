@@ -117,6 +117,7 @@ struct EndpointCacheEntry {
  * index (0=Monday).
  */
 struct LocalWeeklyCacheEntry {
+    std::string source_file;
     std::unordered_map<int, std::vector<double>> records;
     Kokkos::View<std::int32_t**, Kokkos::LayoutLeft, Kokkos::HostSpace> offsets;  ///< band-local UTC offsets (s)
 };
@@ -220,9 +221,9 @@ class CeceDriverOrchestrator {
     // RegridToBandBuffer stay in lock-step), then fill each band cell from the
     // record of its LOCAL weekday and write the result to the core import field.
     // read_record reads source record t_idx into a global-geometry buffer.
-    bool ComposeLocalWeeklyField(const std::string& var_name, const io::RegridPlan& plan, int field_nlev, int file_nt, const SimDateTime& sim_dt,
-                                 const std::function<bool(int, std::vector<double>&, int&, int&)>& read_record, void* cece_core_data_ptr,
-                                 std::vector<double>& ingest_buffer, std::string& failure_detail);
+    bool ComposeLocalWeeklyField(const std::string& var_name, const std::string& source_file, const io::RegridPlan& plan, int field_nlev, int file_nt,
+                                 const SimDateTime& sim_dt, const std::function<bool(int, std::vector<double>&, int&, int&)>& read_record,
+                                 void* cece_core_data_ptr, std::vector<double>& ingest_buffer, std::string& failure_detail);
 
     /** Return whether the YAML config contains streams handled by EarthAccess. */
     static bool HasEarthAccessStreams(const std::string& config_file);

@@ -191,16 +191,24 @@ void ConfigValidator::ValidateDataStreams(const conf::Value& config, ValidationR
         const auto stream = streams[i];
         if (stream.kind() != conf::Node_Kind::Map || stream["source"].string_or("") == "earthaccess") continue;
         const auto file = stream["file"];
-        if (!file || file.kind() != conf::Node_Kind::Scalar) continue;
-        const std::string path = file.as_string();
-        if (path.find('%') == std::string::npos) continue;
-
+        if (!file) continue;
         const std::string field = "cece_data.streams[" + std::to_string(i) + "].file";
-        try {
-            validate_stream_file_pattern(path, stream["taxmode"].string_or(kTemplatedDefaultTaxmode), stream["yearFirst"].int_or(0),
-                                         stream["yearLast"].int_or(0), stream["yearAlign"].int_or(0), field);
-        } catch (const std::invalid_argument& error) {
-            result.errors.push_back({field, error.what(), "Correct the file pattern or the date-templated stream options"});
+        const bool is_list = file.kind() == conf::Node_Kind::Sequence;
+        const auto validate_path = [&](const conf::Value& entry, const std::string& location) {
+            if (entry.kind() != conf::Node_Kind::Scalar) return;
+            const std::string path = entry.as_string();
+            if (path.find('%') == std::string::npos) return;
+            try {
+                validate_stream_file_pattern(path, stream["taxmode"].string_or(kTemplatedDefaultTaxmode), stream["yearFirst"].int_or(0),
+                                             stream["yearLast"].int_or(0), stream["yearAlign"].int_or(0), location, is_list);
+            } catch (const std::invalid_argument& error) {
+                result.errors.push_back({location, error.what(), "Correct the file pattern or the date-templated stream options"});
+            }
+        };
+        if (is_list) {
+            for (std::size_t j = 0; j < file.size(); ++j) validate_path(file[j], field + "[" + std::to_string(j) + "]");
+        } else {
+            validate_path(file, field);
         }
     }
 }

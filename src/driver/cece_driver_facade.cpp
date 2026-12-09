@@ -288,7 +288,7 @@ StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const conf::Value& stream
         cfg.taxmode = kTemplatedDefaultTaxmode;
     }
     validate_stream_file_pattern(cfg.input_file_path, cfg.taxmode.empty() ? "cycle" : cfg.taxmode, cfg.yearFirst, cfg.yearLast, cfg.yearAlign,
-                                 "cece_data stream '" + cfg.stream_name + "'");
+                                 "cece_data stream '" + cfg.stream_name + "'", stream["file"].kind() == conf::Node_Kind::Sequence);
     validate_stream_temporal_config(cfg.cadence, cfg.taxmode, cfg.tintalgo, cfg.yearFirst, cfg.yearLast, cfg.yearAlign,
                                     " (stream file '" + cfg.input_file_path + "')", cfg.time_label);
     if (stream["use_local_time"]) {
@@ -785,25 +785,45 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     std::string first_file = current_path;
     std::string second_file;
     int first_count = static_cast<int>(merged.values.size());
-    if (*side != 0) {
-        const TokenDate now{sim_dt.year, sim_dt.month, sim_dt.day, sim_dt.hour, sim_dt.minute};
-        const TokenDate date = shift_token_period(now, date_token_period(cfg.input_file_path), *side);
+    const std::string label = to_lower(cfg.time_label);
+    const bool infer_single_label = current->values.size() == 1 && label != "center" && (label != "auto" || current->bounds.empty());
+    int direction = *side;
+    if (direction == 0 && infer_single_label) direction = label == "end" ? 1 : -1;
+    const TokenDate now{sim_dt.year, sim_dt.month, sim_dt.day, sim_dt.hour, sim_dt.minute};
+    const TokenPeriod period = date_token_period(cfg.input_file_path);
+    const auto path_at = [&](int offset) { return expand_date_tokens(cfg.input_file_path, shift_token_period(now, period, offset)); };
+    if (infer_single_label && templated_streams_.at(HandleKey(cfg)).files.contains(path_at(-direction))) direction = -direction;
+
+    const auto handle_missing = [&](const std::string& message) {
+        if (to_lower(cfg.taxmode) == "extend") {
+            auto& warned = templated_streams_[HandleKey(cfg)].warned_missing;
+            if (warned.try_emplace(message, true).second) {
+                CECE_LOG_WARNING("[DRIVER] " + message + "; taxmode 'extend' holds the nearest available record.");
+            }
+        } else {
+            out.status = TemplatedBracket::Status::Fatal;
+            out.message = message + ". Set taxmode: extend to hold the nearest available record.";
+        }
+    };
+    bool tried_other_side = false;
+    std::string first_missing;
+    while (direction != 0) {
+        const TokenDate date = shift_token_period(now, period, direction);
         const std::string path = expand_date_tokens(cfg.input_file_path, date);
+        if (path == current_path) break;
         if (!CollectiveFileExists(path)) {
             const std::string missing = "stream '" + cfg.stream_name + "': no file for " + format_token_date(date) + " after expanding '" +
                                         cfg.input_file_path + "' (looked for '" + path + "')";
-            if (to_lower(cfg.taxmode) == "extend") {
-                auto& warned = templated_streams_[HandleKey(cfg)].warned_missing;
-                if (!warned[path]) {
-                    warned[path] = true;
-                    CECE_LOG_WARNING("[DRIVER] " + missing + "; taxmode 'extend' holds the nearest available record.");
-                }
-            } else {
-                out.status = TemplatedBracket::Status::Fatal;
-                out.message = missing + ". Set taxmode: extend to hold the nearest available record.";
-                return out;
+            if (infer_single_label && !tried_other_side) {
+                first_missing = missing;
+                tried_other_side = true;
+                direction = -direction;
+                continue;
             }
-        } else if (path != current_path) {
+            handle_missing(first_missing.empty() ? missing : first_missing);
+            if (out.status == TemplatedBracket::Status::Fatal) return out;
+            break;
+        } else {
             EvictTemplatedFiles(cfg, {current_path, path});
             const detail::TimeAxis* neighbour = LoadTemplatedAxis(cfg, path, failure_detail);
             if (neighbour == nullptr) {
@@ -816,8 +836,8 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
                 !detail::rebase_time_axis(adjacent, merged.units) || adjacent.bounds.empty() != merged.bounds.empty()) {
                 failure_detail = "incompatible time axes (units, calendar or bounds)";
             } else {
-                const auto& earlier = *side < 0 ? adjacent : merged;
-                const auto& later = *side < 0 ? merged : adjacent;
+                const auto& earlier = direction < 0 ? adjacent : merged;
+                const auto& later = direction < 0 ? merged : adjacent;
                 if (earlier.values.back() >= later.values.front()) failure_detail = "overlapping or out-of-order time records";
             }
             if (!collective_all_ready(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, failure_detail.empty(), "time-axis merge for '" + path + "'",
@@ -827,14 +847,38 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
                 return out;
             }
             second_file = path;
-            if (*side < 0) {
+            if (direction < 0) {
                 std::swap(first_file, second_file);
                 std::swap(merged, adjacent);
             }
             first_count = static_cast<int>(merged.values.size());
             merged.values.insert(merged.values.end(), adjacent.values.begin(), adjacent.values.end());
             merged.bounds.insert(merged.bounds.end(), adjacent.bounds.begin(), adjacent.bounds.end());
+
+            // Joining files can change endpoint centers or make auto-label inference possible.
+            const auto joined_side = detail::locate_in_axis(merged.values, merged.units, merged.calendar, sim_dt, cfg.time_label, merged.bounds);
+            if (!collective_int_matches(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, joined_side.value_or(2), "joined time-axis position",
+                                        failure_detail)) {
+                out.status = TemplatedBracket::Status::Fatal;
+                out.message = "stream '" + cfg.stream_name + "': " + failure_detail;
+                return out;
+            }
+            if (joined_side == -direction) {
+                if (!first_missing.empty()) {
+                    handle_missing(first_missing);
+                    if (out.status == TemplatedBracket::Status::Fatal) return out;
+                } else if (!tried_other_side) {
+                    tried_other_side = true;
+                    direction = -direction;
+                    merged = *current;
+                    first_file = current_path;
+                    second_file.clear();
+                    first_count = static_cast<int>(merged.values.size());
+                    continue;
+                }
+            }
         }
+        break;
     }
 
     detail::warn_auto_time_label_once(merged, cfg.time_label, "stream '" + cfg.stream_name + "' (file pattern '" + cfg.input_file_path + "')");
@@ -1311,8 +1355,8 @@ bool CeceDriverOrchestrator::WriteBandToImport(const std::string& var_name, cons
     return true;
 }
 
-bool CeceDriverOrchestrator::ComposeLocalWeeklyField(const std::string& var_name, const io::RegridPlan& plan, int field_nlev, int file_nt,
-                                                     const SimDateTime& sim_dt,
+bool CeceDriverOrchestrator::ComposeLocalWeeklyField(const std::string& var_name, const std::string& source_file, const io::RegridPlan& plan,
+                                                     int field_nlev, int file_nt, const SimDateTime& sim_dt,
                                                      const std::function<bool(int, std::vector<double>&, int&, int&)>& read_record,
                                                      void* cece_core_data_ptr, std::vector<double>& ingest_buffer, std::string& failure_detail) {
     constexpr int kWeeklyRecords = 7;
@@ -1336,6 +1380,10 @@ bool CeceDriverOrchestrator::ComposeLocalWeeklyField(const std::string& var_name
     }
 
     auto& cache = local_weekly_caches_[var_name];
+    if (cache.source_file != source_file) {
+        cache.records.clear();
+        cache.source_file = source_file;
+    }
     if (cache.offsets.data() == nullptr) {
         cache.offsets = service->HostOffsets();
     }
@@ -2238,8 +2286,8 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                     } else if (have_data && local_weekly) {
                         // No slice/endpoint caching: the composed field changes whenever any
                         // cell's local date flips, so each step recomposes from the record cache.
-                        read_success = ComposeLocalWeeklyField(var_name, plan, field_nlev, file_nt, sim_dt, read_slab, cece_core_data_ptr,
-                                                               ingest_buffer, failure_detail);
+                        read_success = ComposeLocalWeeklyField(var_name, input_file_path, plan, field_nlev, file_nt, sim_dt, read_slab,
+                                                               cece_core_data_ptr, ingest_buffer, failure_detail);
                     } else if (have_data) {
                         // ---- Tier 3 single-record sub-case (unchanged) ----
                         // Reached when !needs_upper_record and the collective-agreed
