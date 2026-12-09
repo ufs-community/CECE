@@ -54,7 +54,7 @@ cece_data:
       tintalgo: "linear"
       mapalgo: "consd"
       variables:
-        - file: "ALK4_butanes_ind"
+        - file: "ALK4_butanes_agr"
           model: "CEDS_NO_AGR"
 
 diagnostics:

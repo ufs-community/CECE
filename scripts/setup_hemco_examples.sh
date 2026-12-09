@@ -2,11 +2,11 @@
 # setup_hemco_examples.sh
 # Sets up CECE configuration files mimicking all 6 basic examples from HEMCO documentation.
 
-set -e
+set -euo pipefail
 
 mkdir -p examples
 mkdir -p scripts/data_download
-script_dir=$(dirname $0)
+script_dir="$(dirname "$0")"
 
 # Helper to generate download script for an example
 generate_download_script() {
@@ -19,7 +19,7 @@ set -euo pipefail
 mkdir -p data
 EOF
     for path in "$@"; do
-        echo "${script_dir}/download_hemco_data.py $path -o data/\$(basename $path)" >> "$script_file"
+        echo "\"${script_dir}/download_hemco_data.py\" \"${path}\" -o \"data/\$(basename \"${path}\")\"" >> "$script_file"
     done
     chmod +x "$script_file"
 }
