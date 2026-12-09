@@ -388,7 +388,7 @@ class CeceDriverOrchestrator {
     };
     struct TemplatedStreamState {
         std::unordered_map<std::string, TemplatedFile> files;  ///< keyed by expanded path
-        std::unordered_map<std::string, bool> warned_missing;  ///< extend-hold warnings already issued, by path
+        std::unordered_map<std::string, bool> warned_missing;  ///< missing-neighbour warnings already issued, by message
     };
     std::unordered_map<std::string, TemplatedStreamState> templated_streams_;  ///< keyed by the template's HandleKey
 

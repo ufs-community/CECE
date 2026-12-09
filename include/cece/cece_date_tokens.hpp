@@ -52,16 +52,12 @@ std::string format_token_date(const TokenDate& date);
  * @brief Validate a stream's file pattern and the options it constrains.
  *
  * Throws std::invalid_argument naming an unknown token. For a templated
- * pattern the files are chosen by simulation date, so @p taxmode must be
- * "limit" or "extend" and yearFirst/yearLast/yearAlign must be zero: cycling
- * or realigning years needs knowledge of which files exist, which is not
- * supported yet. @p where prefixes every message.
+ * pattern the files are chosen by simulation date, so yearFirst/yearLast/
+ * yearAlign must be zero: realigning years needs knowledge of which files
+ * exist, which is not supported yet. @p where prefixes every message.
  */
-void validate_stream_file_pattern(const std::string& pattern, const std::string& taxmode, int yearFirst, int yearLast, int yearAlign,
-                                  const std::string& where, bool in_file_list = false);
-
-/// taxmode a templated stream uses when the configuration does not set one.
-inline constexpr const char* kTemplatedDefaultTaxmode = "limit";
+void validate_stream_file_pattern(const std::string& pattern, int yearFirst, int yearLast, int yearAlign, const std::string& where,
+                                  bool in_file_list = false);
 
 }  // namespace cece
 

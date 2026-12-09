@@ -320,11 +320,15 @@ TEST_F(DriverSourceGuard, CloseAndFinalizeLiveInTeardownPath) {
     EXPECT_NE(teardown.find("amio_close("), std::string::npos) << "TeardownHandles must close datasets";
     EXPECT_NE(teardown.find("amio_finalize("), std::string::npos) << "TeardownHandles must finalize cores";
 
-    // The only OTHER place a close/finalize is allowed is GetOrOpenHandleSet's
-    // partial-open cleanup when a *first* open attempt fails (never a per-step
-    // path). Confirm that body accounts for the remaining occurrences.
+    // The only OTHER places a close/finalize is allowed are GetOrOpenHandleSet's
+    // partial-open cleanup when a *first* open attempt fails, and
+    // EvictTemplatedFiles, which closes a date-templated stream's file once the
+    // simulation has moved past it (never a per-step path). Confirm those
+    // bodies account for the remaining occurrences.
     const std::string get_or_open = ExtractMemberBody(src_, "GetOrOpenHandleSet");
     ASSERT_FALSE(get_or_open.empty()) << "could not locate GetOrOpenHandleSet function body";
+    const std::string evict = ExtractMemberBody(src_, "EvictTemplatedFiles");
+    ASSERT_FALSE(evict.empty()) << "could not locate EvictTemplatedFiles function body";
 
     auto count_occurrences = [](const std::string& hay, const std::string& needle) {
         std::size_t n = 0;
@@ -338,12 +342,15 @@ TEST_F(DriverSourceGuard, CloseAndFinalizeLiveInTeardownPath) {
     const std::size_t teardown_finalize = count_occurrences(teardown, "amio_finalize(");
     const std::size_t open_close = count_occurrences(get_or_open, "amio_close(");
     const std::size_t open_finalize = count_occurrences(get_or_open, "amio_finalize(");
+    const std::size_t evict_close = count_occurrences(evict, "amio_close(");
+    const std::size_t evict_finalize = count_occurrences(evict, "amio_finalize(");
 
     // Every close/finalize in the file is accounted for by teardown (steady
-    // state) plus GetOrOpenHandleSet (failed-first-open cleanup). Nothing leaks
-    // into AdvanceTime or any per-step path.
-    EXPECT_EQ(total_close, teardown_close + open_close) << "amio_close appears outside the teardown/open-cleanup paths";
-    EXPECT_EQ(total_finalize, teardown_finalize + open_finalize) << "amio_finalize appears outside the teardown/open-cleanup paths";
+    // state), GetOrOpenHandleSet (failed-first-open cleanup), and templated-file
+    // eviction. Nothing leaks into AdvanceTime or any per-step path.
+    EXPECT_EQ(total_close, teardown_close + open_close + evict_close) << "amio_close appears outside the teardown/open-cleanup/eviction paths";
+    EXPECT_EQ(total_finalize, teardown_finalize + open_finalize + evict_finalize)
+        << "amio_finalize appears outside the teardown/open-cleanup/eviction paths";
 }
 
 // GetOrOpenHandleSet must open via the STRING-based entry points and cache into

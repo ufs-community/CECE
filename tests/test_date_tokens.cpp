@@ -53,19 +53,17 @@ TEST(DateTokens, ShiftsAcrossCalendarBoundaries) {
 }
 
 TEST(DateTokens, ValidatesTemplatedStreamOptions) {
-    EXPECT_NO_THROW(validate_stream_file_pattern("x_%y4%m2%d2.nc", "limit", 0, 0, 0, "stream"));
-    EXPECT_NO_THROW(validate_stream_file_pattern("x_%y4%m2%d2.nc", "EXTEND", 0, 0, 0, "stream"));
+    EXPECT_NO_THROW(validate_stream_file_pattern("x_%y4%m2%d2.nc", 0, 0, 0, "stream"));
     // Options are unconstrained without tokens.
-    EXPECT_NO_THROW(validate_stream_file_pattern("x.nc", "cycle", 2000, 2010, 2020, "stream"));
+    EXPECT_NO_THROW(validate_stream_file_pattern("x.nc", 2000, 2010, 2020, "stream"));
 
     try {
-        validate_stream_file_pattern("x_%y4%q2.nc", "limit", 0, 0, 0, "cece_data stream 'SO2'");
+        validate_stream_file_pattern("x_%y4%q2.nc", 0, 0, 0, "cece_data stream 'SO2'");
         FAIL() << "expected an unknown-token error";
     } catch (const std::invalid_argument& error) {
         EXPECT_NE(std::string(error.what()).find("cece_data stream 'SO2': unknown date token '%q2'"), std::string::npos) << error.what();
     }
-    EXPECT_THROW(validate_stream_file_pattern("x_%y4.nc", "cycle", 0, 0, 0, "stream"), std::invalid_argument);
-    EXPECT_THROW(validate_stream_file_pattern("x_%y4.nc", "limit", 0, 0, 2019, "stream"), std::invalid_argument);
+    EXPECT_THROW(validate_stream_file_pattern("x_%y4.nc", 0, 0, 2019, "stream"), std::invalid_argument);
 }
 
 TEST(DateTokens, ConfigValidatorReportsInvalidScalarPatterns) {
@@ -86,17 +84,15 @@ TEST(DateTokens, ConfigValidatorReportsInvalidScalarPatterns) {
         "    - file: [fixed.nc, daily_%y4.nc]\n");
     const auto result = ConfigValidator::ValidateConfig(config.root());
     EXPECT_FALSE(result.IsValid());
-    ASSERT_EQ(result.errors.size(), 5u);
+    ASSERT_EQ(result.errors.size(), 4u);
     EXPECT_EQ(result.errors[0].field, "cece_data.streams[2].file");
     EXPECT_NE(result.errors[0].message.find("unknown date token '%q2'"), std::string::npos);
-    EXPECT_EQ(result.errors[1].field, "cece_data.streams[3].file");
-    EXPECT_NE(result.errors[1].message.find("taxmode 'cycle'"), std::string::npos);
-    EXPECT_EQ(result.errors[2].field, "cece_data.streams[4].file");
-    EXPECT_NE(result.errors[2].message.find("yearFirst/yearLast/yearAlign"), std::string::npos);
-    EXPECT_EQ(result.errors[3].field, "cece_data.streams[6].file[0]");
+    EXPECT_EQ(result.errors[1].field, "cece_data.streams[4].file");
+    EXPECT_NE(result.errors[1].message.find("yearFirst/yearLast/yearAlign"), std::string::npos);
+    EXPECT_EQ(result.errors[2].field, "cece_data.streams[6].file[0]");
+    EXPECT_NE(result.errors[2].message.find("not a file list"), std::string::npos);
+    EXPECT_EQ(result.errors[3].field, "cece_data.streams[7].file[1]");
     EXPECT_NE(result.errors[3].message.find("not a file list"), std::string::npos);
-    EXPECT_EQ(result.errors[4].field, "cece_data.streams[7].file[1]");
-    EXPECT_NE(result.errors[4].message.find("not a file list"), std::string::npos);
 }
 
 }  // namespace

@@ -863,7 +863,7 @@ Configuration for data streams that read external emission inventories and auxil
 | `yearFirst` | Integer | First calendar year of data coverage in the file. Default: `0`. Only consulted on the arithmetic fallback path (`daily`/`monthly` cadence with an undecodable time axis). |
 | `yearLast` | Integer | Last calendar year of data coverage in the file. Default: `0`. Same applicability as `yearFirst`. |
 | `yearAlign` | Integer | Simulation year corresponding to the first file year. Default: `0` (no shift, simulation years map 1-to-1 onto file years). |
-| `taxmode` | String | Behavior when the simulation time falls outside coverage: `cycle` (default for fixed files, clamp to the closest covered year), `extend` (hold the nearest end), or `limit` (default for date templates, fail). |
+| `taxmode` | String | Behavior when the simulation time falls outside coverage: `cycle` (default, clamp to the closest covered year), `extend` (hold the nearest end), or `limit` (fail). |
 | `tintalgo` | String | Temporal interpolation: `linear` or `nearest`. Default: `nearest`. Ignored by the `stepwise` cadence. |
 | `time_label` | String | (Optional) Where each time coordinate sits in the interval its record describes: `auto` (default), `start`, `center`, or `end`. Applies to decoded time axes. See [Time Labels](#time-labels-time_label). |
 | `mapalgo` | String | Spatial regridding: `consd` (default), `bilinear`, `bicubic`, `nn`/`nearest`, or `passthrough`. First-order conservative methods normalize every weight by the destination cell area (`consd` semantics), so for a regional source domain with partially filled destination cells the global integral is preserved. `consf` (source-area normalization) and `redist` (decomposition redistribution) are not implemented and are rejected during method resolution. `passthrough` requires identical dimensions and ordered source/target coordinates, then copies without AXIS regridding. Sample methods use center coordinates; bilinear and bicubic require structured source stencils. Conservative methods require usable cell boundaries with compatible declared geometry models. For `kind: point`, the default and only permitted value is `passthrough`; point ingestion remains in development. |
@@ -976,16 +976,21 @@ cece_data:
       tintalgo: "linear"
 ```
 
-For series records with a readable CF time axis, CECE opens the adjacent
-period's file when needed to bracket the simulation time. The files must
-share the same source grid, and their time axes must have compatible
-calendars and non-overlapping, ascending records.
+For series records with a readable CF time axis, the stream behaves as if the
+existing files were concatenated into one: CECE opens the adjacent period's
+file when needed to bracket the simulation time. The files must share the same
+source grid, and their time axes must have compatible calendars and
+non-overlapping, ascending records. `tintalgo`, `taxmode` (default `cycle`),
+and `time_label` mean the same as for a fixed file name, so replacing a fixed
+file name with a pattern that expands to it gives the same results.
 
-The file for the simulation period must exist. If the needed adjacent file is
-missing, `taxmode: limit` (the default) fails, while `taxmode: extend` warns
-and holds the nearest available record. CECE does not search for substitute dates.
-`taxmode: cycle`, nonzero `yearFirst`/`yearLast`/`yearAlign`, lists of patterns,
-and globs are not supported for date-templated streams.
+The file for the simulation period must exist; CECE does not search for
+substitute dates. If the needed adjacent file is missing, CECE warns once and
+brackets the current file alone under the stream's `taxmode`, exactly as if
+that file had been named directly. Under `taxmode: limit` a time outside the
+current file then fails, naming the missing file. Nonzero
+`yearFirst`/`yearLast`/`yearAlign`, lists of patterns, and globs are not
+supported for date-templated streams.
 
 #### Local-weekday weekly profiles (`use_local_time`)
 

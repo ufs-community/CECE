@@ -284,11 +284,8 @@ StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const conf::Value& stream
     // Validate the cadence and warn on knobs that the chosen cadence ignores.
     cfg.stream_name = stream["name"].string_or("");
     cfg.templated = has_date_tokens(cfg.input_file_path);
-    if (cfg.templated && !stream["taxmode"]) {
-        cfg.taxmode = kTemplatedDefaultTaxmode;
-    }
-    validate_stream_file_pattern(cfg.input_file_path, cfg.taxmode.empty() ? "cycle" : cfg.taxmode, cfg.yearFirst, cfg.yearLast, cfg.yearAlign,
-                                 "cece_data stream '" + cfg.stream_name + "'", stream["file"].kind() == conf::Node_Kind::Sequence);
+    validate_stream_file_pattern(cfg.input_file_path, cfg.yearFirst, cfg.yearLast, cfg.yearAlign, "cece_data stream '" + cfg.stream_name + "'",
+                                 stream["file"].kind() == conf::Node_Kind::Sequence);
     validate_stream_temporal_config(cfg.cadence, cfg.taxmode, cfg.tintalgo, cfg.yearFirst, cfg.yearLast, cfg.yearAlign,
                                     " (stream file '" + cfg.input_file_path + "')", cfg.time_label);
     if (stream["use_local_time"]) {
@@ -781,109 +778,102 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     }
     if (!side.has_value()) return out;  // Undecodable: the caller uses the single-file path
 
+    // The stream behaves like the current file joined with the neighbour the
+    // simulation time needs, when that file exists. Without it, the current
+    // file is bracketed alone under the stream's taxmode, exactly as a fixed
+    // file would be.
     detail::TimeAxis merged = *current;
     std::string first_file = current_path;
     std::string second_file;
     int first_count = static_cast<int>(merged.values.size());
     const std::string label = to_lower(cfg.time_label);
+    // A single record cannot infer or apply start/end labels, so either side may hold the other bracketing record.
     const bool infer_single_label = current->values.size() == 1 && label != "center" && (label != "auto" || current->bounds.empty());
-    int direction = *side;
-    if (direction == 0 && infer_single_label) direction = label == "end" ? 1 : -1;
     const TokenDate now{sim_dt.year, sim_dt.month, sim_dt.day, sim_dt.hour, sim_dt.minute};
     const TokenPeriod period = date_token_period(cfg.input_file_path);
     const auto path_at = [&](int offset) { return expand_date_tokens(cfg.input_file_path, shift_token_period(now, period, offset)); };
-    if (infer_single_label && templated_streams_.at(HandleKey(cfg)).files.contains(path_at(-direction))) direction = -direction;
+    std::vector<int> directions;
+    if (infer_single_label) {
+        int preferred = *side != 0 ? *side : (label == "end" ? 1 : -1);
+        if (templated_streams_.at(HandleKey(cfg)).files.contains(path_at(-preferred))) preferred = -preferred;
+        directions = {preferred, -preferred};
+    } else if (*side != 0) {
+        directions = {*side};
+    }
 
-    const auto handle_missing = [&](const std::string& message) {
-        if (to_lower(cfg.taxmode) == "extend") {
-            auto& warned = templated_streams_[HandleKey(cfg)].warned_missing;
-            if (warned.try_emplace(message, true).second) {
-                CECE_LOG_WARNING("[DRIVER] " + message + "; taxmode 'extend' holds the nearest available record.");
-            }
-        } else {
-            out.status = TemplatedBracket::Status::Fatal;
-            out.message = message + ". Set taxmode: extend to hold the nearest available record.";
-        }
-    };
-    bool tried_other_side = false;
-    std::string first_missing;
-    while (direction != 0) {
+    std::string missing;
+    for (const int direction : directions) {
         const TokenDate date = shift_token_period(now, period, direction);
         const std::string path = expand_date_tokens(cfg.input_file_path, date);
-        if (path == current_path) break;
+        if (path == current_path) continue;
         if (!CollectiveFileExists(path)) {
-            const std::string missing = "stream '" + cfg.stream_name + "': no file for " + format_token_date(date) + " after expanding '" +
-                                        cfg.input_file_path + "' (looked for '" + path + "')";
-            if (infer_single_label && !tried_other_side) {
-                first_missing = missing;
-                tried_other_side = true;
-                direction = -direction;
-                continue;
+            if (missing.empty()) {
+                missing = "stream '" + cfg.stream_name + "': no file for " + format_token_date(date) + " after expanding '" + cfg.input_file_path +
+                          "' (looked for '" + path + "')";
             }
-            handle_missing(first_missing.empty() ? missing : first_missing);
-            if (out.status == TemplatedBracket::Status::Fatal) return out;
-            break;
-        } else {
-            EvictTemplatedFiles(cfg, {current_path, path});
-            const detail::TimeAxis* neighbour = LoadTemplatedAxis(cfg, path, failure_detail);
-            if (neighbour == nullptr) {
-                out.status = TemplatedBracket::Status::Fatal;
-                out.message = "stream '" + cfg.stream_name + "': could not open '" + path + "': " + failure_detail;
-                return out;
-            }
-            detail::TimeAxis adjacent = *neighbour;
-            if (!adjacent.valid || parse_calendar(adjacent.calendar) != parse_calendar(merged.calendar) ||
-                !detail::rebase_time_axis(adjacent, merged.units) || adjacent.bounds.empty() != merged.bounds.empty()) {
-                failure_detail = "incompatible time axes (units, calendar or bounds)";
-            } else {
-                const auto& earlier = direction < 0 ? adjacent : merged;
-                const auto& later = direction < 0 ? merged : adjacent;
-                if (earlier.values.back() >= later.values.front()) failure_detail = "overlapping or out-of-order time records";
-            }
-            if (!collective_all_ready(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, failure_detail.empty(), "time-axis merge for '" + path + "'",
-                                      failure_detail)) {
-                out.status = TemplatedBracket::Status::Fatal;
-                out.message = "stream '" + cfg.stream_name + "': cannot join '" + current_path + "' and '" + path + "': " + failure_detail;
-                return out;
-            }
-            second_file = path;
-            if (direction < 0) {
-                std::swap(first_file, second_file);
-                std::swap(merged, adjacent);
-            }
-            first_count = static_cast<int>(merged.values.size());
-            merged.values.insert(merged.values.end(), adjacent.values.begin(), adjacent.values.end());
-            merged.bounds.insert(merged.bounds.end(), adjacent.bounds.begin(), adjacent.bounds.end());
-
-            // Joining files can change endpoint centers or make auto-label inference possible.
-            const auto joined_side = detail::locate_in_axis(merged.values, merged.units, merged.calendar, sim_dt, cfg.time_label, merged.bounds);
-            if (!collective_int_matches(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, joined_side.value_or(2), "joined time-axis position",
-                                        failure_detail)) {
-                out.status = TemplatedBracket::Status::Fatal;
-                out.message = "stream '" + cfg.stream_name + "': " + failure_detail;
-                return out;
-            }
-            if (joined_side == -direction) {
-                if (!first_missing.empty()) {
-                    handle_missing(first_missing);
-                    if (out.status == TemplatedBracket::Status::Fatal) return out;
-                } else if (!tried_other_side) {
-                    tried_other_side = true;
-                    direction = -direction;
-                    merged = *current;
-                    first_file = current_path;
-                    second_file.clear();
-                    first_count = static_cast<int>(merged.values.size());
-                    continue;
-                }
-            }
+            continue;
         }
+        EvictTemplatedFiles(cfg, {current_path, path});
+        const detail::TimeAxis* neighbour = LoadTemplatedAxis(cfg, path, failure_detail);
+        if (neighbour == nullptr) {
+            out.status = TemplatedBracket::Status::Fatal;
+            out.message = "stream '" + cfg.stream_name + "': could not open '" + path + "': " + failure_detail;
+            return out;
+        }
+        detail::TimeAxis adjacent = *neighbour;
+        if (!adjacent.valid || parse_calendar(adjacent.calendar) != parse_calendar(current->calendar) ||
+            !detail::rebase_time_axis(adjacent, current->units) || adjacent.bounds.empty() != current->bounds.empty()) {
+            failure_detail = "incompatible time axes (units, calendar or bounds)";
+        } else {
+            const auto& earlier = direction < 0 ? adjacent : *current;
+            const auto& later = direction < 0 ? *current : adjacent;
+            if (earlier.values.back() >= later.values.front()) failure_detail = "overlapping or out-of-order time records";
+        }
+        if (!collective_all_ready(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, failure_detail.empty(), "time-axis merge for '" + path + "'",
+                                  failure_detail)) {
+            out.status = TemplatedBracket::Status::Fatal;
+            out.message = "stream '" + cfg.stream_name + "': cannot join '" + current_path + "' and '" + path + "': " + failure_detail;
+            return out;
+        }
+        detail::TimeAxis joined = direction < 0 ? adjacent : *current;
+        const detail::TimeAxis& tail = direction < 0 ? *current : adjacent;
+        const int joined_first_count = static_cast<int>(joined.values.size());
+        joined.values.insert(joined.values.end(), tail.values.begin(), tail.values.end());
+        joined.bounds.insert(joined.bounds.end(), tail.bounds.begin(), tail.bounds.end());
+
+        // Joining files can change endpoint centers or make auto-label inference possible.
+        const auto joined_side = detail::locate_in_axis(joined.values, joined.units, joined.calendar, sim_dt, cfg.time_label, joined.bounds);
+        if (!collective_int_matches(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, joined_side.value_or(2), "joined time-axis position",
+                                    failure_detail)) {
+            out.status = TemplatedBracket::Status::Fatal;
+            out.message = "stream '" + cfg.stream_name + "': " + failure_detail;
+            return out;
+        }
+        if (joined_side == -direction) continue;  // The simulation time lies on the other side after all
+
+        merged = std::move(joined);
+        first_count = joined_first_count;
+        first_file = direction < 0 ? path : current_path;
+        second_file = direction < 0 ? current_path : path;
+        missing.clear();
         break;
     }
 
     detail::warn_auto_time_label_once(merged, cfg.time_label, "stream '" + cfg.stream_name + "' (file pattern '" + cfg.input_file_path + "')");
     RecordBracket bracket = detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, cfg.taxmode,
                                                         cfg.time_label, merged.bounds);
+    if (!missing.empty()) {
+        const std::string taxmode = cfg.taxmode.empty() ? "cycle" : to_lower(cfg.taxmode);
+        if (bracket.out_of_range) {
+            out.status = TemplatedBracket::Status::Fatal;
+            out.message = missing + ", and taxmode '" + taxmode + "' rejects times outside '" + current_path +
+                          "'. Provide the file or set taxmode 'extend' or 'cycle'.";
+            return out;
+        }
+        if (bracket.valid && templated_streams_[HandleKey(cfg)].warned_missing.try_emplace(missing, true).second) {
+            CECE_LOG_WARNING("[DRIVER] " + missing + "; using '" + current_path + "' alone with taxmode '" + taxmode + "'.");
+        }
+    }
     out.status = (bracket.valid || bracket.out_of_range) ? TemplatedBracket::Status::Resolved : TemplatedBracket::Status::Undecodable;
     if (bracket.valid) {
         const auto locate = [&](int& index, std::string& file) {
@@ -1842,10 +1832,10 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                         LogFatal("[DRIVER FATAL] Unparseable simulation time '" + time_iso8601 + "' for field '" + var_name +
                                  "'; the simulation-time input, not the time axis of '" + input_file_path + "', is invalid.");
                     } else if (bracket.out_of_range) {
-                        LogFatal("[DRIVER FATAL] Simulation time " + time_iso8601 + " is outside the coverage of '" + input_file_path +
-                                 "' for field '" + var_name + "' (cadence='" + cadence_note +
-                                 "', taxmode='limit'). Use taxmode 'extend' to hold the nearest end" +
-                                 (cfg.templated ? "." : " or 'cycle' to clamp to the closest available year."));
+                        LogFatal(
+                            "[DRIVER FATAL] Simulation time " + time_iso8601 + " is outside the coverage of '" + input_file_path + "' for field '" +
+                            var_name + "' (cadence='" + cadence_note +
+                            "', taxmode='limit'). Use taxmode 'extend' to hold the nearest end or 'cycle' to clamp to the closest available year.");
                     } else {
                         LogFatal("[DRIVER FATAL] Could not resolve a time record for field '" + var_name + "' in '" + input_file_path +
                                  "' (cadence='" + cadence_note +

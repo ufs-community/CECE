@@ -441,10 +441,10 @@ def _templated_stream_config(**stream_keys):
     return {"cece_data": {"streams": [stream]}}
 
 
-def test_stream_date_tokens_default_to_limit_and_round_trip():
+def test_stream_date_tokens_use_the_fixed_file_default_and_round_trip():
     parsed = config.CeceConfig.from_dict(_templated_stream_config())
 
-    assert parsed.cece_data["streams"][0].taxmode == "limit"
+    assert parsed.cece_data["streams"][0].taxmode == "cycle"
     dumped = parsed.to_dict()
     assert (
         dumped["cece_data"]["streams"][0]["file"] == "qfed2.emis_so2.006.%y4%m2%d2.nc4"
@@ -452,11 +452,12 @@ def test_stream_date_tokens_default_to_limit_and_round_trip():
     assert config.CeceConfig.from_dict(dumped).to_dict() == dumped
 
 
-def test_stream_date_tokens_accept_extend():
+@pytest.mark.parametrize("taxmode", ["limit", "extend", "cycle"])
+def test_stream_date_tokens_accept_every_taxmode(taxmode):
     parsed = config.CeceConfig.from_dict(
-        _templated_stream_config(file="flux_%y4%m2%d2_%h2%n2.nc", taxmode="extend")
+        _templated_stream_config(file="flux_%y4%m2%d2_%h2%n2.nc", taxmode=taxmode)
     )
-    assert parsed.cece_data["streams"][0].taxmode == "extend"
+    assert parsed.cece_data["streams"][0].taxmode == taxmode
 
 
 @pytest.mark.parametrize(
@@ -464,7 +465,6 @@ def test_stream_date_tokens_accept_extend():
     [
         ({"file": "daily_%y4%m2%D2.nc"}, r"unknown date token '%D2'"),
         ({"file": "daily_%Y%m%d.nc"}, r"unknown date token '%Y%'"),
-        ({"taxmode": "cycle"}, r"taxmode 'cycle' is not supported with date tokens"),
         ({"yearAlign": 2019}, r"yearFirst/yearLast/yearAlign are not supported"),
         ({"file": ["daily_%d2.nc"]}, r"not a file list"),
         ({"file": ["fixed.nc", "daily_%d2.nc"]}, r"not a file list"),
@@ -475,10 +475,10 @@ def test_stream_date_tokens_reject_unsupported_options(stream_keys, message):
         config.CeceConfig.from_dict(_templated_stream_config(**stream_keys))
 
 
-def test_add_data_stream_date_tokens_default_to_limit():
+def test_add_data_stream_date_tokens_use_the_fixed_file_default():
     cfg = config.CeceConfig()
     cfg.add_data_stream("SO2", "so2_%y4%m2%d2.nc", {"SO2": "SO2"})
-    assert cfg.cece_data["streams"][0].taxmode == "limit"
+    assert cfg.cece_data["streams"][0].taxmode == "cycle"
 
 
 def test_mapalgo_is_normalized_to_lowercase():

@@ -160,7 +160,11 @@ class StreamDateTokens : public ::testing::Test {
              << "cece_data:\n  streams:\n"
              << "    - name: \"DAILY\"\n"
              << "      file: \"" << (scratch_ / file).string() << "\"\n"
-             << "      tintalgo: " << (weekly ? "nearest" : "linear") << "\n"
+             << "      tintalgo: "
+             << (!tintalgo_.empty() ? tintalgo_
+                 : weekly           ? "nearest"
+                                    : "linear")
+             << "\n"
              << "      time_label: \"" << time_label << "\"\n"
              << "      mapalgo: \"consd\"\n"
              << "      geometry_reconstruction: \"rectilinear_midpoint\"\n"
@@ -183,6 +187,7 @@ class StreamDateTokens : public ::testing::Test {
     fs::path driver_;
     fs::path scratch_;
     std::string grid_extents_ = "    lon_min: -180.0\n    lon_max: 180.0\n    lat_min: -90.0\n    lat_max: 90.0\n";
+    std::string tintalgo_;  ///< overrides the default (linear; nearest for weekly runs)
     int exit_status_ = 0;
 };
 
@@ -270,9 +275,38 @@ TEST_F(StreamDateTokens, SingleRecordDailyFilesMatchConcatenatedAutoLabels) {
         ASSERT_FALSE(values.empty());
         EXPECT_EQ(values, ReadValues(expected[i], "flux")) << actual[i].filename();
     }
-    Run("auto_limit", "daily_%y4%m2%d2.nc", "2019-03-23T13:00:00", "2019-03-23T13:30:00", "", "auto");
-    EXPECT_NE(exit_status_, 0);
-    EXPECT_NE(Log("auto_limit").find("no file for 2019-03-24T00:00"), std::string::npos);
+    Run("auto_alone", "daily_%y4%m2%d2.nc", "2019-03-23T13:00:00", "2019-03-23T13:30:00", "", "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("auto_alone");
+    EXPECT_NE(Log("auto_alone").find("no file for 2019-03-24T00:00"), std::string::npos) << Log("auto_alone");
+    const auto fixed = Run("fixed_auto", "daily_20190323.nc", "2019-03-23T13:00:00", "2019-03-23T13:30:00", "", "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("fixed_auto");
+    EXPECT_EQ(ReadValues(OutputFiles(scratch_ / "out_auto_alone").front(), "flux"), ReadValues(OutputFiles(fixed).front(), "flux"));
+}
+
+// With only the simulation date's file present, a templated stream behaves
+// exactly like that file named directly, under the same default taxmode.
+TEST_F(StreamDateTokens, LoneFileMatchesTheFixedFileName) {
+    for (const int records : {kRecordsPerDay, 1}) {
+        for (const std::string tintalgo : {"linear", "nearest"}) {
+            SCOPED_TRACE(std::to_string(records) + " records, " + tintalgo);
+            fs::create_directories(scratch_ / "alone");
+            ASSERT_TRUE(WriteRecords(scratch_ / "alone" / "daily_20190322.nc", 1, 1, records));
+            tintalgo_ = tintalgo;
+            const auto templated = Run("lone_templated", "alone/daily_%y4%m2%d2.nc", "2019-03-22T00:00:00", "2019-03-23T00:00:00");
+            ASSERT_EQ(exit_status_, 0) << Log("lone_templated");
+            const auto fixed = Run("lone_fixed", "alone/daily_20190322.nc", "2019-03-22T00:00:00", "2019-03-23T00:00:00");
+            ASSERT_EQ(exit_status_, 0) << Log("lone_fixed");
+            const auto actual = OutputFiles(templated);
+            const auto expected = OutputFiles(fixed);
+            ASSERT_EQ(actual.size(), 48u);
+            ASSERT_EQ(expected.size(), actual.size());
+            for (size_t i = 0; i < actual.size(); ++i) {
+                const auto values = ReadValues(actual[i], "flux");
+                ASSERT_FALSE(values.empty());
+                EXPECT_EQ(values, ReadValues(expected[i], "flux")) << actual[i].filename();
+            }
+        }
+    }
 }
 
 TEST_F(StreamDateTokens, LocalWeeklyCacheReloadsRecordsOnFileChange) {
@@ -293,7 +327,7 @@ TEST_F(StreamDateTokens, LocalWeeklyCacheReloadsRecordsOnFileChange) {
 
 TEST_F(StreamDateTokens, MissingNeighbourFailsByNameUnderLimit) {
     fs::remove(scratch_ / "daily_20190322.nc");
-    Run("limit", "daily_%y4%m2%d2.nc", "2019-03-21T22:00:00", "2019-03-22T00:00:00");
+    Run("limit", "daily_%y4%m2%d2.nc", "2019-03-21T22:00:00", "2019-03-22T00:00:00", "      taxmode: \"limit\"\n");
     EXPECT_NE(exit_status_, 0);
     EXPECT_NE(Log("limit").find("stream 'DAILY': no file for 2019-03-22T00:00 after expanding"), std::string::npos) << Log("limit");
 }
@@ -304,7 +338,7 @@ TEST_F(StreamDateTokens, MissingNeighbourHoldsTheLastRecordUnderExtend) {
     const auto files = OutputFiles(out);
     ASSERT_EQ(exit_status_, 0) << Log("extend");
     ASSERT_GE(files.size(), 2u) << Log("extend");
-    EXPECT_NE(Log("extend").find("taxmode 'extend' holds the nearest available record"), std::string::npos);
+    EXPECT_NE(Log("extend").find("alone with taxmode 'extend'"), std::string::npos) << Log("extend");
     // The last two steps, 23:00 (record 23 exactly) and 23:30, both read record 23.
     EXPECT_EQ(ReadValues(files[files.size() - 2], "flux"), ReadValues(files.back(), "flux"));
 }

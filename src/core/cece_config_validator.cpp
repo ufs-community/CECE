@@ -199,8 +199,8 @@ void ConfigValidator::ValidateDataStreams(const conf::Value& config, ValidationR
             const std::string path = entry.as_string();
             if (path.find('%') == std::string::npos) return;
             try {
-                validate_stream_file_pattern(path, stream["taxmode"].string_or(kTemplatedDefaultTaxmode), stream["yearFirst"].int_or(0),
-                                             stream["yearLast"].int_or(0), stream["yearAlign"].int_or(0), location, is_list);
+                validate_stream_file_pattern(path, stream["yearFirst"].int_or(0), stream["yearLast"].int_or(0), stream["yearAlign"].int_or(0),
+                                             location, is_list);
             } catch (const std::invalid_argument& error) {
                 result.errors.push_back({location, error.what(), "Correct the file pattern or the date-templated stream options"});
             }

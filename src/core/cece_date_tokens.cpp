@@ -11,8 +11,6 @@
 #include <stdexcept>
 #include <string_view>
 
-#include "cece/cece_string_utils.hpp"
-
 namespace cece {
 
 namespace {
@@ -155,8 +153,8 @@ std::string format_token_date(const TokenDate& date) {
     return buffer;
 }
 
-void validate_stream_file_pattern(const std::string& pattern, const std::string& taxmode, int yearFirst, int yearLast, int yearAlign,
-                                  const std::string& where, bool in_file_list) {
+void validate_stream_file_pattern(const std::string& pattern, int yearFirst, int yearLast, int yearAlign, const std::string& where,
+                                  bool in_file_list) {
     const std::string unknown = find_unknown_date_token(pattern);
     if (!unknown.empty()) {
         throw std::invalid_argument(where + ": unknown date token '" + unknown + "' in file '" + pattern +
@@ -164,11 +162,6 @@ void validate_stream_file_pattern(const std::string& pattern, const std::string&
     }
     if (!has_date_tokens(pattern)) return;
     if (in_file_list) throw std::invalid_argument(where + ": date tokens require a single file string, not a file list");
-    const std::string tax = to_lower(taxmode);
-    if (tax != "limit" && tax != "extend") {
-        throw std::invalid_argument(where + ": taxmode '" + taxmode + "' is not supported with date tokens in file '" + pattern +
-                                    "'; use 'limit' (default) or 'extend'");
-    }
     if (yearFirst != 0 || yearLast != 0 || yearAlign != 0) {
         throw std::invalid_argument(where + ": yearFirst/yearLast/yearAlign are not supported with date tokens in file '" + pattern +
                                     "'; the file is chosen by the simulation date");
