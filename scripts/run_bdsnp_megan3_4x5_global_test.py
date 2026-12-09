@@ -148,7 +148,7 @@ CECE_MEGAN = MeganParameters(
     gp3=2.46,
     gp4=0.9,
     history_temperature=297.0,
-    history_par=78.0,
+    history_par=84.0,
     day_of_year=180,
     days_between=30.0,
     co2_ppm=390.0,
@@ -773,7 +773,7 @@ def main() -> None:
         ),
         (
             "    2. History/cold-start convention: this reference models Megan3Scheme with "
-            "history_mode: fixed, whose scalar defaults are T_AVG_15=297.0 K, PAR_AVG=78.0 W m-2, "
+            "history_mode: fixed, whose scalar defaults are T_AVG_15=297.0 K, PAR_AVG=84.0 W m-2, "
             "DOY=180, LAI dbtwn=30 days (the default evolving mode builds running 5-day/12-hour "
             "histories from a cold start over a run, which a single snapshot cannot represent); the "
             "HEMCO oracle uses the HEMCO no-restart cold-start values "

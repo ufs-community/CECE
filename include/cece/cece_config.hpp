@@ -10,6 +10,7 @@
 #include <array>
 #include <conf/value.hpp>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -153,23 +154,30 @@ struct CeceDataVariableConfig {
  */
 struct CeceDataStreamConfig {
     std::string name;                               ///< Name of the stream.
-    std::vector<std::string> file_paths;            ///< Paths to the NetCDF files.
+    std::vector<std::filesystem::path> file_paths;  ///< Paths to the NetCDF files.
     std::vector<CeceDataVariableConfig> variables;  ///< Variables to read from this stream.
+    std::string kind = "grid";                      ///< Stream kind (grid, point).
+    std::string format;                             ///< Stream format for point data (e.g. volcano_rc).
     std::string taxmode = "cycle";                  ///< Time axis mode (cycle, extend, etc.).
     std::string tintalgo = "nearest";               ///< Time interpolation algorithm.
-    std::string mapalgo = "consd";  ///< Spatial mapping algorithm: bilinear, consd, consf, nn, redist, passthrough (skip regridding, same-grid data).
-    int dtlimit = 1500000000;       ///< Delta time limit in seconds.
-    int yearFirst = 0;              ///< First year in data; zero selects climatological indexing.
-    int yearLast = 0;               ///< Last year in data; zero selects climatological indexing.
-    int yearAlign = 0;              ///< Year to align with model time; zero applies no year shift.
-    int offset = 0;                 ///< Time offset in seconds.
-    std::string meshfile;           ///< Path to source mesh file.
-    std::string lev_dimname = "lev";   ///< Name of vertical dimension.
-    std::string time_var = "time";     ///< Name of time coordinate variable.
-    std::string lon_var = "lon";       ///< Name of longitude coordinate variable.
-    std::string lat_var = "lat";       ///< Name of latitude coordinate variable.
-    int refresh_interval_seconds = 0;  ///< Refresh interval in seconds (0 means use base timestep).
-    bool use_local_time = false;       ///< Select weekly profile records by each cell's local weekday (requires local_time.enabled).
+    std::string mapalgo = "consd";   ///< Spatial mapping algorithm: bilinear, consd, nn, passthrough (skip regridding, same-grid data); point streams
+                                     ///< resolve to passthrough.
+    int dtlimit = 1500000000;        ///< Delta time limit in seconds.
+    int yearFirst = 0;               ///< First year in data; zero selects climatological indexing.
+    int yearLast = 0;                ///< Last year in data; zero selects climatological indexing.
+    int yearAlign = 0;               ///< Year to align with model time; zero applies no year shift.
+    int offset = 0;                  ///< Time offset in seconds.
+    std::filesystem::path meshfile;  ///< Path to source mesh file.
+    std::filesystem::path input_gridspec_file;     ///< Optional source grid geometry; independent of driver destination gridspec.
+    std::string geometry_reconstruction = "none";  ///< Explicit geometry reconstruction policy.
+    std::string lev_dimname = "lev";               ///< Name of vertical dimension.
+    std::string time_var = "time";                 ///< Name of time coordinate variable.
+    std::string lon_var = "lon";                   ///< Name of longitude coordinate variable.
+    std::string lat_var = "lat";                   ///< Name of latitude coordinate variable.
+    std::string longitude_variable;                ///< Explicit source longitude center variable, when configured.
+    std::string latitude_variable;                 ///< Explicit source latitude center variable, when configured.
+    int refresh_interval_seconds = 0;              ///< Refresh interval in seconds (0 means use base timestep).
+    bool use_local_time = false;                   ///< Select weekly profile records by each cell's local weekday (requires local_time.enabled).
 };
 
 /**
@@ -190,6 +198,16 @@ inline constexpr std::array<std::string_view, 4> kCoordinateNames{"time", "lev",
 
 inline bool IsCoordinateName(std::string_view name) {
     return std::ranges::find(kCoordinateNames, name) != kCoordinateNames.end();
+}
+
+/// Every variable name the standalone writer manages itself: the four
+/// coordinates plus the bounds and mesh variables it always emits. A
+/// diagnostic may never reuse one — shared by the registry
+/// (registration-time check) and the config parser (selection-time check).
+inline constexpr std::array<std::string_view, 7> kWriterManagedNames{"lon", "lat", "lev", "time", "lon_bnds", "lat_bnds", "mesh"};
+
+inline bool IsWriterManagedName(std::string_view name) {
+    return std::ranges::find(kWriterManagedNames, name) != kWriterManagedNames.end();
 }
 
 /// Default CF coordinates attribute for data fields: the coordinate names
@@ -381,7 +399,7 @@ class CeceOutputFieldCollection {
  * @brief Configuration for standalone NetCDF output (Requirement 11.12).
  */
 struct CeceOutputConfig {
-    std::string directory = ".";                                                  ///< Output directory (created if absent).
+    std::filesystem::path directory = ".";                                        ///< Output directory (created if absent).
     std::string filename_pattern = "cece_output_{YYYY}{MM}{DD}_{HH}{mm}{ss}.nc";  ///< Filename pattern with time tokens.
     int frequency_steps = 1;                                                      ///< Write every N time steps.
     CeceOutputFieldCollection fields;   ///< Coordinate variables + configured data fields; no data fields means write all export fields.
@@ -401,7 +419,7 @@ struct CeceOutputConfig {
 struct DiagnosticConfig {
     int output_interval_seconds = 0;     ///< Output frequency in seconds.
     std::string grid_type = "native";    ///< "native", "gaussian", or "mesh".
-    std::string grid_file;               ///< Path to ESMF mesh file if grid_type is
+    std::filesystem::path grid_file;     ///< Path to ESMF mesh file if grid_type is
                                          ///< "mesh".
     int nx = 0;                          ///< Grid X for Gaussian or native.
     int ny = 0;                          ///< Grid Y for Gaussian or native.
@@ -430,12 +448,15 @@ struct DriverConfig {
     std::string start_time = "2020-01-01T00:00:00";  ///< ISO8601 start time (default: 2020-01-01T00:00:00).
     std::string end_time = "2020-01-02T00:00:00";    ///< ISO8601 end time (default: 2020-01-02T00:00:00).
     int timestep_seconds = 3600;                     ///< Timestep in seconds (default: 3600).
-    std::string
-        gridspec_file;      ///< Path to ESMF GRIDSPEC NetCDF file (optional). If set, loaded instead of generating a grid from driver.grid params.
-    DriverGridConfig grid;  ///< Grid configuration for generated Gaussian grid.
-    int stacking_refresh_interval_seconds = 0;  ///< Stacking engine refresh interval in seconds (0 means use base timestep).
-    int amio_worker_threads = 1;                ///< Number of AMIO background I/O worker threads (default: 1).
-    int amio_staging_buffer_count = 8;          ///< Number of AMIO input staging buffers (default: 8).
+    std::filesystem::path
+        gridspec_file;  ///< Path to ESMF GRIDSPEC NetCDF file (optional). If set, loaded instead of generating a grid from driver.grid params.
+    std::string longitude_variable;                ///< Optional destination longitude center variable override.
+    std::string latitude_variable;                 ///< Optional destination latitude center variable override.
+    std::string geometry_reconstruction = "none";  ///< Explicit destination boundary reconstruction policy.
+    DriverGridConfig grid;                         ///< Grid configuration for generated Gaussian grid.
+    int stacking_refresh_interval_seconds = 0;     ///< Stacking engine refresh interval in seconds (0 means use base timestep).
+    int amio_worker_threads = 1;                   ///< Number of AMIO background I/O worker threads (default: 1).
+    int amio_staging_buffer_count = 8;             ///< Number of AMIO input staging buffers (default: 8).
     /// Per-buffer capacity in bytes for AMIO input staging pools (default: 32 MiB).
     /// AMIO commits buffer storage lazily and grows a buffer on demand when an
     /// acquire exceeds this nominal size, so this is a steady-state hint rather
@@ -487,8 +508,8 @@ struct NuopcConfig {
  * happens, and temporal scaling behaves exactly as the pre-feature UTC path.
  */
 struct LocalTimeConfig {
-    bool enabled = false;   ///< Master switch for local-time temporal scaling.
-    std::string grid_file;  ///< Path to the RLE UTC-offset grid; empty => "data/utc_grid_720r.rle".
+    bool enabled = false;             ///< Master switch for local-time temporal scaling.
+    std::filesystem::path grid_file;  ///< Path to the RLE UTC-offset grid; empty => "data/utc_grid_720r.rle".
 };
 
 /**
@@ -537,7 +558,7 @@ struct CeceConfig {
  * @return CeceConfig object containing the parsed species and schemes.
  * @throws std::exception if the file is invalid or missing.
  */
-CeceConfig ParseConfig(const std::string& filename);
+CeceConfig ParseConfig(const std::filesystem::path& filename);
 
 /**
  * @brief Adds a new emission species with its layers to an existing config at runtime.

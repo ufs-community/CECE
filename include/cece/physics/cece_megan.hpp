@@ -383,10 +383,10 @@ namespace cece {
 // Shared MEGAN configuration and units. MeganScheme and Megan3Scheme own
 // their respective evolving per-cell history state.
 
-/// Scalar fixed histories for native C++ MEGAN and MEGAN3.
+/// Scalar fixed histories for native C++ MEGAN and MEGAN3 (the fixed-history mode).
 struct MeganHistory {
     double temperature_k = 297.0;
-    double par_wm2 = 78.0;
+    double par_wm2 = 84.0;
     double days_between_lai = 30.0;
     int day_of_year = 180;
     bool leaf_age_uses_history = false;
