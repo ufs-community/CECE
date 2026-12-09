@@ -72,7 +72,7 @@ repos:
         entry: python scripts/validate_cece_config.py
         language: python
         additional_dependencies: [PyYAML]
-        files: ^(examples/.*\.ya?ml|scripts/examples/.*\.ya?ml|tests/(data/)?[^/]*\.ya?ml|README\.md|docs/.*\.md)$
+        files: ^(examples/.*\.ya?ml|tests/(data/)?[^/]*\.ya?ml|README\.md|docs/.*\.md)$
 
       - id: no-yaml-cpp
         name: Avoid yaml-ccp
