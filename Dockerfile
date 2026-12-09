@@ -76,7 +76,7 @@ RUN git clone https://github.com/emil-e/rapidcheck.git /tmp/rapidcheck \
     && rm -rf /tmp/rapidcheck
 
 # 5. Clone and install KokkosKernels
-RUN git clone --depth 1 https://github.com/kokkos/kokkos-kernels.git /tmp/kokkos-kernels \
+RUN git clone --depth 1 -b 5.1.1 https://github.com/kokkos/kokkos-kernels.git /tmp/kokkos-kernels \
     && cd /tmp/kokkos-kernels \
     && cmake -B build \
       -DCMAKE_INSTALL_PREFIX=/usr/local \

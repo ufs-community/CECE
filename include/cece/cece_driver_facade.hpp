@@ -8,6 +8,7 @@
 #include <conf/conf.hpp>
 #include <cstddef>
 #include <dagr/dagr.hpp>
+#include <filesystem>
 #include <functional>
 #include <halo/collectives.hpp>
 #include <halo/communicator.hpp>
@@ -35,13 +36,13 @@ using detail::SimDateTime;
  * configuration + file, never on simulation time.
  */
 struct StreamConfig {
-    std::string input_file_path;      ///< stream["file"]; "" => missing (Req 1.4). Date tokens stay unexpanded here.
-    std::string stream_name;          ///< stream["name"], for diagnostics
-    bool templated = false;           ///< input_file_path holds %y4/%m2/%d2/%h2/%n2 date tokens
-    std::string input_var_name;       ///< resolved file var name (falls back to model name)
-    std::string input_gridspec_file;  ///< stream["gridspec_file"]; "" => missing
-    std::string kind = "grid";        ///< stream kind (grid, point)
-    std::string format;               ///< stream format for point data
+    std::filesystem::path input_file_path;      ///< stream["file"]; "" => missing (Req 1.4). Date tokens stay unexpanded here.
+    std::string stream_name;                    ///< stream["name"], for diagnostics
+    bool templated = false;                     ///< input_file_path holds %y4/%m2/%d2/%h2/%n2 date tokens
+    std::string input_var_name;                 ///< resolved file var name (falls back to model name)
+    std::filesystem::path input_gridspec_file;  ///< stream["gridspec_file"]; "" => missing
+    std::string kind = "grid";                  ///< stream kind (grid, point)
+    std::string format;                         ///< stream format for point data
     cece::io::GeometrySettings source_geometry;
     std::string mapalgo = "consd";  ///< default matches current AdvanceTime; Grid default; point streams resolve to passthrough.
     std::string cadence;            ///< "" => series (time-aware default)
@@ -77,12 +78,12 @@ struct AmioHandleSet {
  * @brief Most-recent read+regrid result plus the bracket that produced it.
  */
 struct SliceCacheEntry {
-    RecordBracket last_bracket;         ///< bracket that produced ingest_buffer
-    std::string last_lower_file;        ///< file record i0 was read from (date-templated streams cross files)
-    std::string last_upper_file;        ///< file record i1 was read from
-    bool valid = false;                 ///< false until first successful compute
-    std::vector<double> ingest_buffer;  ///< field_nlev * nx_ * ny_local, this rank's band
-    size_t ingest_size = 0;             ///< == field_nlev * nx_ * ny_local
+    RecordBracket last_bracket;             ///< bracket that produced ingest_buffer
+    std::filesystem::path last_lower_file;  ///< file record i0 was read from (date-templated streams cross files)
+    std::filesystem::path last_upper_file;  ///< file record i1 was read from
+    bool valid = false;                     ///< false until first successful compute
+    std::vector<double> ingest_buffer;      ///< field_nlev * nx_ * ny_local, this rank's band
+    size_t ingest_size = 0;                 ///< == field_nlev * nx_ * ny_local
 };
 
 /**
@@ -97,14 +98,14 @@ struct SliceCacheEntry {
  * ny_ so the band buffer IS the former global buffer.
  */
 struct EndpointCacheEntry {
-    int cached_i0 = -1;               ///< bracket index that produced endpoint_i0
-    int cached_i1 = -1;               ///< bracket index that produced endpoint_i1
-    std::string cached_i0_file;       ///< file cached_i0 indexes into
-    std::string cached_i1_file;       ///< file cached_i1 indexes into
-    bool valid = false;               ///< false until both endpoints built for (cached_i0,cached_i1)
-    std::vector<double> endpoint_i0;  ///< regrid(record i0), field_nlev*nx*ny_local
-    std::vector<double> endpoint_i1;  ///< regrid(record i1), field_nlev*nx*ny_local
-    int built_field_nlev = 0;         ///< shape at build time (shape-change invalidation)
+    int cached_i0 = -1;                    ///< bracket index that produced endpoint_i0
+    int cached_i1 = -1;                    ///< bracket index that produced endpoint_i1
+    std::filesystem::path cached_i0_file;  ///< file cached_i0 indexes into
+    std::filesystem::path cached_i1_file;  ///< file cached_i1 indexes into
+    bool valid = false;                    ///< false until both endpoints built for (cached_i0,cached_i1)
+    std::vector<double> endpoint_i0;       ///< regrid(record i0), field_nlev*nx*ny_local
+    std::vector<double> endpoint_i1;       ///< regrid(record i1), field_nlev*nx*ny_local
+    int built_field_nlev = 0;              ///< shape at build time (shape-change invalidation)
     int built_nx = 0;
     int built_ny = 0;  ///< stores ny_local (this rank's band rows), compared against band_.ny_local
 };
@@ -117,7 +118,7 @@ struct EndpointCacheEntry {
  * index (0=Monday).
  */
 struct LocalWeeklyCacheEntry {
-    std::string source_file;
+    std::filesystem::path source_file;
     std::unordered_map<int, std::vector<double>> records;
     Kokkos::View<std::int32_t**, Kokkos::LayoutLeft, Kokkos::HostSpace> offsets;  ///< band-local UTC offsets (s)
 };
@@ -132,15 +133,15 @@ struct TemplatedBracket {
     enum class Status { Resolved, Undecodable, Fatal };
     Status status = Status::Undecodable;
     RecordBracket bracket;  ///< i0/i1 are record indices within lower_file/upper_file
-    std::string lower_file;
-    std::string upper_file;
+    std::filesystem::path lower_file;
+    std::filesystem::path upper_file;
     std::string message;  ///< fatal diagnostic when status == Fatal
 };
 
 class CeceDriverOrchestrator {
    public:
-    CeceDriverOrchestrator(const std::string& config_file, int nx, int ny, int nz, const double* lon_coords, int lon_len, const double* lat_coords,
-                           int lat_len, MPI_Comm comm_c);
+    CeceDriverOrchestrator(const std::filesystem::path& config_file, int nx, int ny, int nz, const double* lon_coords, int lon_len,
+                           const double* lat_coords, int lat_len, MPI_Comm comm_c);
     ~CeceDriverOrchestrator();
 
     // Prevent copy/move construction and assignment (Rule of Five)
@@ -221,12 +222,13 @@ class CeceDriverOrchestrator {
     // RegridToBandBuffer stay in lock-step), then fill each band cell from the
     // record of its LOCAL weekday and write the result to the core import field.
     // read_record reads source record t_idx into a global-geometry buffer.
-    bool ComposeLocalWeeklyField(const std::string& var_name, const std::string& source_file, const io::RegridPlan& plan, int field_nlev, int file_nt,
-                                 const SimDateTime& sim_dt, const std::function<bool(int, std::vector<double>&, int&, int&)>& read_record,
-                                 void* cece_core_data_ptr, std::vector<double>& ingest_buffer, std::string& failure_detail);
+    bool ComposeLocalWeeklyField(const std::string& var_name, const std::filesystem::path& source_file, const io::RegridPlan& plan, int field_nlev,
+                                 int file_nt, const SimDateTime& sim_dt,
+                                 const std::function<bool(int, std::vector<double>&, int&, int&)>& read_record, void* cece_core_data_ptr,
+                                 std::vector<double>& ingest_buffer, std::string& failure_detail);
 
     /** Return whether the YAML config contains streams handled by EarthAccess. */
-    static bool HasEarthAccessStreams(const std::string& config_file);
+    static bool HasEarthAccessStreams(const std::filesystem::path& config_file);
 
     /**
      * Ingest `source: earthaccess` streams for the current timestep.
@@ -263,8 +265,8 @@ class CeceDriverOrchestrator {
     // exercised in isolation without constructing a full orchestrator (which
     // requires MPI/DAGR/CeceIO). This is the SAME code path production uses; it
     // is not a copy (Req 1.1-1.5, 4.3).
-    static void ResolveStreamConfigsFromFile(const std::string& config_file, std::unordered_map<std::string, StreamConfig>& out_configs,
-                                             std::string& out_gridspec_file);
+    static void ResolveStreamConfigsFromFile(const std::filesystem::path& config_file, std::unordered_map<std::string, StreamConfig>& out_configs,
+                                             std::filesystem::path& out_gridspec_file);
 
     // Resolve one stream variable's YAML node into a StreamConfig: field
     // resolution + defaults for file/mapalgo/cadence/tintalgo/data_model plus
@@ -272,7 +274,7 @@ class CeceDriverOrchestrator {
     // ResolveStreamConfigsFromFile stream loop, which had grown to ~40 lines
     // of per-field if/else logic; the loop now keeps only the iteration and
     // first-match-wins bookkeeping. Behavior is unchanged.
-    static StreamConfig BuildStreamConfig(const conf::Value& stream, const std::string& model_name, const std::string& file_name,
+    static StreamConfig BuildStreamConfig(const conf::Value& stream, const std::string& model_name, const std::filesystem::path& file_name,
                                           int amio_worker_threads, int amio_staging_buffer_count, int amio_staging_buffer_capacity_bytes,
                                           int amio_prefetch_depth);
 
@@ -393,18 +395,18 @@ class CeceDriverOrchestrator {
     std::unordered_map<std::string, TemplatedStreamState> templated_streams_;  ///< keyed by the template's HandleKey
 
     // StreamConfig for the expanded file @p path of templated stream @p cfg.
-    static StreamConfig ExpandedStreamConfig(const StreamConfig& cfg, const std::string& path);
+    static StreamConfig ExpandedStreamConfig(const StreamConfig& cfg, const std::filesystem::path& path);
     // Collective: true only when @p path exists on every rank.
-    bool CollectiveFileExists(const std::string& path);
+    bool CollectiveFileExists(const std::filesystem::path& path);
     // Collective: open @p path, describe the variable and read its time axis.
-    const detail::TimeAxis* LoadTemplatedAxis(const StreamConfig& cfg, const std::string& path, std::string& failure_detail);
+    const detail::TimeAxis* LoadTemplatedAxis(const StreamConfig& cfg, const std::filesystem::path& path, std::string& failure_detail);
     // Resolve the series bracket across the current period's file and a neighbour.
-    TemplatedBracket ResolveTemplatedBracket(const StreamConfig& cfg, const std::string& current_path, const SimDateTime& sim_dt,
+    TemplatedBracket ResolveTemplatedBracket(const StreamConfig& cfg, const std::filesystem::path& current_path, const SimDateTime& sim_dt,
                                              std::string& failure_detail);
     // Close handles and forget metadata for files not in the retained window.
-    void EvictTemplatedFiles(const StreamConfig& cfg, const std::vector<std::string>& keep_open);
+    void EvictTemplatedFiles(const StreamConfig& cfg, const std::vector<std::filesystem::path>& keep_open);
 
-    std::string config_file_;
+    std::filesystem::path config_file_;
     int nx_{0}, ny_{0}, nz_{0};
     std::vector<double> target_lons_;
     std::vector<double> target_lats_;
@@ -480,7 +482,7 @@ class CeceDriverOrchestrator {
     // HELM Orchestration and pipeline components
     std::unique_ptr<dagr::GraphOrchestrator> dagr_;
     std::unique_ptr<io::CeceIO> cece_io_;
-    std::string gridspec_file_;
+    std::filesystem::path gridspec_file_;
     io::GeometrySettings destination_geometry_settings_;
     std::string destination_geometry_revision_;
 

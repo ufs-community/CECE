@@ -192,7 +192,7 @@ cece_add_gtest(
 )
 # Diagnostic publication through the AMIO writer: real NetCDF
 # output, no ESMF required. Own main() initializes MPI + Kokkos.
-cece_add_gtest(test_diagnostics_writer MAIN OWN PROPERTIES PROCESSORS 1)
+cece_add_gtest(test_diagnostics_writer MAIN OWN MPI_LAUNCHER PROPERTIES PROCESSORS 1)
 cece_add_gtest(test_rectilinear_gridspec MAIN MPI_KOKKOS PROPERTIES PROCESSORS 1)
 cece_add_gtest(test_regrid_method_resolution MAIN KOKKOS)
 cece_add_gtest(test_grid_geometry MAIN MPI_KOKKOS)

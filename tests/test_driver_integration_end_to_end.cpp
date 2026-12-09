@@ -27,6 +27,8 @@
 #include <string>
 #include <vector>
 
+namespace fs = std::filesystem;
+
 // Mock execution environment for testing
 namespace MockDriver {
 struct ExecutionResult {
@@ -42,7 +44,7 @@ struct DriverConfig {
     std::string end_time;
     int timestep_seconds;
     int nx, ny;
-    std::string mesh_file;
+    fs::path mesh_file;
     bool is_coupled;
 };
 
