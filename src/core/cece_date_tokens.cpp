@@ -137,7 +137,7 @@ TokenDate shift_token_period(const TokenDate& date, TokenPeriod period, int n) {
             break;
     }
     const std::int64_t step_minutes = period == TokenPeriod::Day ? 1440 : (period == TokenPeriod::Hour ? 60 : 1);
-    std::int64_t minutes = days_from_civil(date.year, date.month, date.day) * 1440 + date.hour * 60 + date.minute;
+    std::int64_t minutes = days_from_civil(date.year, date.month, date.day) * 1440 + static_cast<std::int64_t>(date.hour) * 60 + date.minute;
     minutes = floor_div(minutes, step_minutes) * step_minutes + static_cast<std::int64_t>(n) * step_minutes;
     const std::int64_t days = floor_div(minutes, 1440);
     const std::int64_t minute_of_day = minutes - days * 1440;
