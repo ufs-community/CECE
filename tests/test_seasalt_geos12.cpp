@@ -20,13 +20,15 @@
 #include "cece/cece_state.hpp"
 #include "cece/physics/cece_seasalt_geos12.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 namespace {
 
 // Writes a temporary MICM mechanism file with 5 sea salt aerosol bins.
 // effective_radius is omitted when with_radius is false (midpoint default).
 std::string WriteMechanismFile(const std::string& tag, bool with_radius = true) {
-    const std::string path = (std::filesystem::temp_directory_path() / ("cece_seasalt_geos12_spc_" + tag + ".yaml")).string();
+    const fs::path path = std::filesystem::temp_directory_path() / ("cece_seasalt_geos12_spc_" + tag + ".yaml");
     std::ofstream f(path);
     f << "name: TEST_GOCART\nspecies:\n";
     const char* names[5] = {"SS001", "SS002", "SS003", "SS004", "SS005"};
@@ -47,7 +49,7 @@ std::string WriteMechanismFile(const std::string& tag, bool with_radius = true) 
 
 // Writes the identity aerosol map (nested SS00n -> {SS00n: 1.0}) for dataset SEASALT.
 std::string WriteMapFile(const std::string& tag) {
-    const std::string path = (std::filesystem::temp_directory_path() / ("cece_seasalt_geos12_map_" + tag + ".yaml")).string();
+    const fs::path path = std::filesystem::temp_directory_path() / ("cece_seasalt_geos12_map_" + tag + ".yaml");
     std::ofstream f(path);
     f << "mechanism: TEST_GOCART\ndatasets:\n  SEASALT:\n";
     for (int n = 1; n <= 5; ++n) f << "    SS00" << n << ":\n      SS00" << n << ": 1.0\n";
@@ -55,12 +57,12 @@ std::string WriteMapFile(const std::string& tag) {
 }
 
 // Builds an in-memory conf config referencing the given mechanism/map files.
-conf::Config MakeConfig(const std::string& mechanism_file, const std::string& speciation_file, const std::string& dataset = "SEASALT") {
+conf::Config MakeConfig(const fs::path& mechanism_file, const fs::path& speciation_file, const std::string& dataset = "SEASALT") {
     std::ostringstream y;
     y << "weibull_flag: false\n"
       << "scale_factor: 1.0\n"
-      << "mechanism_file: \"" << mechanism_file << "\"\n"
-      << "speciation_file: \"" << speciation_file << "\"\n"
+      << "mechanism_file: \"" << mechanism_file.string() << "\"\n"
+      << "speciation_file: \"" << speciation_file.string() << "\"\n"
       << "speciation_dataset: \"" << dataset << "\"\n";
     return conf::Config::from_string(y.str());
 }
@@ -115,7 +117,7 @@ TEST(SeaSaltGeos12SchemeTest, MissingMechanismFileFails) {
 }
 
 TEST(SeaSaltGeos12SchemeTest, MalformedMechanismFileFails) {
-    const std::string path = (std::filesystem::temp_directory_path() / "cece_seasalt_geos12_bad_spc.yaml").string();
+    const fs::path path = std::filesystem::temp_directory_path() / "cece_seasalt_geos12_bad_spc.yaml";
     std::ofstream(path) << "name: BAD\nspecies:\n  - name: SS001\n    molecular weight [kg mol-1]: 0.05844\n    is_aerosol: true\n"
                         << "    density [kg m-3]: 2200.0\n    lower_radius [um]: 0.5\n    upper_radius [um]: 0.1\n";  // lower >= upper
     conf::Config cfg = MakeConfig(path, WriteMapFile("valid"));

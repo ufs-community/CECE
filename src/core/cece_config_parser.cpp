@@ -222,8 +222,14 @@ CeceConfig ParseConfigFromValue(const conf::Value root) {
                 continue;
             }
             conf::Value files = node["file"];
-            if (files)
-                stream.file_paths = files.kind() == conf::Node_Kind::Sequence ? files.as_string_list() : std::vector<std::string>{files.as_string()};
+            if (files) {
+                if (files.kind() == conf::Node_Kind::Sequence) {
+                    std::vector<std::string> tmp_paths = files.as_string_list();
+                    stream.file_paths.assign(tmp_paths.begin(), tmp_paths.end());
+                } else {
+                    stream.file_paths.assign(1, fs::path(files.as_string()));
+                }
+            }
             conf::Value variables = node["variables"];
             if (!variables || variables.kind() == conf::Node_Kind::Null || (variables.kind() == conf::Node_Kind::Sequence && variables.size() == 0)) {
                 if (stream.name.empty()) {
@@ -562,9 +568,9 @@ CeceConfig ParseConfigFromValue(const conf::Value root) {
     return config;
 }
 
-CeceConfig ParseConfig(const std::string& filename) {
+CeceConfig ParseConfig(const fs::path& filename) {
     struct stat buffer;
-    if (stat(filename.c_str(), &buffer) != 0) throw std::runtime_error("File not found: " + filename);
+    if (stat(filename.c_str(), &buffer) != 0) throw std::runtime_error("File not found: " + filename.string());
     conf::Config parsed = conf::Config::from_file(filename);
     conf::Value root = parsed.root();
     CeceConfig config = ParseConfigFromValue(root);

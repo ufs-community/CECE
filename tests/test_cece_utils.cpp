@@ -24,6 +24,8 @@ extern "C" {
 void cece_core_write_step(void* data_ptr, double time_seconds, int step_index, int* rc);
 }
 
+namespace fs = std::filesystem;
+
 extern std::unique_ptr<cece::CeceStandaloneWriter> g_standalone_writer;
 
 namespace cece::test {
@@ -135,7 +137,7 @@ TEST(CeceUtilsTest, IdentityRegridPlanRejectsDimensionsDifferentFromVerifiedGrid
 TEST(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
     constexpr int nx = 72;
     constexpr int ny = 46;
-    const std::string test_dir = "test_output_dir_hemco_coords_" + std::to_string(getpid());
+    const fs::path test_dir = "test_output_dir_hemco_coords_" + std::to_string(getpid());
 
     std::vector<double> lons(nx);
     for (int i = 0; i < nx; ++i) {
@@ -169,7 +171,7 @@ TEST(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
     ASSERT_EQ(writer.WriteTimeStep(fields, {}, 3600.0, 1), 0);
     writer.Finalize();
 
-    const std::string output_path = test_dir + "/hemco_grid.nc";
+    const fs::path output_path = test_dir / "hemco_grid.nc";
     int ncid = -1;
     ASSERT_EQ(nc_open(output_path.c_str(), NC_NOWRITE, &ncid), NC_NOERR);
 
@@ -191,7 +193,7 @@ TEST(CeceUtilsTest, StandaloneWriterPreservesHemco4x5CoordinateCenters) {
 }
 
 TEST(CeceUtilsTest, StandaloneWriterDuplicateCoordsDetection) {
-    std::string test_dir = "test_output_dir_" + std::to_string(getpid());
+    fs::path test_dir = "test_output_dir_" + std::to_string(getpid());
     CeceOutputConfig config;
     config.enabled = true;
     config.directory = test_dir;
@@ -226,7 +228,7 @@ TEST(CeceUtilsTest, StandaloneWriterDuplicateCoordsDetection) {
 }
 
 TEST(CeceUtilsTest, StandaloneWriterCustomCommunicator) {
-    std::string test_dir = "test_output_dir_comm_" + std::to_string(getpid());
+    fs::path test_dir = "test_output_dir_comm_" + std::to_string(getpid());
     CeceOutputConfig config;
     config.enabled = true;
     config.directory = test_dir;
@@ -251,7 +253,7 @@ TEST(CeceUtilsTest, StandaloneWriterCustomCommunicator) {
 }
 
 TEST(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
-    std::string test_dir = "test_output_dir_fields_" + std::to_string(getpid());
+    fs::path test_dir = "test_output_dir_fields_" + std::to_string(getpid());
     CeceOutputConfig config;
     config.enabled = true;
     config.directory = test_dir;
@@ -289,7 +291,7 @@ TEST(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
     writer.Finalize();
 
     // Verify file exists
-    std::string expected_file = test_dir + "/cece_output_20260629_120000.nc";
+    fs::path expected_file = test_dir / "cece_output_20260629_120000.nc";
     EXPECT_TRUE(std::filesystem::exists(expected_file));
 
     if (std::filesystem::exists(test_dir)) {
@@ -298,7 +300,7 @@ TEST(CeceUtilsTest, StandaloneWriterDuplicateFieldsFiltering) {
 }
 
 TEST(CeceUtilsTest, CoreWriteStepSkipsInitialStep) {
-    std::string test_dir = "test_output_dir_core_write_" + std::to_string(getpid());
+    fs::path test_dir = "test_output_dir_core_write_" + std::to_string(getpid());
 
     // Create internal data and configure output
     cece::CeceInternalData d;
@@ -375,19 +377,19 @@ TEST(CeceUtilsTest, CoreWriteStepSkipsInitialStep) {
     }
 }
 
-static std::string find_grid_file(const std::string& filename) {
+static fs::path find_grid_file(const fs::path& filename) {
     // The repo's data/ dir is known at compile time (CECE_SOURCE_DIR) so the
     // lookup works from any build directory; the cwd-relative guesses remain
     // for builds without the define.
-    std::vector<std::string> candidate_paths = {
+    std::vector<fs::path> candidate_paths = {
 #ifdef CECE_SOURCE_DIR
-        std::string(CECE_SOURCE_DIR) + "/data/" + filename,
+        fs::path(CECE_SOURCE_DIR) / fs::path("data") / filename,
 #endif
-        "data/" + filename,
-        "../data/" + filename,
-        "tests/data/" + filename,
-        "../tests/data/" + filename,
-        "/work/data/" + filename,
+        fs::path("data") / filename,
+        fs::path("../data") / filename,
+        fs::path("tests/data") / filename,
+        fs::path("../tests/data") / filename,
+        fs::path("/work/data") / filename,
     };
     for (const auto& path : candidate_paths) {
         if (std::filesystem::exists(path)) {
@@ -398,7 +400,7 @@ static std::string find_grid_file(const std::string& filename) {
 }
 
 TEST(CeceUtilsTest, BuildAxisMeshFV3GridSpec) {
-    std::string spec_file = find_grid_file("C96_grid_spec.tile1.nc");
+    fs::path spec_file = find_grid_file("C96_grid_spec.tile1.nc");
     ASSERT_TRUE(std::filesystem::exists(spec_file)) << "Missing test file: " << spec_file;
 
     std::vector<double> dummy_lons(96, 0.0);
@@ -414,7 +416,7 @@ TEST(CeceUtilsTest, BuildAxisMeshFV3GridSpec) {
 }
 
 TEST(CeceUtilsTest, BuildAxisMeshFV3NativeGrid) {
-    std::string grid_file = find_grid_file("C96_grid.tile1.nc");
+    fs::path grid_file = find_grid_file("C96_grid.tile1.nc");
     ASSERT_TRUE(std::filesystem::exists(grid_file)) << "Missing test file: " << grid_file;
 
     std::vector<double> dummy_lons(96, 0.0);
@@ -430,7 +432,7 @@ TEST(CeceUtilsTest, BuildAxisMeshFV3NativeGrid) {
 }
 
 TEST(CeceUtilsTest, BuildAxisMeshMPIRankSlicing) {
-    std::string spec_file = find_grid_file("C96_grid_spec.tile1.nc");
+    fs::path spec_file = find_grid_file("C96_grid_spec.tile1.nc");
     ASSERT_TRUE(std::filesystem::exists(spec_file)) << "Missing test file: " << spec_file;
 
     std::vector<double> dummy_lons(96, 0.0);
@@ -460,7 +462,7 @@ TEST(CeceUtilsTest, BuildAxisMeshFastFailOnInvalidGridspec) {
     EXPECT_THROW(cece::io::build_axis_mesh(96, 96, 0, dummy_lons, dummy_lats, "non_existent_grid.nc"), std::runtime_error);
 
     // Dimension mismatch must throw std::runtime_error
-    std::string spec_file = find_grid_file("C96_grid_spec.tile1.nc");
+    fs::path spec_file = find_grid_file("C96_grid_spec.tile1.nc");
     if (std::filesystem::exists(spec_file)) {
         EXPECT_THROW(cece::io::build_axis_mesh(200, 200, 0, dummy_lons, dummy_lats, spec_file), std::runtime_error);
     }
@@ -511,7 +513,7 @@ TEST(CeceUtilsTest, BuildAxisMeshRejectsProjectedXyAsSupergrid) {
 // load_grid_geometry rejects. Production therefore pairs a CF-unit field
 // dataset with the gridspec file; this helper writes that field file by
 // mirroring the spec's own grid_lont/grid_latt centers.
-static std::filesystem::path write_c96_center_field_file(const std::string& spec_file) {
+static std::filesystem::path write_c96_center_field_file(const fs::path& spec_file) {
     constexpr int n = 96;
     int spec_id = -1;
     if (nc_open(spec_file.c_str(), NC_NOWRITE, &spec_id) != NC_NOERR) return {};
@@ -609,7 +611,7 @@ static std::filesystem::path write_rectilinear_inventory_file() {
 
 // Reads the tile-1 cell centers out of the C96 grid_spec fixture with plain
 // netcdf (the AMIO dataset in the fixture covers the separate field file).
-static bool read_c96_tile_centers(const std::string& spec_file, std::vector<double>& lon, std::vector<double>& lat) {
+static bool read_c96_tile_centers(const fs::path& spec_file, std::vector<double>& lon, std::vector<double>& lat) {
     constexpr int n = 96;
     int file_id = -1;
     if (nc_open(spec_file.c_str(), NC_NOWRITE, &file_id) != NC_NOERR) return false;
@@ -635,7 +637,7 @@ class RectilinearInventoryFixture : public ::testing::Test {
     amio_core_handle core{nullptr};
     amio_dataset_handle dataset{nullptr};
     std::filesystem::path inventory_file;
-    std::string spec_file;
+    fs::path spec_file;
 
     void SetUp() override {
         spec_file = find_grid_file("C96_grid_spec.tile1.nc");
@@ -725,7 +727,7 @@ class C96GridSpecAmioFixture : public ::testing::Test {
    protected:
     amio_core_handle core{nullptr};
     amio_dataset_handle dataset{nullptr};
-    std::string spec_file;
+    fs::path spec_file;
     std::filesystem::path field_file;
 
     void SetUp() override {

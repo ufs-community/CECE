@@ -19,6 +19,7 @@
 
 #include <conf/conf.hpp>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -36,6 +37,8 @@
 #define CECE_HAVE_KOKKOS 1
 #endif
 #endif
+
+namespace fs = std::filesystem;
 
 using namespace std::literals::string_literals;
 
@@ -116,7 +119,7 @@ void cece_run_log_setup(const char* config_path, int path_len) {
             std::cout.rdbuf(tee_buf);
             stdout_redirected = true;
         } else {
-            CECE_LOG_WARNING("WARNING: Could not open log file '"s + log_file_path.string() + "' - continuing with console output only.\n");
+            CECE_LOG_WARNING("WARNING: Could not open log file '"s + log_file_path.string() + "' - continuing with console output only."s);
             delete log_file_stream;
         }
     }

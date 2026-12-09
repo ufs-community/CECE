@@ -8,6 +8,7 @@
 #include <conf/conf.hpp>
 #include <cstddef>
 #include <dagr/dagr.hpp>
+#include <filesystem>
 #include <functional>
 #include <halo/collectives.hpp>
 #include <halo/communicator.hpp>
@@ -36,11 +37,11 @@ using detail::SimDateTime;
  * configuration + file, never on simulation time.
  */
 struct StreamConfig {
-    std::string input_file_path;      ///< stream["file"]; "" => missing (Req 1.4)
-    std::string input_var_name;       ///< resolved file var name (falls back to model name)
-    std::string input_gridspec_file;  ///< stream["gridspec_file"]; "" => missing
-    std::string kind = "grid";        ///< stream kind (grid, point)
-    std::string format;               ///< stream format for point data
+    std::filesystem::path input_file_path;      ///< stream["file"]; "" => missing (Req 1.4)
+    std::string input_var_name;                 ///< resolved file var name (falls back to model name)
+    std::filesystem::path input_gridspec_file;  ///< stream["gridspec_file"]; "" => missing
+    std::string kind = "grid";                  ///< stream kind (grid, point)
+    std::string format;                         ///< stream format for point data
     cece::io::GeometrySettings source_geometry;
     std::string mapalgo = "consd";  ///< default matches current AdvanceTime; Grid default; point streams resolve to passthrough.
     std::string cadence;            ///< "" => series (time-aware default)
@@ -118,8 +119,8 @@ struct LocalWeeklyCacheEntry {
 
 class CeceDriverOrchestrator {
    public:
-    CeceDriverOrchestrator(const CeceInternalData& cece_internal, const std::string& config_path, int nx, int ny, int nz, const double* lon_coords,
-                           int lon_len, const double* lat_coords, int lat_len, MPI_Comm comm_c);
+    CeceDriverOrchestrator(const CeceInternalData& cece_internal, const std::filesystem::path& config_path, int nx, int ny, int nz,
+                           const double* lon_coords, int lon_len, const double* lat_coords, int lat_len, MPI_Comm comm_c);
     ~CeceDriverOrchestrator();
 
     // Prevent copy/move construction and assignment (Rule of Five)
@@ -236,7 +237,7 @@ class CeceDriverOrchestrator {
     // requires MPI/DAGR/CeceIO). This is the SAME code path production uses; it
     // is not a copy (Req 1.1-1.5, 4.3).
     static void ResolveStreamConfigsFromConfig(const CeceConfig& config, std::unordered_map<std::string, StreamConfig>& out_configs,
-                                               std::string& out_gridspec_file);
+                                               std::filesystem::path& out_gridspec_file);
 
     // Resolve one stream variable's YAML node into a StreamConfig: field
     // resolution + defaults for file/mapalgo/cadence/tintalgo/data_model plus
@@ -350,7 +351,7 @@ class CeceDriverOrchestrator {
     // regrid.
     AmioHandleSet* GetOrOpenHandleSet(const std::string& handle_key, const StreamConfig& cfg, std::string& failure_detail);
 
-    fs::path config_file_;
+    std::filesystem::path config_file_;
     int nx_{0}, ny_{0}, nz_{0};
     std::vector<double> target_lons_;
     std::vector<double> target_lats_;
@@ -427,7 +428,7 @@ class CeceDriverOrchestrator {
     // HELM Orchestration and pipeline components
     std::unique_ptr<dagr::GraphOrchestrator> dagr_;
     std::unique_ptr<io::CeceIO> cece_io_;
-    std::string gridspec_file_;
+    std::filesystem::path gridspec_file_;
     io::GeometrySettings destination_geometry_settings_;
     std::string destination_geometry_revision_;
 

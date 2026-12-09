@@ -2,6 +2,7 @@
 #define CECE_IO_HPP
 
 #include <Kokkos_Core.hpp>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>

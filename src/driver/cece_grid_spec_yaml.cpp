@@ -34,6 +34,8 @@
 #include "cece/cece_simulation.hpp"
 #include "cece_amio_utils_private.hpp"
 
+namespace fs = std::filesystem;
+
 namespace {
 
 // Build the in-memory AMIO coordinate-manifest YAML for reading lon/lat out
@@ -43,10 +45,10 @@ namespace {
 // file (e.g. Lustre) races when multiple MPI ranks per node truncate/rewrite
 // the same path concurrently, which produces torn reads (empty/partial YAML)
 // and spurious open failures — hence in-memory.
-std::string BuildCoordinateManifest(const std::string& path) {
+std::string BuildCoordinateManifest(const fs::path& path) {
     std::ostringstream manifest;
     manifest << "backend: netcdf4\n"
-             << "path: " << path << "\n"
+             << "path: " << path.string() << "\n"
              << "data_model: enhanced\n"
              << "staging_pool:\n"
              << "  buffer_count: 16\n"
@@ -317,7 +319,7 @@ GridSpec GridSpec::from_config(const cece::CeceConfig& config) {
         spec.topology = GridTopology::Rectilinear;
     } else {
         bool is_explicit_gridspec = false;
-        const std::string input_file_path = gridspec_input_file(config, is_explicit_gridspec);
+        const fs::path input_file_path = gridspec_input_file(config, is_explicit_gridspec);
         bool loaded_from_file = false;
 
         if (!input_file_path.empty()) {
@@ -332,7 +334,7 @@ GridSpec GridSpec::from_config(const cece::CeceConfig& config) {
             } else {
                 amio_rc = amio_open_dataset_from_string(coord_core, coord_manifest_content.c_str(), "yaml", AMIO_MODE_READ, &coord_dataset);
                 if (amio_rc != AMIO_OK) {
-                    CECE_LOG_ERROR("amio_open_dataset_from_string failed for dataset '" + input_file_path + "': " + amio_strerror(amio_rc));
+                    CECE_LOG_ERROR("amio_open_dataset_from_string failed for dataset '" + input_file_path.string() + "': " + amio_strerror(amio_rc));
                 } else {
                     const FileGridLoad file_grid = load_gridspec_coords(coord_dataset, nx, ny);
                     amio_close(coord_dataset);
@@ -352,8 +354,8 @@ GridSpec GridSpec::from_config(const cece::CeceConfig& config) {
         }
 
         if (is_explicit_gridspec && !loaded_from_file) {
-            throw std::invalid_argument("[GRID] Failed to load gridspec coordinates from explicitly specified gridspec file '" + input_file_path +
-                                        "'");
+            throw std::invalid_argument("[GRID] Failed to load gridspec coordinates from explicitly specified gridspec file '" +
+                                        input_file_path.string() + "'");
         }
 
         if (!loaded_from_file) {

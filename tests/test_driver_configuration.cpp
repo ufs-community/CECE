@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -28,22 +29,23 @@
 #include "cece/cece_driver_facade.hpp"
 
 using namespace cece;
+namespace fs = std::filesystem;
 
 // ---------------------------------------------------------------------------
 // Helper: Write test config files
 // ---------------------------------------------------------------------------
 
-static void WriteConfigFile(const std::string& path, const std::string& content) {
+static void WriteConfigFile(const fs::path& path, const std::string& content) {
     std::ofstream f(path);
     f << content;
     f.close();
 }
 
-static void DeleteFile(const std::string& path) {
+static void DeleteFile(const fs::path& path) {
     std::remove(path.c_str());
 }
 
-static void ExpectConfigInvalidArgument(const std::string& path, const std::string& content, const std::string& expected_message) {
+static void ExpectConfigInvalidArgument(const fs::path& path, const std::string& content, const std::string& expected_message) {
     WriteConfigFile(path, content);
     try {
         (void)ParseConfig(path);
@@ -53,7 +55,7 @@ static void ExpectConfigInvalidArgument(const std::string& path, const std::stri
     }
 }
 
-static void ExpectFacadeInvalidArgument(const std::string& path, const std::string& content, const std::string& expected_message) {
+static void ExpectFacadeInvalidArgument(const fs::path& path, const std::string& content, const std::string& expected_message) {
     WriteConfigFile(path, content);
     constexpr double coordinate = 0.0;
     cece::CeceInternalData* cece_internal = nullptr;
@@ -80,7 +82,7 @@ class DriverConfigurationTest : public ::testing::Test {
         DeleteFile(test_config_file);
     }
 
-    std::string test_config_file;
+    fs::path test_config_file;
 };
 
 TEST_F(DriverConfigurationTest, DefaultDriverConfiguration) {
@@ -898,7 +900,7 @@ class DriverConfigCInterfaceTest : public ::testing::Test {
         DeleteFile(test_config_file);
     }
 
-    std::string test_config_file;
+    fs::path test_config_file;
 };
 
 TEST_F(DriverConfigCInterfaceTest, ValidConfiguration) {
@@ -930,8 +932,8 @@ physics_schemes:
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, 0) << "Expected successful config read";
     EXPECT_EQ(timestep_seconds, 3600);
@@ -968,8 +970,8 @@ physics_schemes:
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for timestep_seconds = 0";
 }
@@ -1003,8 +1005,8 @@ physics_schemes:
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for negative timestep_seconds";
 }
@@ -1025,8 +1027,8 @@ grid_ny: 4
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for nx = 0";
 }
@@ -1047,8 +1049,8 @@ grid_ny: -1
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for negative ny";
 }

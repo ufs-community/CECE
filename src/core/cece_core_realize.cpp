@@ -23,6 +23,8 @@
 
 using namespace std::literals::string_literals;
 
+namespace fs = std::filesystem;
+
 extern "C" {
 
 /**
