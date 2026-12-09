@@ -89,6 +89,7 @@ void cece_run_log_setup(const char* config_path, int path_len) {
         config_ok = true;
     } catch (const std::exception&) {
         config_ok = false;
+        std::cout << RowLabel("Config") << "(could not be parsed for banner details)\n";
     }
 
     // Determine optional log file path.
@@ -139,6 +140,10 @@ void cece_run_log_setup(const char* config_path, int path_len) {
         return;
     }
 
+    if (!config_ok) {
+        return;
+    }
+
     // The banner is a process-wide, once-only artifact: both the driver entry
     // point and the shared-core initialization (CeceSimulation::create) may
     // call this function, and the log-redirect state above is already
@@ -176,81 +181,77 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     std::cout << RowLabel("Threads/task") << omp_threads << "\n";
     std::cout << RowLabel("Execution space") << exec_space << "\n";
 
-    if (config_ok) {
-        // Grid.
-        if (true) {
-            std::string grid_name = config.driver_config.grid.grid_name;
-            std::cout << RowLabel("Grid");
-            if (!grid_name.empty()) {
-                std::cout << grid_name;
-            } else {
-                std::cout << config.driver_config.grid.nx << " x " << config.driver_config.grid.ny;
-            }
-            if (config.driver_config.grid.nz) {
-                std::cout << " x " << config.driver_config.grid.nz << " (nz)";
-            }
-            std::cout << "\n";
+    // Grid.
+    if (true) {
+        std::string grid_name = config.driver_config.grid.grid_name;
+        std::cout << RowLabel("Grid");
+        if (!grid_name.empty()) {
+            std::cout << grid_name;
+        } else {
+            std::cout << config.driver_config.grid.nx << " x " << config.driver_config.grid.ny;
         }
-
-        // Simulation window.
-        if (true) {
-            std::string start = config.driver_config.start_time;
-            std::string end = config.driver_config.end_time;
-            int ts = config.driver_config.timestep_seconds;
-            if (!start.empty() && !end.empty()) {
-                std::cout << RowLabel("Simulation window") << start << "  ->  " << end << "\n";
-            }
-            if (ts > 0) {
-                std::cout << RowLabel("Timestep") << ts << " s\n";
-            }
+        if (config.driver_config.grid.nz) {
+            std::cout << " x " << config.driver_config.grid.nz << " (nz)";
         }
+        std::cout << "\n";
+    }
 
-        // Species.
-        if (config.species_layers.size() > 0) {
-            std::cout << RowLabel("Species");
-            auto species = config.species_layers;
-            bool first = true;
-            for (const auto& [sp, layer] : species) {
-                if (!first) std::cout << ", ";
-                std::cout << sp;
-                first = false;
-            }
-            std::cout << "\n";
+    // Simulation window.
+    if (true) {
+        std::string start = config.driver_config.start_time;
+        std::string end = config.driver_config.end_time;
+        int ts = config.driver_config.timestep_seconds;
+        if (!start.empty() && !end.empty()) {
+            std::cout << RowLabel("Simulation window") << start << "  ->  " << end << "\n";
         }
-
-        // Output fields. Entries are either a scalar field name or a map
-        // with "name" (and optional "attributes").
-        if (config.output_config.fields.size() > 0) {
-            std::cout << RowLabel("Output fields");
-            auto fields = config.output_config.fields;
-            bool first = true;
-            for (const auto& f : fields) {
-                if (!first) std::cout << ", ";
-                std::cout << (f.name.empty() ? "(unnamed)" : f.name);
-                first = false;
-            }
-            std::cout << "\n";
+        if (ts > 0) {
+            std::cout << RowLabel("Timestep") << ts << " s\n";
         }
+    }
 
-        // Input streams.
-        if (config.cece_data.streams.size() > 0) {
-            auto streams = config.cece_data.streams;
-            std::cout << RowLabel("Input streams") << streams.size() << "\n";
-            for (std::size_t i = 0; i < streams.size(); ++i) {
-                auto s = streams[i];
-                std::string name = (s.name.empty() ? "(unnamed)" : s.name);
-                auto file_paths = s.file_paths;
-                std::cout << "      - " << name;
-                if (file_paths.size() > 0) {
-                    for (const auto& file_name : file_paths) {
-                        std::cout << "  <-  " << file_name;
-                    }
+    // Species.
+    if (config.species_layers.size() > 0) {
+        std::cout << RowLabel("Species");
+        auto species = config.species_layers;
+        bool first = true;
+        for (const auto& [sp, layer] : species) {
+            if (!first) std::cout << ", ";
+            std::cout << sp;
+            first = false;
+        }
+        std::cout << "\n";
+    }
+
+    // Output fields. Entries are either a scalar field name or a map
+    // with "name" (and optional "attributes").
+    if (config.output_config.fields.size() > 0) {
+        std::cout << RowLabel("Output fields");
+        auto fields = config.output_config.fields;
+        bool first = true;
+        for (const auto& f : fields) {
+            if (!first) std::cout << ", ";
+            std::cout << (f.name.empty() ? "(unnamed)" : f.name);
+            first = false;
+        }
+        std::cout << "\n";
+    }
+
+    // Input streams.
+    if (config.cece_data.streams.size() > 0) {
+        auto streams = config.cece_data.streams;
+        std::cout << RowLabel("Input streams") << streams.size() << "\n";
+        for (std::size_t i = 0; i < streams.size(); ++i) {
+            auto s = streams[i];
+            std::string name = (s.name.empty() ? "(unnamed)" : s.name);
+            auto file_paths = s.file_paths;
+            std::cout << "      - " << name;
+            if (file_paths.size() > 0) {
+                for (const auto& file_name : file_paths) {
+                    std::cout << "  <-  " << file_name;
                 }
-                std::cout << "\n";
             }
+            std::cout << "\n";
         }
-    } else {
-        std::cout << RowLabel("Config") << "(could not be parsed for banner details)\n";
     }
 
     std::cout << "========================================================================\n";
