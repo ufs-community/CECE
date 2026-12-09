@@ -128,10 +128,11 @@ jobs:
           do
               ./scripts/data_download/download_ex${i}.sh
           done
-          # TODO: Revert cece_config_ex1 to pre-cece_config_ex7 state
-          for config_yaml in examples/cece_config_ex[2-6].yaml;
+          for config_yaml in examples/cece_config_ex[1-6].yaml;
           do
+              echo "NUOPC ${config_yaml}"
               ./bin/cece_nuopc_app -y "${config_yaml}"
+              echo "Standalone ${config_yaml}"
               ./cece_standalone_driver "${config_yaml}"
           done
 
