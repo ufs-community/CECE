@@ -43,8 +43,10 @@ jobs:
       - name: Cache data
         uses: actions/cache@v6
         with:
-          path: data
-          key: cece-data-${{ hashfiles('scripte/data_download/*.sh', 'scripts/download_hemco_data.py') }}
+          path: |
+              data
+              build/data
+          key: cece-data-${{ hashfiles('scripts/data_download/*.sh', 'scripts/download_hemco_data.py', 'scripts/setup_hemco_examples.sh') }}
           restore-keys: cece-data-
 
       - name: Install Python dependencies
