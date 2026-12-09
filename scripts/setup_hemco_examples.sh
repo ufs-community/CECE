@@ -71,7 +71,17 @@ generate_download_script 1 "HEMCO/MACCITY/v2014-07/MACCity_4x5.nc"
 # Example 2: Overlay regional emissions
 cat <<EOF > examples/cece_config_ex2.yaml
 driver:
+  start_time: "2020-01-01T00:00:00"
+  end_time: "2020-01-01T02:00:00"
+  timestep_seconds: 3600
   geometry_reconstruction: "rectilinear_midpoint"
+  grid:
+    nx: 8
+    ny: 6
+    lon_min: -20.0
+    lon_max: 40.0
+    lat_min: 35.0
+    lat_max: 70.0
 
 meteorology:
   hourly_scalfact: HOURLY_SCALFACT
@@ -113,7 +123,17 @@ generate_download_script 2 "HEMCO/MACCITY/v2014-07/MACCity_4x5.nc" "HEMCO/MASKS/
 # Example 3: Adding the AEIC aircraft emissions
 cat <<EOF > examples/cece_config_ex3.yaml
 driver:
+  start_time: "2020-01-01T00:00:00"
+  end_time: "2020-01-01T01:00:00"
+  timestep_seconds: 3600
   geometry_reconstruction: "rectilinear_midpoint"
+  grid:
+    nx: 2
+    ny: 2
+    lon_min: -180.0
+    lon_max: 180.0
+    lat_min: -90.0
+    lat_max: 90.0
 
 species:
   co:
@@ -146,7 +166,13 @@ generate_download_script 3 "HEMCO/MACCITY/v2014-07/MACCity_4x5.nc" "HEMCO/AEIC/v
 # Example 4: Add biomass burning emissions
 cat <<EOF > examples/cece_config_ex4.yaml
 driver:
+  start_time: "2020-01-01T00:00:00"
+  end_time: "2020-01-02T00:00:00"
+  timestep_seconds: 3600
   geometry_reconstruction: "rectilinear_midpoint"
+  grid:
+    nx: 6
+    ny: 4
 
 species:
   co:
@@ -175,7 +201,13 @@ generate_download_script 4 "HEMCO/MACCITY/v2014-07/MACCity_4x5.nc" "HEMCO/GFED4/
 # Example 5: Tell HEMCO to use additional species
 cat <<EOF > examples/cece_config_ex5.yaml
 driver:
+  start_time: "2020-01-01T00:00:00"
+  end_time: "2020-01-01T06:00:00"
+  timestep_seconds: 3600
   geometry_reconstruction: "rectilinear_midpoint"
+  grid:
+    nx: 270
+    ny: 135
 
 species:
   co:
@@ -216,7 +248,13 @@ generate_download_script 5 "HEMCO/MACCITY/v2014-07/MACCity_4x5.nc" "HEMCO/MACCIT
 # Example 6: Non-separated inventories
 cat <<EOF > examples/cece_config_ex6.yaml
 driver:
+  start_time: "2020-01-01T00:00:00"
+  end_time: "2020-01-01T04:00:00"
+  timestep_seconds: 3600
   geometry_reconstruction: "rectilinear_midpoint"
+  grid:
+    nx: 4
+    ny: 4
 
 species:
   "no":
