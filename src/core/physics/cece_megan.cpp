@@ -23,6 +23,7 @@
 
 #include <Kokkos_Core.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -37,6 +38,36 @@ namespace cece {
 
 /// @brief Self-registration for the MEGAN biogenic emission scheme.
 static PhysicsRegistration<MeganScheme> register_scheme("megan");
+
+namespace {
+
+using hemco_megan::v3_12_1::Compound;
+
+/// HEMCO's lumping of MEGAN compounds into model species, in HEMCO's summation order. Empty if unknown.
+std::vector<Compound> HemcoSpeciesCompounds(const std::string& species) {
+    if (species == "ISOP") return {Compound::ISOP};
+    if (species == "MTPA") return {Compound::APIN, Compound::BPIN, Compound::SABI, Compound::CARE};
+    if (species == "LIMO") return {Compound::LIMO};
+    if (species == "MTPO") return {Compound::MYRC, Compound::OCIM, Compound::OMON};
+    return {};
+}
+
+/// Import field holding a file-sourced compound's gridded AEF [kg m-2 s-1].
+std::string HemcoAefFieldName(Compound compound) {
+    if (compound == Compound::ISOP) return "aef_isoprene";
+    std::string name = "aef_";
+    for (const char* c = hemco_megan::v3_12_1::kCompoundNames[static_cast<int>(compound)]; *c != '\0'; ++c) {
+        name += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+    }
+    return name;
+}
+
+/// Export field for a HEMCO species: isoprene keeps its configured name; the others follow megan3's MEGAN_<species>.
+std::string HemcoExportFieldName(const std::string& species, const std::string& isoprene_field) {
+    return species == "ISOP" ? isoprene_field : "MEGAN_" + species;
+}
+
+}  // namespace
 
 void MeganScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* diag_manager) {
     BasePhysicsScheme::Initialize(config, diag_manager);
@@ -72,8 +103,25 @@ void MeganScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* d
             throw std::invalid_argument("MeganScheme: hemco_solar_angle_mode must be 'clock' or 'supplied'");
         }
         const bool has_scalar_aef = config["aef"].is_defined() || config["aef_isop"].is_defined();
+
+        // Requested output species. Each is a lump of HEMCO compounds (see HemcoSpeciesCompounds).
+        hemco_species_ = config["hemco_species"].is_defined() ? config["hemco_species"].as_string_list() : std::vector<std::string>{"ISOP"};
+        if (hemco_species_.empty()) {
+            throw std::invalid_argument("MeganScheme: hemco_species must list at least one species");
+        }
+        for (std::size_t s = 0; s < hemco_species_.size(); ++s) {
+            if (HemcoSpeciesCompounds(hemco_species_[s]).empty()) {
+                throw std::invalid_argument("MeganScheme: unknown hemco_species '" + hemco_species_[s] + "'; expected ISOP, MTPA, MTPO or LIMO");
+            }
+            if (std::find(hemco_species_.begin(), hemco_species_.begin() + static_cast<std::ptrdiff_t>(s), hemco_species_[s]) !=
+                hemco_species_.begin() + static_cast<std::ptrdiff_t>(s)) {
+                throw std::invalid_argument("MeganScheme: duplicate hemco_species '" + hemco_species_[s] + "'");
+            }
+        }
+        const bool isop_requested = std::find(hemco_species_.begin(), hemco_species_.end(), "ISOP") != hemco_species_.end();
+
         const std::string aef_source =
-            config["hemco_aef_source"].is_defined() ? config["hemco_aef_source"].as_string() : (has_scalar_aef ? "scalar" : "");
+            config["hemco_aef_source"].is_defined() ? config["hemco_aef_source"].as_string() : (has_scalar_aef || !isop_requested ? "scalar" : "");
         if (aef_source != "scalar" && aef_source != "gridded") {
             throw std::invalid_argument(
                 "MeganScheme: hemco_3_12_1 mode requires an explicit effective 'aef' or 'hemco_aef_source: gridded' (hemco_aef_source must be "
@@ -81,11 +129,17 @@ void MeganScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* d
                 "or 'gridded')");
         }
         hemco_aef_gridded_ = aef_source == "gridded";
-        if (hemco_aef_gridded_ && has_scalar_aef) {
-            throw std::invalid_argument("MeganScheme: 'aef'/'aef_isop' conflicts with hemco_aef_source: gridded");
-        }
-        if (!hemco_aef_gridded_ && !has_scalar_aef) {
-            throw std::invalid_argument("MeganScheme: hemco_aef_source: scalar requires an explicit effective 'aef'");
+        if (!isop_requested) {
+            if (has_scalar_aef || config["hemco_aef_source"].is_defined()) {
+                CECE_LOG_WARNING("MeganScheme: 'aef' and 'hemco_aef_source' apply only to ISOP and are ignored without it in hemco_species");
+            }
+        } else {
+            if (hemco_aef_gridded_ && has_scalar_aef) {
+                throw std::invalid_argument("MeganScheme: 'aef'/'aef_isop' conflicts with hemco_aef_source: gridded");
+            }
+            if (!hemco_aef_gridded_ && !has_scalar_aef) {
+                throw std::invalid_argument("MeganScheme: hemco_aef_source: scalar requires an explicit effective 'aef'");
+            }
         }
         hemco_normalize_lai_ = config["hemco_normalize_lai"].is_defined() ? config["hemco_normalize_lai"].as_bool() : true;
         hemco_isoprene_scaling_ = config["hemco_isoprene_scaling"].is_defined() ? config["hemco_isoprene_scaling"].as_double() : 1.0;
@@ -135,7 +189,7 @@ void MeganScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* d
         }
 
         // AEF and export field still read from config in hemco_3_12_1 mode; gridded AEF comes from the import field.
-        if (!hemco_aef_gridded_) {
+        if (isop_requested && !hemco_aef_gridded_) {
             aef_ = config["aef"].is_defined() ? config["aef"].as_double() : config["aef_isop"].as_double();
             if (!std::isfinite(aef_) || aef_ < 0.0) {
                 throw std::invalid_argument("MeganScheme: effective aef must be finite and nonnegative");
@@ -143,7 +197,7 @@ void MeganScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* d
         }
         species_name_ = config["species_name"].is_defined() ? config["species_name"].as_string() : "isoprene";
         if (species_name_ != "isoprene" && species_name_ != "ISOP") {
-            throw std::invalid_argument("MeganScheme: hemco_3_12_1 mode implements isoprene only; species_name must be 'isoprene' or 'ISOP'");
+            throw std::invalid_argument("MeganScheme: hemco_3_12_1 species_name applies to isoprene and must be 'isoprene' or 'ISOP'");
         }
         export_field_name_ = config["export_field_name"].is_defined() ? config["export_field_name"].as_string() : "isoprene_emissions";
 
@@ -208,7 +262,6 @@ void MeganScheme::Run(CeceImportState& import_state, CeceExportState& export_sta
 
     auto pmlai = ResolveImport("leaf_area_index_prev", import_state);
     auto gwetroot = ResolveImport("soil_moisture_root", import_state);
-    auto aef_field = ResolveImport("aef_isoprene", import_state);
 
     if (megan_method_ == "hemco_3_12_1") {
         const bool require_previous_lai = !hemco_history_evolving_;
@@ -217,20 +270,30 @@ void MeganScheme::Run(CeceImportState& import_state, CeceExportState& export_sta
                                                         {MapInput("leaf_area_index_prev"), !require_previous_lai || pmlai.data() != nullptr},
                                                         {MapInput("par_direct"), pardr.data() != nullptr},
                                                         {MapInput("par_diffuse"), pardf.data() != nullptr},
-                                                        {MapInput("solar_cosine"), suncos.data() != nullptr},
-                                                        {MapInput("aef_isoprene"), !hemco_aef_gridded_ || aef_field.data() != nullptr},
-                                                        {MapOutput(export_field_name_), emissions_out.data() != nullptr}});
+                                                        {MapInput("solar_cosine"), suncos.data() != nullptr}});
+        // Species outputs and file-sourced AEFs depend on which species are requested.
+        for (const std::string& species : hemco_species_) {
+            const std::string field = HemcoExportFieldName(species, export_field_name_);
+            RequireFields("MeganScheme hemco_3_12_1 mode", {{MapOutput(field), ResolveExport(field, export_state).data() != nullptr}});
+            for (const Compound compound : HemcoSpeciesCompounds(species)) {
+                if (hemco_megan::v3_12_1::CompoundAefFromPft(compound)) continue;
+                if (compound == Compound::ISOP && !hemco_aef_gridded_) continue;
+                const std::string aef_name = HemcoAefFieldName(compound);
+                RequireFields("MeganScheme hemco_3_12_1 mode", {{MapInput(aef_name), ResolveImport(aef_name, import_state).data() != nullptr}});
+            }
+        }
     }
 
     // Preserve the configurable MEGAN2.1 path's historical no-op when a field is
     // absent. The HEMCO source-conformance mode above instead fails closed.
-    if (temp.data() == nullptr || emissions_out.data() == nullptr || lai.data() == nullptr || pardr.data() == nullptr || pardf.data() == nullptr ||
-        suncos.data() == nullptr) {
+    const bool hemco_mode = megan_method_ == "hemco_3_12_1";
+    if (temp.data() == nullptr || (!hemco_mode && emissions_out.data() == nullptr) || lai.data() == nullptr || pardr.data() == nullptr ||
+        pardf.data() == nullptr || suncos.data() == nullptr) {
         return;
     }
 
-    int nx = static_cast<int>(emissions_out.extent(0));
-    int ny = static_cast<int>(emissions_out.extent(1));
+    int nx = static_cast<int>((hemco_mode ? temp : emissions_out).extent(0));
+    int ny = static_cast<int>((hemco_mode ? temp : emissions_out).extent(1));
 
     // ============================================================
     // HEMCO 3.12.1 source-conformance path
@@ -241,24 +304,68 @@ void MeganScheme::Run(CeceImportState& import_state, CeceExportState& export_sta
                 throw std::runtime_error("MeganScheme hemco_3_12_1 field has incompatible shape: " + name);
             }
         };
-        require_scalar_shape(emissions_out, MapOutput(export_field_name_));
         require_scalar_shape(temp, MapInput("temperature"));
         require_scalar_shape(lai, MapInput("leaf_area_index"));
         require_scalar_shape(pardr, MapInput("par_direct"));
         require_scalar_shape(pardf, MapInput("par_diffuse"));
         require_scalar_shape(suncos, MapInput("solar_cosine"));
         if (!hemco_history_evolving_) require_scalar_shape(pmlai, MapInput("leaf_area_index_prev"));
-        if (hemco_aef_gridded_) require_scalar_shape(aef_field, MapInput("aef_isoprene"));
 
         using CellPolicy = Kokkos::MDRangePolicy<Kokkos::DefaultExecutionSpace, Kokkos::Rank<2>>;
         const CellPolicy cells({0, 0}, {nx, ny});
+        using Field2D = Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace>;
+        using ImportView = decltype(temp);
+
+        // Resolve outputs and per-compound AEF sources for the requested species.
+        struct SpeciesRun {
+            std::string field;
+            std::vector<Compound> compounds;
+            decltype(emissions_out) out;
+        };
+        std::vector<SpeciesRun> species_runs;
+        std::array<ImportView, hemco_megan::v3_12_1::kNumCompounds> gridded_aef;
+        std::array<Field2D, hemco_megan::v3_12_1::kNumCompounds> pft_aef_sum;
+        bool needs_pft_aef = false;
+        for (const std::string& species : hemco_species_) {
+            SpeciesRun run{HemcoExportFieldName(species, export_field_name_), HemcoSpeciesCompounds(species), {}};
+            run.out = ResolveExport(run.field, export_state);
+            require_scalar_shape(run.out, MapOutput(run.field));
+            for (const Compound compound : run.compounds) {
+                const int index = static_cast<int>(compound);
+                if (hemco_megan::v3_12_1::CompoundAefFromPft(compound)) {
+                    needs_pft_aef = true;
+                    pft_aef_sum[index] = Field2D("megan_hemco_pft_aef_sum", nx, ny);
+                } else if (compound != Compound::ISOP || hemco_aef_gridded_) {
+                    const std::string aef_name = HemcoAefFieldName(compound);
+                    gridded_aef[index] = ResolveImport(aef_name, import_state);
+                    require_scalar_shape(gridded_aef[index], MapInput(aef_name));
+                    const auto aef_view = gridded_aef[index];
+                    int invalid_aef_count = 0;
+                    Kokkos::parallel_reduce(
+                        "MeganKernel_HEMCO3121_ValidateAef", cells,
+                        KOKKOS_LAMBDA(int i, int j, int& invalid_count) {
+                            const double value = aef_view(i, j, 0);
+                            if (!(value >= 0.0 && value <= std::numeric_limits<double>::max())) ++invalid_count;
+                        },
+                        invalid_aef_count);
+                    if (invalid_aef_count != 0) {
+                        throw std::runtime_error("MeganScheme hemco_3_12_1 gridded AEF '" + MapInput(aef_name) +
+                                                 "' must contain only finite nonnegative values");
+                    }
+                }
+            }
+            species_runs.push_back(std::move(run));
+        }
 
         // HEMCO divides LAI by the summed vegetated PFT fractions (ARRAY_16(:,:,2:16)); cells with a zero sum keep raw LAI.
-        Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> pft_sum;
-        if (hemco_normalize_lai_) {
-            pft_sum = decltype(pft_sum)("megan_hemco_pft_sum", nx, ny);
+        // The same fractions weight the Table 2 emission factors of PFT-derived compounds (CALC_AEF).
+        Field2D pft_sum;
+        if (hemco_normalize_lai_ || needs_pft_aef) {
+            pft_sum = Field2D("megan_hemco_pft_sum", nx, ny);
+            const char* pft_reason = hemco_normalize_lai_ ? "LAI normalization" : "PFT-derived AEF";
             std::string missing_pfts;
-            for (const char* pft_name : hemco_megan::v3_12_1::kVegetatedPftFields) {
+            for (int p = 0; p < hemco_megan::v3_12_1::kNumVegetatedPfts; ++p) {
+                const char* pft_name = hemco_megan::v3_12_1::kVegetatedPftFields[p];
                 const auto pft = ResolveImport(pft_name, import_state);
                 if (pft.data() == nullptr) {
                     missing_pfts += (missing_pfts.empty() ? "'" : ", '") + MapInput(pft_name) + "'";
@@ -281,24 +388,19 @@ void MeganScheme::Run(CeceImportState& import_state, CeceExportState& export_sta
                 if (invalid_pft_count != 0) {
                     throw std::runtime_error("MeganScheme hemco_3_12_1 PFT fraction '" + MapInput(pft_name) + "' must be finite and nonnegative");
                 }
+                for (const Compound compound : {Compound::APIN, Compound::MYRC, Compound::OMON}) {
+                    const auto aef_sum = pft_aef_sum[static_cast<int>(compound)];
+                    if (aef_sum.data() == nullptr) continue;
+                    const double* efs = compound == Compound::APIN   ? hemco_megan::v3_12_1::kPftEfApin
+                                        : compound == Compound::MYRC ? hemco_megan::v3_12_1::kPftEfMyrc
+                                                                     : hemco_megan::v3_12_1::kPftEfOmon;
+                    const double ef = efs[p];
+                    Kokkos::parallel_for("MeganKernel_HEMCO3121_PftAef", cells, KOKKOS_LAMBDA(int i, int j) { aef_sum(i, j) += pft(i, j, 0) * ef; });
+                }
             }
             if (!missing_pfts.empty()) {
-                throw std::runtime_error("MeganScheme hemco_3_12_1 mode missing required PFT field(s) for LAI normalization: " + missing_pfts +
-                                         "; supply them or set hemco_normalize_lai: false");
-            }
-        }
-
-        if (hemco_aef_gridded_) {
-            int invalid_aef_count = 0;
-            Kokkos::parallel_reduce(
-                "MeganKernel_HEMCO3121_ValidateAef", cells,
-                KOKKOS_LAMBDA(int i, int j, int& invalid_count) {
-                    const double value = aef_field(i, j, 0);
-                    if (!(value >= 0.0 && value <= std::numeric_limits<double>::max())) ++invalid_count;
-                },
-                invalid_aef_count);
-            if (invalid_aef_count != 0) {
-                throw std::runtime_error("MeganScheme hemco_3_12_1 gridded AEF must contain only finite nonnegative values");
+                throw std::runtime_error(std::string("MeganScheme hemco_3_12_1 mode missing required PFT field(s) for ") + pft_reason + ": " +
+                                         missing_pfts + "; supply them" + (hemco_normalize_lai_ ? " or set hemco_normalize_lai: false" : ""));
             }
         }
         int invalid_solar_cosine_count = 0;
@@ -339,7 +441,6 @@ void MeganScheme::Run(CeceImportState& import_state, CeceExportState& export_sta
         const int h_solar_doy = context.day_of_year;
 
         const double h_aef = aef_;
-        const bool h_aef_gridded = hemco_aef_gridded_;
         const bool h_normalize_lai = hemco_normalize_lai_;
         const double h_isoprene_scaling = hemco_isoprene_scaling_;
         const auto h_pft_sum = pft_sum;
@@ -361,64 +462,80 @@ void MeganScheme::Run(CeceImportState& import_state, CeceExportState& export_sta
         const int h_doy = hemco_history_evolving_ ? context.day_of_year : hemco_day_of_year_;
         const bool h_evolving = hemco_history_evolving_;
 
-        Kokkos::parallel_for(
-            "MeganKernel_HEMCO3121", cells, KOKKOS_LAMBDA(int i, int j) {
-                using namespace cece::hemco_megan::v3_12_1;
-                const double T = temp(i, j, 0);
-                const double L = lai(i, j, 0);
-                const double aef = h_aef_gridded ? aef_field(i, j, 0) : h_aef;
-                // HEMCO gates on the unnormalized LAI and the AEF.
-                if (L * aef <= 0.0) {
-                    emissions_out(i, j, 0) = 0.0;
-                    return;
-                }
+        // One launch per compound; a species lumps its compounds in HEMCO's summation order.
+        for (const SpeciesRun& species_run : species_runs) {
+            bool first_compound = true;
+            for (const Compound compound : species_run.compounds) {
+                const int compound_index = static_cast<int>(compound);
+                const hemco_megan::v3_12_1::CompoundParams h_params = hemco_megan::v3_12_1::kCompoundParams[compound_index];
+                const bool h_is_isoprene = compound == Compound::ISOP;
+                const bool h_aef_from_pft = hemco_megan::v3_12_1::CompoundAefFromPft(compound);
+                const bool h_aef_scalar = h_is_isoprene && !hemco_aef_gridded_;
+                const auto h_aef_grid = gridded_aef[compound_index];
+                const auto h_pft_aef_sum = pft_aef_sum[compound_index];
+                const auto out = species_run.out;
+                const bool h_accumulate = !first_compound;
+                first_compound = false;
 
-                double Lprev = h_evolving ? h_lai_previous_view(i, j, 0) : pmlai(i, j, 0);
-                double Lcur = L;
-                if (h_normalize_lai) {
-                    const double pft_total = h_pft_sum(i, j);
-                    if (pft_total > 0.0) {
-                        Lcur = std::min(L / pft_total, kLaiMax);
-                        Lprev = std::min(Lprev / pft_total, kLaiMax);
-                    }
-                }
-                double sc = suncos(i, j, 0);
-                if (h_clock_solar) {
-                    if (sc <= 0.0) {
-                        sc = 0.0;
-                    } else {
-                        const std::int64_t offset =
-                            h_use_local_offsets ? static_cast<std::int64_t>(local_offsets(i, j)) : LongitudeTimeZoneOffsetSeconds(longitude(i, j));
-                        std::int64_t local_seconds = (h_utc_epoch + offset) % 86400;
-                        if (local_seconds < 0) local_seconds += 86400;
-                        sc = SolarAngle(h_solar_doy, static_cast<double>(local_seconds) / 3600.0, latitude(i, j));
-                    }
-                }
-                const double qd = pardr(i, j, 0);
-                const double qi = pardf(i, j, 0);
+                Kokkos::parallel_for(
+                    "MeganKernel_HEMCO3121", cells, KOKKOS_LAMBDA(int i, int j) {
+                        using namespace cece::hemco_megan::v3_12_1;
+                        double value = 0.0;
+                        const double T = temp(i, j, 0);
+                        const double L = lai(i, j, 0);
+                        const double aef = h_aef_from_pft ? h_pft_aef_sum(i, j) * kPftEfToKgM2S : (h_aef_scalar ? h_aef : h_aef_grid(i, j, 0));
+                        // HEMCO gates on the unnormalized LAI and the AEF.
+                        if (L * aef > 0.0) {
+                            double Lprev = h_evolving ? h_lai_previous_view(i, j, 0) : pmlai(i, j, 0);
+                            double Lcur = L;
+                            if (h_normalize_lai) {
+                                const double pft_total = h_pft_sum(i, j);
+                                if (pft_total > 0.0) {
+                                    Lcur = std::min(L / pft_total, kLaiMax);
+                                    Lprev = std::min(Lprev / pft_total, kLaiMax);
+                                }
+                            }
+                            double sc = suncos(i, j, 0);
+                            if (h_clock_solar) {
+                                if (sc <= 0.0) {
+                                    sc = 0.0;
+                                } else {
+                                    const std::int64_t offset = h_use_local_offsets ? static_cast<std::int64_t>(local_offsets(i, j))
+                                                                                    : LongitudeTimeZoneOffsetSeconds(longitude(i, j));
+                                    std::int64_t local_seconds = (h_utc_epoch + offset) % 86400;
+                                    if (local_seconds < 0) local_seconds += 86400;
+                                    sc = SolarAngle(h_solar_doy, static_cast<double>(local_seconds) / 3600.0, latitude(i, j));
+                                }
+                            }
 
-                MeganInputs in;
-                in.T_K = T;
-                in.lai = Lcur;
-                in.lai_prev = Lprev;
-                in.pardr_Wm2 = qd;
-                in.pardf_Wm2 = qi;
-                in.suncos = sc;
-                in.co2_ppm = h_co2;
-                in.apply_co2_inhibition = h_apply_co2;
-                in.pardr_history_Wm2 = h_evolving ? h_pardr_history_view(i, j, 0) : h_pardr_history;
-                in.pardf_history_Wm2 = h_evolving ? h_pardf_history_view(i, j, 0) : h_pardf_history;
-                in.temperature_history_K = h_evolving ? h_temperature_history_view(i, j, 0) : h_temperature_history;
-                in.days_between_lai = h_days_between_lai;
-                in.doy = h_doy;
+                            MeganInputs in;
+                            in.T_K = T;
+                            in.lai = Lcur;
+                            in.lai_prev = Lprev;
+                            in.pardr_Wm2 = pardr(i, j, 0);
+                            in.pardf_Wm2 = pardf(i, j, 0);
+                            in.suncos = sc;
+                            in.co2_ppm = h_co2;
+                            // HEMCO applies CO2 inhibition to isoprene only.
+                            in.apply_co2_inhibition = h_apply_co2 && h_is_isoprene;
+                            in.pardr_history_Wm2 = h_evolving ? h_pardr_history_view(i, j, 0) : h_pardr_history;
+                            in.pardf_history_Wm2 = h_evolving ? h_pardf_history_view(i, j, 0) : h_pardf_history;
+                            in.temperature_history_K = h_evolving ? h_temperature_history_view(i, j, 0) : h_temperature_history;
+                            in.days_between_lai = h_days_between_lai;
+                            in.doy = h_doy;
 
-                emissions_out(i, j, 0) = h_isoprene_scaling * aef * IsopreneEmissionFactor(in);
-            });
+                            const double scaling = h_is_isoprene ? h_isoprene_scaling : 1.0;
+                            value = scaling * aef * CompoundEmissionFactor(in, h_params);
+                        }
+                        out(i, j, 0) = h_accumulate ? out(i, j, 0) + value : value;
+                    });
+            }
+        }
         Kokkos::fence();
         if (hemco_history_evolving_) {
             hemco_history_state_.Update(temp, pardr, pardf, lai, context.dt_seconds);
         }
-        MarkModified(export_field_name_, export_state);
+        for (const SpeciesRun& species_run : species_runs) MarkModified(species_run.field, export_state);
         return;
     }
 

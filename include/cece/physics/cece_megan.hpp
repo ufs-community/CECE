@@ -10,6 +10,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "cece/physics/cece_megan_history.hpp"
 #include "cece/physics_scheme.hpp"
@@ -210,22 +211,24 @@ KOKKOS_INLINE_FUNCTION double GammaLAI(double lai) noexcept {
  * @param T_K Temperature [K].
  * @return gamma_T_LI ≥ 0.
  */
-KOKKOS_INLINE_FUNCTION double GammaTLI(double T_K) noexcept {
-    return std::exp(kBeta * (T_K - kTStd));
+KOKKOS_INLINE_FUNCTION double GammaTLI(double T_K, double beta = kBeta) noexcept {
+    return std::exp(beta * (T_K - kTStd));
 }
 
 /**
  * @brief Light-dependent temperature response (Guenther et al. 2012).
  * @param T_K         Instantaneous temperature [K].
  * @param T_history_K Historical temperature supplied as HEMCO T_DAVG [K].
+ * @param ct1         Activation energy CT1 [kJ mol⁻¹].
+ * @param ceo         Emission-optimum scale CEO.
  * @return gamma_T_LD ≥ 0.
  */
-KOKKOS_INLINE_FUNCTION double GammaTLD(double T_K, double T_history_K = kTemperatureHistoryK) noexcept {
-    const double e_opt = kCEO * std::exp(kEOptCoeff * (T_history_K - 297.0));
+KOKKOS_INLINE_FUNCTION double GammaTLD(double T_K, double T_history_K = kTemperatureHistoryK, double ct1 = kCT1, double ceo = kCEO) noexcept {
+    const double e_opt = ceo * std::exp(kEOptCoeff * (T_history_K - 297.0));
     const double t_opt = kTOptC1 + kTOptC2 * (T_history_K - 297.0);
     const double x = (1.0 / t_opt - 1.0 / T_K) / kR;
-    const double num = e_opt * kCT2 * std::exp(kCT1 * x);
-    const double den = kCT2 - kCT1 * (1.0 - std::exp(kCT2 * x));
+    const double num = e_opt * kCT2 * std::exp(ct1 * x);
+    const double den = kCT2 - ct1 * (1.0 - std::exp(kCT2 * x));
     return std::max(num / den, 0.0);
 }
 
@@ -303,7 +306,8 @@ KOKKOS_INLINE_FUNCTION int LongitudeTimeZoneOffsetSeconds(double longitude_degre
  * @param days_between_lai Days between current and historical LAI.
  * @return gamma_age ≥ 0.
  */
-KOKKOS_INLINE_FUNCTION double GammaAge(double cmlai, double pmlai, double T_history_K, double days_between_lai = kDaysBetweenLai) noexcept {
+KOKKOS_INLINE_FUNCTION double GammaAge(double cmlai, double pmlai, double T_history_K, double days_between_lai = kDaysBetweenLai,
+                                       double a_new = kANew, double a_gro = kAGro, double a_mat = kAMat, double a_old = kAOld) noexcept {
     const double ti = (T_history_K <= 303.0) ? (5.0 + 0.7 * (300.0 - T_history_K)) : 2.9;
     const double tm = 2.3 * ti;
     double fnew, fgro, fmat, fold;
@@ -324,7 +328,71 @@ KOKKOS_INLINE_FUNCTION double GammaAge(double cmlai, double pmlai, double T_hist
         fold = (pmlai - cmlai) / pmlai;
         fmat = 1.0 - fold;
     }
-    return std::max(fnew * kANew + fgro * kAGro + fmat * kAMat + fold * kAOld, 0.0);
+    return std::max(fnew * a_new + fgro * a_gro + fmat * a_mat + fold * a_old, 0.0);
+}
+
+// ============================================================================
+// Per-compound parameters (HEMCO GET_MEGAN_PARAMS, Guenther et al. 2012 Table 4)
+// ============================================================================
+
+/**
+ * @struct CompoundParams
+ * @brief Activity-factor parameters for one MEGAN compound in HEMCO 3.12.1.
+ *
+ * Bidirectional compounds (ALD2, EOH, CH2O, FAXX, AAXX) are not yet supported.
+ */
+struct CompoundParams {
+    double beta;  ///< Light-independent temperature coefficient
+    double ldf;   ///< Light-dependent fraction
+    double ct1;   ///< Light-dependent temperature activation energy [kJ mol⁻¹]
+    double ceo;   ///< Emission-optimum scale
+    double a_new;
+    double a_gro;
+    double a_mat;
+    double a_old;
+};
+
+/// HEMCO ISOP parameters (also MBOX).
+inline constexpr CompoundParams kIsopParams{kBeta, kLdf, kCT1, kCEO, kANew, kAGro, kAMat, kAOld};
+/// HEMCO myrcene, sabinene and alpha-pinene parameters.
+inline constexpr CompoundParams kTerpeneLdf06Params{0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05};
+/// HEMCO limonene, 3-carene and beta-pinene parameters.
+inline constexpr CompoundParams kTerpeneLdf02Params{0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05};
+/// HEMCO t-beta-ocimene parameters.
+inline constexpr CompoundParams kOcimeneParams{0.10, 0.8, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05};
+/// HEMCO lumped other-monoterpene parameters.
+inline constexpr CompoundParams kOtherMonoterpeneParams{0.10, 0.4, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05};
+
+/// MEGAN compounds implemented by the HEMCO source-conformance mode.
+enum class Compound : int { ISOP = 0, APIN, BPIN, SABI, CARE, LIMO, MYRC, OCIM, OMON, COUNT };
+
+inline constexpr int kNumCompounds = static_cast<int>(Compound::COUNT);
+
+/// HEMCO compound names in Compound order.
+inline constexpr const char* kCompoundNames[kNumCompounds] = {"ISOP", "APIN", "BPIN", "SABI", "CARE", "LIMO", "MYRC", "OCIM", "OMON"};
+
+/// Parameters for each compound, from HEMCO GET_MEGAN_PARAMS.
+inline constexpr CompoundParams kCompoundParams[kNumCompounds] = {kIsopParams,         kTerpeneLdf06Params, kTerpeneLdf02Params,
+                                                                  kTerpeneLdf06Params, kTerpeneLdf02Params, kTerpeneLdf02Params,
+                                                                  kTerpeneLdf06Params, kOcimeneParams,      kOtherMonoterpeneParams};
+
+/**
+ * Plant-functional-type emission factors [µg compound m⁻² h⁻¹] from Guenther et al. (2012)
+ * Table 2 for the compounds HEMCO CALC_AEF derives from PFT fractions. Index p matches
+ * kVegetatedPftFields[p].
+ */
+inline constexpr double kPftEfApin[kNumVegetatedPfts] = {500.0, 500.0, 510.0, 600.0, 400.0, 600.0, 400.0, 400.0,
+                                                         200.0, 300.0, 200.0, 2.0,   2.0,   2.0,   2.0};
+inline constexpr double kPftEfMyrc[kNumVegetatedPfts] = {70.0, 70.0, 60.0, 80.0, 30.0, 80.0, 30.0, 30.0, 30.0, 50.0, 30.0, 0.3, 0.3, 0.3, 0.3};
+inline constexpr double kPftEfOmon[kNumVegetatedPfts] = {180.0, 180.0, 170.0, 150.0, 150.0, 150.0, 150.0, 150.0,
+                                                         110.0, 200.0, 110.0, 5.0,   5.0,   5.0,   5.0};
+
+/** Conversion of a PFT-derived AEF from µg m⁻² h⁻¹ to kg m⁻² s⁻¹ (HEMCO CALC_AEF FACTOR). */
+inline constexpr double kPftEfToKgM2S = 1.0e-9 / 3600.0;
+
+/// True when HEMCO derives the compound's AEF from PFT fractions (CALC_AEF) rather than a file.
+inline constexpr bool CompoundAefFromPft(Compound compound) noexcept {
+    return compound == Compound::APIN || compound == Compound::MYRC || compound == Compound::OMON;
 }
 
 // ============================================================================
@@ -353,27 +421,38 @@ struct MeganInputs {
 };
 
 /**
- * @brief Compute the HEMCO 3.12.1 MEGAN isoprene emission normalised factor.
+ * @brief Compute the HEMCO 3.12.1 MEGAN normalised emission factor for one compound.
  *
- * The actual flux is: flux [kg m⁻² s⁻¹] = AEF [kg m⁻² s⁻¹] × IsopreneEmissionFactor(inputs).
+ * flux [kg m⁻² s⁻¹] = AEF [kg m⁻² s⁻¹] × CompoundEmissionFactor(inputs, params). CO₂ inhibition is
+ * applied only when `in.apply_co2_inhibition` is set, which callers do for isoprene alone, as HEMCO
+ * does. gamma_SM is 1.0 for every compound implemented here (HEMCO uses it only for ALD2 and EOH).
  *
- * gamma_SM is 1.0 for isoprene (not ALD2 or ETOH), so it is omitted.
- *
- * @param in  Struct of per-cell inputs.
+ * @param in     Struct of per-cell inputs.
+ * @param params Compound parameters.
  * @return Dimensionless activity factor ∈ [0, ∞).
  */
-KOKKOS_INLINE_FUNCTION double IsopreneEmissionFactor(const MeganInputs& in) noexcept {
+KOKKOS_INLINE_FUNCTION double CompoundEmissionFactor(const MeganInputs& in, const CompoundParams& params) noexcept {
     if (in.lai <= 0.0) return 0.0;
 
     const double gc = in.apply_co2_inhibition ? GammaCO2(in.co2_ppm) : 1.0;
     const double glai = GammaLAI(in.lai);
-    const double gage = GammaAge(in.lai, in.lai_prev, in.temperature_history_K, in.days_between_lai);
-    const double gtli = GammaTLI(in.T_K);
-    const double gtld = GammaTLD(in.T_K, in.temperature_history_K);
+    const double gage =
+        GammaAge(in.lai, in.lai_prev, in.temperature_history_K, in.days_between_lai, params.a_new, params.a_gro, params.a_mat, params.a_old);
+    const double gtli = GammaTLI(in.T_K, params.beta);
+    const double gtld = GammaTLD(in.T_K, in.temperature_history_K, params.ct1, params.ceo);
     const double gpar = GammaPAR(in.pardr_Wm2, in.pardf_Wm2, in.suncos, in.pardr_history_Wm2, in.pardf_history_Wm2, in.doy);
 
-    const double combined_t = (1.0 - kLdf) * gtli + kLdf * gpar * gtld;
+    const double combined_t = (1.0 - params.ldf) * gtli + params.ldf * gpar * gtld;
     return kNormFac * gage * glai * gc * combined_t;
+}
+
+/**
+ * @brief Compute the HEMCO 3.12.1 MEGAN isoprene emission normalised factor.
+ *
+ * The actual flux is: flux [kg m⁻² s⁻¹] = AEF [kg m⁻² s⁻¹] × IsopreneEmissionFactor(inputs).
+ */
+KOKKOS_INLINE_FUNCTION double IsopreneEmissionFactor(const MeganInputs& in) noexcept {
+    return CompoundEmissionFactor(in, kIsopParams);
 }
 
 }  // namespace cece::hemco_megan::v3_12_1
@@ -579,6 +658,7 @@ class MeganScheme : public BasePhysicsScheme {
     bool hemco_aef_gridded_ = false;
     bool hemco_normalize_lai_ = true;
     double hemco_isoprene_scaling_ = 1.0;
+    std::vector<std::string> hemco_species_ = {"ISOP"};  ///< Requested HEMCO output species (ISOP, MTPA, MTPO, LIMO)
     double hemco_par_direct_history_wm2_ = hemco_megan::v3_12_1::kParDirectHistoryWm2;
     double hemco_par_diffuse_history_wm2_ = hemco_megan::v3_12_1::kParDiffuseHistoryWm2;
     double hemco_temperature_history_k_ = hemco_megan::v3_12_1::kTemperatureHistoryK;

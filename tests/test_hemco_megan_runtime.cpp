@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -200,6 +201,58 @@ TEST(HEMCO3121MeganGamma, LeafAgeUsesHistoryTemperatureAndDailyLaiInterval) {
     EXPECT_NEAR(GammaAge(4.0, 4.0, kTemperatureHistoryK), steady, kTol);
     EXPECT_NE(GammaAge(5.0, 3.0, 288.15, 1.0), GammaAge(5.0, 3.0, 288.15, 30.0));
     EXPECT_GE(GammaAge(3.0, 5.0, 288.15), 0.0);
+}
+
+TEST(HEMCO3121MeganCompounds, ParametersMatchHemcoGetMeganParams) {
+    struct Expected {
+        Compound compound;
+        double beta, ldf, ct1, ceo, a_new, a_gro, a_mat, a_old;
+    };
+    // Literals from HEMCO 3.12.1 GET_MEGAN_PARAMS (Guenther et al. 2012, Table 4).
+    const Expected expected[] = {
+        {Compound::ISOP, 0.13, 1.0, 95.0, 2.0, 0.05, 0.6, 1.0, 0.9},  {Compound::APIN, 0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::BPIN, 0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05}, {Compound::SABI, 0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::CARE, 0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05}, {Compound::LIMO, 0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::MYRC, 0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05}, {Compound::OCIM, 0.10, 0.8, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::OMON, 0.10, 0.4, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+    };
+    for (const auto& e : expected) {
+        SCOPED_TRACE(kCompoundNames[static_cast<int>(e.compound)]);
+        const CompoundParams& p = kCompoundParams[static_cast<int>(e.compound)];
+        EXPECT_DOUBLE_EQ(p.beta, e.beta);
+        EXPECT_DOUBLE_EQ(p.ldf, e.ldf);
+        EXPECT_DOUBLE_EQ(p.ct1, e.ct1);
+        EXPECT_DOUBLE_EQ(p.ceo, e.ceo);
+        EXPECT_DOUBLE_EQ(p.a_new, e.a_new);
+        EXPECT_DOUBLE_EQ(p.a_gro, e.a_gro);
+        EXPECT_DOUBLE_EQ(p.a_mat, e.a_mat);
+        EXPECT_DOUBLE_EQ(p.a_old, e.a_old);
+    }
+    MeganInputs in;
+    in.lai = 3.0;
+    in.lai_prev = 2.5;
+    in.pardr_Wm2 = 200.0;
+    in.pardf_Wm2 = 60.0;
+    in.suncos = 0.7;
+    in.T_K = 305.0;
+    EXPECT_DOUBLE_EQ(IsopreneEmissionFactor(in), CompoundEmissionFactor(in, kCompoundParams[0])) << "isoprene must keep its exact arithmetic";
+}
+
+TEST(HEMCO3121MeganCompounds, NightFactorIsTheLightIndependentTermOnly) {
+    // With the sun down gamma_PAR is zero, leaving norm * gamma_age * gamma_LAI * (1 - LDF) * gamma_T_LI,
+    // which is evaluated here without the light-dependent helpers.
+    MeganInputs in;
+    in.lai = 3.0;
+    in.lai_prev = 3.0;  // steady state: 0.1 growing, 0.8 mature, 0.1 old
+    in.suncos = 0.0;
+    in.T_K = 299.0;
+    in.apply_co2_inhibition = false;
+    const double gamma_lai = 0.49 * in.lai / std::sqrt(1.0 + 0.2 * in.lai * in.lai);
+    const double gamma_t_li = std::exp(0.10 * (in.T_K - 303.0));
+    const double gamma_age = 0.1 * 1.8 + 0.8 * 1.0 + 0.1 * 1.05;
+    const double expected = kNormFac * gamma_age * gamma_lai * (1.0 - 0.2) * gamma_t_li;  // limonene: LDF 0.2
+    EXPECT_NEAR(CompoundEmissionFactor(in, kCompoundParams[static_cast<int>(Compound::LIMO)]), expected, expected * 1.0e-12);
+    EXPECT_DOUBLE_EQ(CompoundEmissionFactor(in, kIsopParams), 0.0) << "isoprene is fully light dependent";
 }
 
 class HEMCO3121MeganRuntime : public ::testing::Test {
@@ -1022,6 +1075,121 @@ TEST_F(HEMCO3121MeganRuntime, LaiNormalizationRequiresPftFields) {
 
     states.import_state.fields["pft_c4_grss"] = MakeField("runtime_c4", std::numeric_limits<double>::quiet_NaN());
     EXPECT_THROW(scheme.Run(states.import_state, states.export_state), std::runtime_error) << "non-finite PFT fraction";
+}
+
+TEST_F(HEMCO3121MeganRuntime, TerpeneSpeciesLumpCompoundsWithHemcoParametersAndPftAef) {
+    const CellInputs input;
+    auto states = MakeStates(input);
+    constexpr double kPftFraction = 0.04;
+    for (const char* name : kVegetatedPftFields) {
+        states.import_state.fields[name] = MakeField(std::string("runtime_") + name, kPftFraction);
+    }
+    const std::map<std::string, double> file_aef = {{"bpin", 1.1e-12}, {"care", 2.2e-12}, {"limo", 3.3e-12}, {"ocim", 4.4e-12}, {"sabi", 5.5e-12}};
+    for (const auto& [name, value] : file_aef) states.import_state.fields["aef_" + name] = MakeField("runtime_aef_" + name, value);
+    for (const char* name : {"MEGAN_MTPA", "MEGAN_MTPO", "MEGAN_LIMO"}) states.export_state.fields[name] = MakeField(name, -1.0);
+
+    // CO2 inhibition stays enabled in the config; HEMCO applies it to isoprene only.
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(true), "aef: 2.5e-9", "hemco_species: [MTPA, MTPO, LIMO]"));
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    scheme.Run(states.import_state, states.export_state);
+
+    // CALC_AEF: sum over PFTs of fraction x Table 2 EF [ug m-2 h-1], then x 1e-9 / 3600.
+    const double apin_aef = kPftFraction * 4618.0 * 1.0e-9 / 3600.0;
+    const double myrc_aef = kPftFraction * 561.2 * 1.0e-9 / 3600.0;
+    const double omon_aef = kPftFraction * 1720.0 * 1.0e-9 / 3600.0;
+    const auto flux = [&](Compound compound, double aef) {
+        return aef * CompoundEmissionFactor(ScalarInputs(input, false), kCompoundParams[static_cast<int>(compound)]);
+    };
+    const auto read = [&states](const char* name) {
+        auto& field = states.export_state.fields.at(name);
+        field.sync_host();
+        return field.view_host()(0, 0, 0);
+    };
+
+    const double mtpa = flux(Compound::APIN, apin_aef) + flux(Compound::BPIN, file_aef.at("bpin")) + flux(Compound::SABI, file_aef.at("sabi")) +
+                        flux(Compound::CARE, file_aef.at("care"));
+    const double mtpo = flux(Compound::MYRC, myrc_aef) + flux(Compound::OCIM, file_aef.at("ocim")) + flux(Compound::OMON, omon_aef);
+    ExpectScalarMatch(read("MEGAN_MTPA"), mtpa);
+    ExpectScalarMatch(read("MEGAN_MTPO"), mtpo);
+    ExpectScalarMatch(read("MEGAN_LIMO"), flux(Compound::LIMO, file_aef.at("limo")));
+    EXPECT_GT(read("MEGAN_MTPA"), 0.0);
+    EXPECT_NE(read("MEGAN_LIMO"), read("MEGAN_MTPO"));
+}
+
+TEST_F(HEMCO3121MeganRuntime, IsopreneAndTerpenesShareOneHistoryUpdate) {
+    CellInputs input;
+    input.lai_prev = input.lai;
+    auto states = MakeStates(input, false);
+    states.import_state.fields["aef_limo"] = MakeField("runtime_aef_limo", 3.3e-12);
+    states.export_state.fields["MEGAN_LIMO"] = MakeField("MEGAN_LIMO", 0.0);
+    auto config = conf::Config::from_string(ReplaceSetting(ReplaceSetting(RuntimeConfig(), "history_mode: fixed", "history_mode: evolving"),
+                                                           "hemco_day_of_year: 200\n", "hemco_species: [ISOP, LIMO]\n"));
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = kRuntimeDoy;
+    scheme.Run(states.import_state, states.export_state, context);
+    scheme.Run(states.import_state, states.export_state, context);
+
+    // The second emission sees histories advanced by exactly one update (after run 1), however many species ran.
+    const double weight = 3600.0 / (5.0 * 86400.0);
+    const auto step = [weight](double history, double sample) { return (1.0 - weight) * history + weight * sample; };
+    MeganInputs expected = ScalarInputs(input, true);
+    expected.lai_prev = input.lai;
+    expected.temperature_history_K = step(kRuntimeTemperatureHistoryK, input.temperature_k);
+    expected.pardr_history_Wm2 = step(kRuntimeParDirectHistoryWm2, input.par_direct_wm2);
+    expected.pardf_history_Wm2 = step(kRuntimeParDiffuseHistoryWm2, input.par_diffuse_wm2);
+    expected.doy = kRuntimeDoy;
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+}
+
+TEST_F(HEMCO3121MeganRuntime, HemcoSpeciesSelectionFailsClosed) {
+    const auto init_throws = [](const std::string& yaml) {
+        auto config = conf::Config::from_string(yaml);
+        MeganScheme scheme;
+        try {
+            scheme.Initialize(config.root(), nullptr);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(init_throws(RuntimeConfig() + "hemco_species: [BOGUS]\n")) << "unknown species";
+    EXPECT_TRUE(init_throws(RuntimeConfig() + "hemco_species: [ISOP, ISOP]\n")) << "duplicate species";
+    EXPECT_TRUE(init_throws(RuntimeConfig() + "hemco_species: []\n")) << "empty list";
+    EXPECT_FALSE(init_throws(RuntimeConfig() + "hemco_species: [ISOP, MTPA]\n"));
+    // Without ISOP no isoprene AEF is needed.
+    EXPECT_FALSE(init_throws(ReplaceSetting(RuntimeConfig(), "aef: 2.5e-9\n", "hemco_species: [LIMO]\n")));
+
+    const auto run_throws = [](OneCellStates& states, const std::string& yaml) {
+        auto config = conf::Config::from_string(yaml);
+        MeganScheme scheme;
+        scheme.Initialize(config.root(), nullptr);
+        try {
+            scheme.Run(states.import_state, states.export_state);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    const std::string mtpa_config = ReplaceSetting(RuntimeConfig(), "aef: 2.5e-9", "hemco_species: [MTPA]");
+    auto no_inputs = MakeStates(CellInputs{});
+    no_inputs.export_state.fields["MEGAN_MTPA"] = MakeField("MEGAN_MTPA", 0.0);
+    EXPECT_TRUE(run_throws(no_inputs, mtpa_config)) << "missing aef_bpin/aef_care/aef_sabi and PFT fields";
+
+    auto complete = MakeStates(CellInputs{});
+    complete.export_state.fields["MEGAN_MTPA"] = MakeField("MEGAN_MTPA", 0.0);
+    for (const char* name : {"aef_bpin", "aef_care", "aef_sabi"}) complete.import_state.fields[name] = MakeField(name, 1.0e-12);
+    EXPECT_TRUE(run_throws(complete, mtpa_config)) << "PFT fractions are required for the PFT-derived alpha-pinene AEF";
+    for (const char* name : kVegetatedPftFields) complete.import_state.fields[name] = MakeField(std::string("runtime_") + name, 0.04);
+    EXPECT_FALSE(run_throws(complete, mtpa_config));
+
+    auto no_output = MakeStates(CellInputs{});
+    for (const char* name : {"aef_bpin", "aef_care", "aef_sabi"}) no_output.import_state.fields[name] = MakeField(name, 1.0e-12);
+    for (const char* name : kVegetatedPftFields) no_output.import_state.fields[name] = MakeField(std::string("runtime_") + name, 0.04);
+    EXPECT_TRUE(run_throws(no_output, mtpa_config)) << "missing MEGAN_MTPA export";
 }
 
 TEST_F(HEMCO3121MeganRuntime, Megan21SelectorsRetainMissingFieldNoOp) {

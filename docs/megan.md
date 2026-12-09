@@ -75,11 +75,12 @@ physics_schemes:
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `megan_method` | string | `"megan21"` | `"megan21"`, its `"native"` alias, or `"hemco_3_12_1"` |
-| `aef` | double | required unless `hemco_aef_source: gridded` | Scalar effective AEF [kg m⁻² s⁻¹] (`aef_isop` alias) |
-| `hemco_aef_source` | string | `scalar` if `aef` is set, else required | `scalar` uses `aef`; `gridded` reads the `aef_isoprene` import field [kg m⁻² s⁻¹] (HEMCO `MEGAN_AEF_ISOP`) and rejects a scalar `aef` |
+| `hemco_species` | list | `[ISOP]` | HEMCO output species to compute: `ISOP`, `MTPA` (APIN + BPIN + SABI + CARE), `MTPO` (MYRC + OCIM + OMON) and `LIMO`. Compounds are lumped in HEMCO's summation order; each launch of the scheme computes all requested species from one history state |
+| `aef` | double | required with `ISOP` unless `hemco_aef_source: gridded` | Scalar effective isoprene AEF [kg m⁻² s⁻¹] (`aef_isop` alias); ignored, with a warning, when `ISOP` is not requested |
+| `hemco_aef_source` | string | `scalar` if `aef` is set, else required with `ISOP` | `scalar` uses `aef`; `gridded` reads the `aef_isoprene` import field [kg m⁻² s⁻¹] (HEMCO `MEGAN_AEF_ISOP`) and rejects a scalar `aef` |
 | `hemco_isoprene_scaling` | double | `1.0` | HEMCO `Isoprene scaling`, a nonnegative multiplier on the isoprene flux (applies to scalar and gridded AEF) |
 | `hemco_normalize_lai` | bool | `true` | HEMCO `Normalize LAI`: divide current and previous LAI by the sum of the 15 vegetated PFT fractions and cap at 6 m² m⁻². Requires the `pft_*` import fields; set `false` when supplying already-normalized LAI |
-| `species_name` | string | `"isoprene"` | This source-conformance path accepts only `"isoprene"` or HEMCO name `"ISOP"` |
+| `species_name` | string | `"isoprene"` | Name of the isoprene output; accepts only `"isoprene"` or HEMCO name `"ISOP"` |
 | `hemco_co2_inhibition` | bool | required | Explicitly enable or disable the HEMCO CO₂ inhibition option |
 | `hemco_co2_ppm` | double | required if enabled | CO₂ concentration [ppm] in the finite range 150-1250 (`hemco_3_12_1` only) |
 | `history_mode` | string | `"evolving"` | `"evolving"` initializes HEMCO-like per-cell histories and updates after emissions; `"fixed"` uses configured values |
@@ -106,8 +107,17 @@ histories and `hemco_temperature_history_k` instead.
 | `par_diffuse` | W/m² | Diffuse PAR |
 | `solar_cosine` | — | Finite value in [-1, 1]. With `hemco_solar_angle_mode: clock` it is HEMCO's `SUNCOS` day/night gate (nonpositive is night); with `supplied` it is the effective sine of solar elevation |
 | `soil_moisture_root` | fraction | Root-zone soil moisture (optional) |
-| `aef_isoprene` | kg m⁻² s⁻¹ | Gridded isoprene AEF; required with `hemco_aef_source: gridded` (finite, nonnegative) |
-| `pft_ndlf_evgn_tmpt_tree`, `pft_ndlf_evgn_borl_tree`, `pft_ndlf_decd_borl_tree`, `pft_bdlf_evgn_trop_tree`, `pft_bdlf_evgn_tmpt_tree`, `pft_bdlf_decd_trop_tree`, `pft_bdlf_decd_tmpt_tree`, `pft_bdlf_decd_borl_tree`, `pft_bdlf_evgn_shrb`, `pft_bdlf_decd_tmpt_shrb`, `pft_bdlf_decd_borl_shrb`, `pft_c3_arct_grss`, `pft_c3_narc_grss`, `pft_c4_grss`, `pft_crop` | fraction | CLM4 vegetated PFT fractions (HEMCO `CLM4_PFT_*`, excluding bare ground); all 15 are required when `hemco_normalize_lai: true` |
+| `aef_isoprene` | kg m⁻² s⁻¹ | Gridded isoprene AEF; required with `ISOP` and `hemco_aef_source: gridded` (finite, nonnegative) |
+| `aef_bpin`, `aef_care`, `aef_limo`, `aef_ocim`, `aef_sabi` | kg m⁻² s⁻¹ | Gridded AEFs that HEMCO reads from files (`MEGAN_AEF_*`); each is required when a requested species includes that compound (BPIN, CARE, SABI in `MTPA`; OCIM in `MTPO`; LIMO in `LIMO`) |
+| `pft_ndlf_evgn_tmpt_tree`, `pft_ndlf_evgn_borl_tree`, `pft_ndlf_decd_borl_tree`, `pft_bdlf_evgn_trop_tree`, `pft_bdlf_evgn_tmpt_tree`, `pft_bdlf_decd_trop_tree`, `pft_bdlf_decd_tmpt_tree`, `pft_bdlf_decd_borl_tree`, `pft_bdlf_evgn_shrb`, `pft_bdlf_decd_tmpt_shrb`, `pft_bdlf_decd_borl_shrb`, `pft_c3_arct_grss`, `pft_c3_narc_grss`, `pft_c4_grss`, `pft_crop` | fraction | CLM4 vegetated PFT fractions (HEMCO `CLM4_PFT_*`, excluding bare ground); all 15 are required when `hemco_normalize_lai: true` or when a requested species includes a PFT-derived compound (`MTPA` through APIN, `MTPO` through MYRC and OMON) |
+
+HEMCO's `CALC_AEF` derives the AEFs of APIN, MYRC and OMON in-kernel from the PFT
+fractions weighted by the Guenther et al. (2012) Table 2 emission factors
+(µg m⁻² h⁻¹ converted to kg m⁻² s⁻¹); CECE does the same. The per-compound
+β, LDF, Ct1, Ceo and leaf-age weights are HEMCO's `GET_MEGAN_PARAMS` values,
+pinned in the `hemco_megan::v3_12_1` namespace independently of the `megan3`
+class tables (which differ for several non-terpene compounds). CO₂ inhibition
+applies to isoprene only, as in HEMCO, and `hemco_isoprene_scaling` likewise.
 
 Field names can be remapped with the scheme's `input_mapping`. As in HEMCO, a
 cell is zeroed when the unnormalized `LAI * AEF` is not positive, and a cell
@@ -179,7 +189,8 @@ calculations.
 
 | Field Name | Units | Description |
 | --- | --- | --- |
-| `isoprene_emissions` | kg/m²/s | Isoprene emission flux |
+| `isoprene_emissions` | kg/m²/s | Isoprene emission flux (`megan_method: hemco_3_12_1` with `ISOP` in `hemco_species`; name from `export_field_name`) |
+| `MEGAN_MTPA`, `MEGAN_MTPO`, `MEGAN_LIMO` | kg/m²/s | Lumped terpene mass fluxes, written when requested in `hemco_species` (the `MEGAN_<species>` naming matches `megan3`; remap with `output_mapping`) |
 
 ---
 
@@ -653,7 +664,8 @@ the emission calculation rather than merely matching NetCDF variable names:
 Source-conformance tests do not launch HEMCO. An independently executed,
 controlled reference comparison is a separate validation level; neither
 establishes real-meteorology, restart parity, or complete upstream MEGAN3
-parity. Future work includes multi-compound `CALC_AEF` generation from PFTs, a
+parity. Future work includes the remaining HEMCO compounds (sesquiterpenes, oxygenated and
+stress VOCs, acetone with its methyl-butenol term, bidirectional soil-moisture response, SOA tracers), a
 timezone-grid local time for the standard solar angle, multilayer canopy integration, and multi-timestep/coupled
 validation. Validation reports, plots,
 and run-specific inputs/outputs belong with the external experiment evidence.
