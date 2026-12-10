@@ -795,6 +795,7 @@ class Megan3SchemeTest : public ::testing::Test {
     conf::Value MakeConfig() {
         std::string yaml = "mechanism_file: \"" + (tmp_dir / "spc_test.yaml").string() + "\"\n";
         yaml += "speciation_file: \"" + (tmp_dir / "map_test.yaml").string() + "\"\n";
+        yaml += "history_mode: fixed\n";
         config_.emplace(conf::Config::from_string(yaml));
         return config_->root();
     }
@@ -835,7 +836,7 @@ TEST(MeganHistoryTest, InvalidOptionsFail) {
 TEST_F(Megan3SchemeTest, EffectiveHistoryOptionsReachRuntime) {
     auto run = [&](const std::string& extra) {
         const std::string text = "mechanism_file: \"" + (tmp_dir / "spc_test.yaml").string() + "\"\nspeciation_file: \"" +
-                                 (tmp_dir / "map_test.yaml").string() + "\"\n" + extra;
+                                 (tmp_dir / "map_test.yaml").string() + "\"\nhistory_mode: fixed\n" + extra;
         auto config = conf::Config::from_string(text);
         Megan3Scheme scheme;
         scheme.Initialize(config.root(), nullptr);
@@ -849,12 +850,51 @@ TEST_F(Megan3SchemeTest, EffectiveHistoryOptionsReachRuntime) {
     ASSERT_GT(original, 0.0);
     EXPECT_DOUBLE_EQ(original, run("temperature_history_k: 297\npar_history_wm2: 84\ndays_between_lai: 30\nday_of_year: 180\n"));
     EXPECT_NE(original, run("temperature_history_k: 288.15\n"));
-    EXPECT_NE(original, run("par_history_wm2: 78\n"));
+    EXPECT_NE(original, run("par_history_wm2: 90\n"));
     EXPECT_NE(original, run("day_of_year: 1\n"));
     import_state.fields["leaf_area_index_prev"] = create_dv("previous_lai", 2.0);
     EXPECT_NE(run("days_between_lai: 1\n"), run("days_between_lai: 30\n"));
     EXPECT_NE(run("temperature_history_k: 280\nleaf_age_uses_temperature_history: true\n"),
               run("temperature_history_k: 280\nleaf_age_uses_temperature_history: false\n"));
+}
+
+TEST_F(Megan3SchemeTest, EvolvingHistoryIsDefaultAndUsesColdStartWithoutPreviousLai) {
+    std::string yaml = "mechanism_file: \"" + (tmp_dir / "spc_test.yaml").string() + "\"\n";
+    yaml += "speciation_file: \"" + (tmp_dir / "map_test.yaml").string() + "\"\n";
+    auto config = conf::Config::from_string(yaml);
+
+    Megan3Scheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    EXPECT_THROW(scheme.Run(import_state, export_state), std::runtime_error) << "evolving history needs the scheduler clock";
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.elapsed_seconds = 3600;
+    context.day_of_year = 171;
+
+    SetFieldValue("MEGAN_ISOP", 0.0, false);
+    EXPECT_NO_THROW(scheme.Run(import_state, export_state, context));
+    auto& output = export_state.fields.at("MEGAN_ISOP");
+    output.sync<Kokkos::HostSpace>();
+    const double first = output.view_host()(0, 0, 0);
+    ASSERT_GT(first, 0.0);
+
+    SetFieldValue("MEGAN_ISOP", 0.0, false);
+    context.elapsed_seconds = 7200;
+    EXPECT_NO_THROW(scheme.Run(import_state, export_state, context));
+    output.sync<Kokkos::HostSpace>();
+    const double second = output.view_host()(0, 0, 0);
+    EXPECT_GT(second, 0.0);
+    EXPECT_NE(first, second);
+}
+
+TEST_F(Megan3SchemeTest, RejectsUnknownHistoryMode) {
+    std::string yaml = "mechanism_file: \"" + (tmp_dir / "spc_test.yaml").string() + "\"\n";
+    yaml += "speciation_file: \"" + (tmp_dir / "map_test.yaml").string() + "\"\n";
+    yaml += "history_mode: unsupported\n";
+    auto config = conf::Config::from_string(yaml);
+
+    Megan3Scheme scheme;
+    EXPECT_THROW(scheme.Initialize(config.root(), nullptr), std::invalid_argument);
 }
 
 // Test: Factory creates Megan3Scheme for "megan3" (Req 9.5)
@@ -1065,10 +1105,11 @@ TEST_F(Megan3SchemeTest, OutputMappingRenamesMeganFields) {
 
     scheme->Initialize(cfg.options, nullptr);
 
-    // Run the scheme
-    scheme->Run(import_state, export_state);
-
-    // The speciation engine writes to "MEGAN_ISOP" directly in the export state
+    // Run the scheme with the scheduler context that the default evolving history requires
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    scheme->Run(import_state, export_state, context);
     auto& dv_orig = export_state.fields["MEGAN_ISOP"];
     dv_orig.sync<Kokkos::HostSpace>();
     double orig_val = dv_orig.view_host()(0, 0, 0);
@@ -1201,7 +1242,7 @@ TEST_F(Megan3SchemeTest, GocartUsesExplicitTerpenoidClasses) {
     for (const auto* name : {"MEGAN_LIMO", "MEGAN_MTPA", "MEGAN_MTPO"}) export_state.fields[name] = create_dv(name, 0.0);
     auto run = [&](const std::string& extra) {
         const std::string text = "mechanism_file: \"" + src_dir.string() + "/data/speciation/spc_gocart.yaml\"\nspeciation_file: \"" +
-                                 src_dir.string() + "/data/speciation/map_gocart.yaml\"\n" + extra;
+                                 src_dir.string() + "/data/speciation/map_gocart.yaml\"\nhistory_mode: fixed\n" + extra;
         auto config = conf::Config::from_string(text);
         Megan3Scheme scheme;
         scheme.Initialize(config.root(), nullptr);
@@ -1244,7 +1285,20 @@ TEST_F(Megan3SchemeTest, GocartUsesExplicitTerpenoidClasses) {
 
 TEST_F(Megan3SchemeTest, GocartExampleReadsGriddedAefPerClass) {
     const std::filesystem::path src_dir = CECE_SOURCE_DIR;
-    auto example = conf::Config::from_file((src_dir / "examples/cece_config_megan3_gocart.yaml").string());
+    // The example runs under the CECE clock with evolving histories; this test calls Run without a
+    // clock context and compares repeated runs, so pin the fixed-history mode for it.
+    std::string example_text;
+    {
+        std::ifstream example_file(src_dir / "examples/cece_config_megan3_gocart.yaml");
+        ASSERT_TRUE(example_file.good());
+        example_text.assign(std::istreambuf_iterator<char>(example_file), std::istreambuf_iterator<char>());
+    }
+    const auto dataset_pos = example_text.find("speciation_dataset: MEGAN");
+    ASSERT_NE(dataset_pos, std::string::npos);
+    const auto line_end = example_text.find('\n', dataset_pos);
+    ASSERT_NE(line_end, std::string::npos);
+    example_text.insert(line_end + 1, "      history_mode: fixed\n");
+    auto example = conf::Config::from_string(example_text);
     auto mapping = conf::Config::from_file((src_dir / "data/speciation/map_gocart.yaml").string());
 
     std::set<std::string> stream_fields;
