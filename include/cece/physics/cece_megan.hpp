@@ -17,7 +17,7 @@
 
 /**
  * @section hemco_reference HEMCO 3.12.1 source-pinned calculation
- * @brief Device-callable HEMCO 3.12.1 MEGAN isoprene equations.
+ * @brief Device-callable HEMCO 3.12.1 MEGAN equations (isoprene and terpenoids).
  *
  * The scalar helpers contain no I/O, regridding, or persistent averaging
  * state. MeganScheme owns per-cell histories and passes their current values
@@ -52,9 +52,10 @@
  *     (default) `suncos` is only the day/night gate and the PAR-response sine
  *     comes from day of year, local hour and latitude; `supplied` uses
  *     `suncos` directly.
- *   - Non-isoprene species: `CALC_AEF` generation of other compounds' AEFs from
- *     PFT fractions, and their LDF/CT1/CEO values. Isoprene reads a scalar or
- *     gridded AEF and applies HEMCO's PFT-based LAI normalization (default on).
+ *   - Compounds beyond isoprene, MTPA (APIN, BPIN, SABI, CARE), MTPO (MYRC,
+ *     OCIM, OMON) and LIMO: sesquiterpenes, oxygenated and stress VOCs,
+ *     acetone, the bidirectional (soil-moisture) compounds, and SOA tracers.
+ *     CALC_AEF is implemented only for APIN, MYRC and OMON.
  *   - Coupled upstream photosynthesis or stomatal conductance.
  */
 
@@ -628,14 +629,15 @@ double get_gamma_co2(double co2a, double c1, double c2, bool use_wilkinson) {
  * Supported `megan_method` values:
  *   - `"megan21"` (default) - fully configurable MEGAN2.1 isoprene calculation.
  *     `"native"` remains a compatibility alias with identical behavior.
- *   - `"hemco_3_12_1"` — source-pinned HEMCO 3.12.1 isoprene calculation
- *     using the frozen HEMCO constants and equations above. All megan21-mode
- *     tuning parameters are ignored. Per-cell temperature, direct/diffuse PAR,
+ *   - `"hemco_3_12_1"` — source-pinned HEMCO 3.12.1 calculation for isoprene
+ *     and, via `hemco_species`, the lumped terpene species MTPA, MTPO and LIMO,
+ *     using the frozen HEMCO constants, parameter table and equations above. All
+ *     megan21-mode tuning parameters are ignored. Per-cell temperature, direct/diffuse PAR,
  *     and LAI histories evolve by default from HEMCO's no-restart values;
  *     `history_mode: fixed` selects explicit scalar histories. HEMCO's one-day LAI
- *     interval remains fixed by the source contract. The caller provides
- *     current LAI after any desired upstream preprocessing; previous-day LAI
- *     is required only in fixed-history mode.
+ *     interval remains fixed by the source contract. LAI is normalized by the
+ *     vegetated PFT fractions by default; previous-day LAI is required only in
+ *     fixed-history mode.
  */
 class MeganScheme : public BasePhysicsScheme {
    public:

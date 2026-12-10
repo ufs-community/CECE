@@ -64,16 +64,26 @@ void cece_core_local_time_init(void* data_ptr, int nx, int ny, int nz, const dou
         *rc = -1;
         return;
     }
-    if (lon_coords == nullptr || lat_coords == nullptr) {
-        CECE_LOG_ERROR("cece_core_local_time_init: null coordinate arrays");
-        *rc = -1;
-        return;
-    }
 
     auto* internal_data = static_cast<cece::CeceInternalData*>(data_ptr);
+    // Coordinate problems only abort the run when the local-time service needs them; otherwise the per-cell
+    // coordinates stay unset and schemes that need them (e.g. MEGAN's clock solar angle) report that themselves.
+    const bool coordinates_required = internal_data->config.local_time.enabled;
+    const auto reject_coordinates = [&](const char* message) {
+        if (coordinates_required) {
+            CECE_LOG_ERROR(std::string("cece_core_local_time_init: ") + message);
+            *rc = -1;
+        } else {
+            CECE_LOG_WARNING(std::string("cece_core_local_time_init: ") + message + "; per-cell grid coordinates are unavailable to physics schemes");
+        }
+    };
+
+    if (lon_coords == nullptr || lat_coords == nullptr) {
+        reject_coordinates("null coordinate arrays");
+        return;
+    }
     if (nx <= 0 || ny <= 0 || lon_len <= 0 || lat_len <= 0) {
-        CECE_LOG_ERROR("cece_core_local_time_init: grid dimensions and coordinate lengths must be positive");
-        *rc = -1;
+        reject_coordinates("grid dimensions and coordinate lengths must be positive");
         return;
     }
 
@@ -93,8 +103,7 @@ void cece_core_local_time_init(void* data_ptr, int nx, int ny, int nz, const dou
     const bool rectilinear = lon_len == static_cast<int>(rect_lon_size) && lat_len == static_cast<int>(rect_lat_size);
     const bool flattened = lon_len == static_cast<int>(flat_size) && lat_len == static_cast<int>(flat_size);
     if (!rectilinear && !flattened) {
-        CECE_LOG_ERROR("cece_core_local_time_init: coordinate lengths do not match rectilinear or flattened grid dimensions");
-        *rc = -1;
+        reject_coordinates("coordinate lengths do not match rectilinear or flattened grid dimensions");
         return;
     }
 
@@ -111,8 +120,7 @@ void cece_core_local_time_init(void* data_ptr, int nx, int ny, int nz, const dou
             latitude_host(i, j) = lat_coords[flattened ? flat_index : static_cast<std::size_t>(global_j)];
             if (!std::isfinite(latitude_host(i, j)) || latitude_host(i, j) < -90.0 || latitude_host(i, j) > 90.0 ||
                 !std::isfinite(longitude_host(i, j))) {
-                CECE_LOG_ERROR("cece_core_local_time_init: grid coordinates must be finite and latitude must be in [-90, 90]");
-                *rc = -1;
+                reject_coordinates("grid coordinates must be finite and latitude must be in [-90, 90]");
                 return;
             }
         }

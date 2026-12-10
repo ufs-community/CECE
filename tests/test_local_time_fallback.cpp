@@ -79,6 +79,64 @@ TEST_F(LocalTimeFallbackTest, DisabledAttachesNoServiceEvenWithBogusPath) {
 }
 
 // ---------------------------------------------------------------------------
+// Per-cell grid coordinates for physics schemes (independent of local_time)
+// ---------------------------------------------------------------------------
+
+TEST_F(LocalTimeFallbackTest, DisabledStillStoresRectilinearGridCoordinates) {
+    CeceInternalData data;
+    data.config.local_time.enabled = false;
+    int rc = -1;
+    cece_core_local_time_init(&data, 2, 1, 1, lons_.data(), 2, lats_.data(), 1, 0, &rc);
+    ASSERT_EQ(rc, 0);
+    ASSERT_EQ(data.grid_latitude_degrees.extent(0), 2u);
+    ASSERT_EQ(data.grid_latitude_degrees.extent(1), 1u);
+    auto latitude = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), data.grid_latitude_degrees);
+    auto longitude = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), data.grid_longitude_degrees);
+    EXPECT_DOUBLE_EQ(latitude(0, 0), 40.0);
+    EXPECT_DOUBLE_EQ(latitude(1, 0), 40.0);
+    EXPECT_DOUBLE_EQ(longitude(0, 0), -74.0);
+    EXPECT_DOUBLE_EQ(longitude(1, 0), 139.7);
+}
+
+TEST_F(LocalTimeFallbackTest, DisabledStoresFlattenedCoordinatesPerCell) {
+    CeceInternalData data;
+    data.config.local_time.enabled = false;
+    // Curvilinear 2x2: coordinates are per cell in x-fastest order.
+    const std::vector<double> lon{10.0, 20.0, 11.0, 21.0};
+    const std::vector<double> lat{-30.0, -31.0, 30.0, 31.0};
+    int rc = -1;
+    cece_core_local_time_init(&data, 2, 2, 1, lon.data(), 4, lat.data(), 4, 0, &rc);
+    ASSERT_EQ(rc, 0);
+    auto latitude = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), data.grid_latitude_degrees);
+    auto longitude = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), data.grid_longitude_degrees);
+    // A single rank owns every row; with more ranks the band offset selects the matching rows.
+    ASSERT_EQ(latitude.extent(0), 2u);
+    ASSERT_GE(latitude.extent(1), 1u);
+    EXPECT_DOUBLE_EQ(latitude(0, 0), -30.0);
+    EXPECT_DOUBLE_EQ(latitude(1, 0), -31.0);
+    EXPECT_DOUBLE_EQ(longitude(1, 0), 20.0);
+}
+
+TEST_F(LocalTimeFallbackTest, BadCoordinatesOnlyFailWhenLocalTimeNeedsThem) {
+    const std::vector<double> bad_lat{95.0};  // outside [-90, 90]
+    {
+        CeceInternalData disabled;
+        disabled.config.local_time.enabled = false;
+        int rc = -1;
+        cece_core_local_time_init(&disabled, 2, 1, 1, lons_.data(), 2, bad_lat.data(), 1, 0, &rc);
+        EXPECT_EQ(rc, 0) << "a run without local_time must not be broken by unusable coordinates";
+        EXPECT_EQ(disabled.grid_latitude_degrees.data(), nullptr);
+    }
+    {
+        CeceInternalData enabled;
+        enabled.config.local_time.enabled = true;
+        int rc = 0;
+        cece_core_local_time_init(&enabled, 2, 1, 1, lons_.data(), 2, bad_lat.data(), 1, 0, &rc);
+        EXPECT_NE(rc, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Missing grid file while enabled => error, no service attached
 // ---------------------------------------------------------------------------
 

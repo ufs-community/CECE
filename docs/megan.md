@@ -185,6 +185,29 @@ the HEMCO method above. The HEMCO method uses its separate `hemco_*` settings.
 Changing the method name from `native` to `megan21` does not alter defaults or
 calculations.
 
+### How `megan21` differs from the HEMCO method
+
+`megan_method: megan21` is a configurable MEGAN2.1-style isoprene kernel, not a port of
+HEMCO's extension. These differences are known and intentionally left unchanged here, so
+`megan21` results should not be expected to match HEMCO or `hemco_3_12_1`:
+
+| Topic | `megan21` | `hemco_3_12_1` (HEMCO 3.12.1) |
+| --- | --- | --- |
+| Histories | Fixed scalars (`temperature_history_k` 297 K, total `par_history_wm2` 84 W m⁻²) | Per-cell 5-day temperature and direct/diffuse PAR and 12-hour LAI running means, cold-started at 288.15 K, 30 and 48 W m⁻², and current LAI |
+| Leaf age | `days_between_lai` 30, previous LAI optional (defaults to current LAI), current temperature unless `leaf_age_uses_temperature_history` | One day between LAIs, 12-hour LAI history, 5-day temperature history |
+| Day of year | Fixed `day_of_year` (default 180) | Clock day of year (evolving) |
+| Solar geometry | `solar_cosine` import is used directly as the sine of solar elevation | `solar_cosine` gates day/night and the PAR sine is computed from day, local hour and latitude |
+| Low-sun screen | None | PAR factor is zero where elevation < 1° and the factor exceeds 0.1 |
+| Normalization constant | `1 / 1.0101081` (rounded, about 6×10⁻⁵ relative above HEMCO's) | Full `CALC_NORM_FAC` expression, 0.9899364002107353 |
+| CO₂ inhibition | Applied to whichever species is configured, from `co2_concentration` (default 400 ppm) | Optional, explicit, and isoprene only |
+| AEF and LAI | Scalar `aef` (default 1×10⁻⁹) and LAI used as given | Scalar or gridded AEF, PFT-based LAI normalization, isoprene scaling |
+| Species | One species per instance, parameters entered by hand | `hemco_species` lumps (ISOP, MTPA, MTPO, LIMO) with HEMCO's parameter table |
+| Export | Adds (`+=`) to the export field on every call, so the field must be cleared between calls; skips cells with LAI ≤ 0 | Overwrites (`=`) the field every call, writing zero where LAI × AEF ≤ 0 |
+
+The shared `megan21` and `megan3` fixed-history default for `par_history_wm2` is 84 W m⁻²
+(about 400 µmol m⁻² s⁻¹ after conversion; the config unit stays W m⁻²). HEMCO's own
+cold start (30 + 48 W m⁻² = 78) applies only to `hemco_3_12_1`.
+
 ### Export Fields
 
 | Field Name | Units | Description |

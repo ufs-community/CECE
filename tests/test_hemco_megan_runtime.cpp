@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "cece/cece_local_time.hpp"
 #include "cece/physics/cece_megan.hpp"
 
 namespace fs = std::filesystem;
@@ -919,6 +920,88 @@ TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleUsesLocalHourFromLongitudeZone) {
     expected.suncos = SolarAngle(171, 18.0, 40.0);
     ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
     EXPECT_NE(ReadOutput(states), noon_value);
+}
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleIsComputedPerCell) {
+    // Two cells at the same latitude but 45 degrees apart: local noon (lon -90) versus 15:00 (lon -45).
+    CellInputs input;
+    auto states = MakeStates(input);
+    for (const char* name : {"temperature", "leaf_area_index", "par_direct", "par_diffuse", "solar_cosine", "leaf_area_index_prev"}) {
+        auto& field = states.import_state.fields.at(name);
+        field = MakeField(std::string("runtime_two_") + name, field.view_host()(0, 0, 0), 2, 1, 1);
+    }
+    states.export_state.fields[OutputFieldName()] = MakeField("runtime_two_output", 0.0, 2, 1, 1);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+
+    Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> latitude("runtime_two_latitude", 2, 1);
+    Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> longitude("runtime_two_longitude", 2, 1);
+    auto latitude_host = Kokkos::create_mirror_view(latitude);
+    auto longitude_host = Kokkos::create_mirror_view(longitude);
+    latitude_host(0, 0) = latitude_host(1, 0) = 40.0;
+    longitude_host(0, 0) = -90.0;
+    longitude_host(1, 0) = -45.0;
+    Kokkos::deep_copy(latitude, latitude_host);
+    Kokkos::deep_copy(longitude, longitude_host);
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    context.utc_epoch_seconds = 1687284000;  // 18:00 UTC
+    context.latitude_degrees = latitude;
+    context.longitude_degrees = longitude;
+    scheme.Run(states.import_state, states.export_state, context);
+
+    auto& output = states.export_state.fields.at(OutputFieldName());
+    output.sync_host();
+    for (const auto& [cell, local_hour] : {std::pair{0, 12.0}, std::pair{1, 15.0}}) {
+        SCOPED_TRACE(cell);
+        MeganInputs expected = ScalarInputs(input);
+        expected.suncos = SolarAngle(171, local_hour, 40.0);
+        ExpectScalarMatch(output.view_host()(cell, 0, 0), kRuntimeAef * IsopreneEmissionFactor(expected));
+    }
+    EXPECT_NE(output.view_host()(0, 0, 0), output.view_host()(1, 0, 0));
+}
+
+namespace {
+/// Provider that places every point in a fixed UTC offset, independent of longitude.
+class FixedOffsetProvider final : public ::cece::IUtcOffsetProvider {
+   public:
+    explicit FixedOffsetProvider(std::int32_t seconds) : seconds_(seconds) {}
+    std::int32_t offsetSecondsAt(double, double, std::int64_t) const override {
+        return seconds_;
+    }
+
+   private:
+    std::int32_t seconds_;
+};
+}  // namespace
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleUsesLocalTimeServiceOffsetsWhenEnabled) {
+    // Longitude 90 E would be 00:00 local by 15-degree bins at 18:00 UTC; the service says UTC-6, i.e. local noon.
+    const CellInputs input;
+    auto states = MakeStates(input);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+    auto service = ::cece::LocalTimeService::Create(std::make_unique<FixedOffsetProvider>(-6 * 3600), {90.0}, {40.0}, 1, 0, 1, 1687284000);
+    ASSERT_NE(service, nullptr);
+    ASSERT_FALSE(service->UtcFallback());
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    context.utc_epoch_seconds = 1687284000;
+    context.latitude_degrees = MakeCoordinate(40.0);
+    context.longitude_degrees = MakeCoordinate(90.0);
+    context.local_time = service.get();
+    scheme.Run(states.import_state, states.export_state, context);
+
+    MeganInputs expected = ScalarInputs(input);
+    expected.suncos = SolarAngle(171, 12.0, 40.0);
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+    EXPECT_GT(ReadOutput(states), 0.0);
 }
 
 TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleKeepsSuppliedCosineAsDayNightGate) {
