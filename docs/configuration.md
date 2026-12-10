@@ -979,9 +979,9 @@ cece_data:
 For series records with a readable CF time axis, the stream behaves as if the
 existing files were concatenated into one: CECE opens the adjacent period's
 file when needed to bracket the simulation time. This includes `start` and
-`end` labels, where a file's last (or first) record is centred halfway to the
+`end` labels, where a file's last (or first) record is centered halfway to the
 next (or previous) file's stamp. Files with a single such record may therefore
-need both neighbours open at once. The files must share the same source grid,
+need both neighbors open at once. The files must share the same source grid,
 and their time axes must have compatible calendars and non-overlapping,
 ascending records. `tintalgo`, `taxmode` (default `cycle`), and `time_label`
 mean the same as for a fixed file name, so replacing a fixed file name with a

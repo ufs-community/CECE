@@ -733,8 +733,8 @@ struct DecodedAxis {
     std::vector<std::int64_t> rec_nanos;
     std::int64_t sim_nanos = 0;
     std::int64_t cycle_period = 0;       ///< exact annual cycle length, 0 to let find_bracket infer it
-    bool first_center_mirrored = false;  ///< end labels: the first record's centre assumed the spacing inside the axis
-    bool last_center_mirrored = false;   ///< start labels: the last record's centre assumed the spacing inside the axis
+    bool first_center_mirrored = false;  ///< end labels: the first record's center assumed the spacing inside the axis
+    bool last_center_mirrored = false;   ///< start labels: the last record's center assumed the spacing inside the axis
 };
 }  // namespace
 
@@ -922,8 +922,8 @@ std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const st
         const auto& rec = axis.rec_nanos;
         if (axis.sim_nanos < rec.front()) return -1;
         if (axis.sim_nanos > rec.back()) return 1;
-        // Between the two end records the bracket depends on a mirrored centre,
-        // which only the neighbouring stamp fixes.
+        // Between the two end records the bracket depends on a mirrored center,
+        // which only the neighboring stamp fixes.
         if (axis.last_center_mirrored && axis.sim_nanos > rec[rec.size() - 2]) return 1;
         if (axis.first_center_mirrored && axis.sim_nanos < rec[1]) return -1;
         return 0;

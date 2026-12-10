@@ -783,8 +783,8 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     // The stream behaves like the existing files concatenated. Join the
     // adjacent period's file on whichever side the simulation time needs it,
     // until the time sits inside the merged axis or the needed file is
-    // missing. A single start/end-labelled record can need both neighbours:
-    // one holds the other bracketing record, the other fixes its centre.
+    // missing. A single start/end-labeled record can need both neighbors:
+    // one holds the other bracketing record, the other fixes its center.
     detail::TimeAxis merged = *current;
     struct Segment {
         fs::path path;
@@ -805,7 +805,7 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     for (int attempt = 0; attempt < 4 && want != 0; ++attempt) {
         if (joined[slot(want)]) break;  // Only the adjacent period's file is joined on each side
         if (absent[slot(want)]) {
-            // A lone record cannot place itself, so bracket it with whichever neighbour exists.
+            // A lone record cannot place itself, so bracket it with whichever neighbor exists.
             if (merged.values.size() != 1 || joined[slot(-want)] || absent[slot(-want)]) break;
             want = -want;
         }
@@ -823,13 +823,13 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         std::vector<fs::path> keep{path};
         for (const auto& segment : segments) keep.push_back(segment.path);
         EvictTemplatedFiles(cfg, keep);
-        const detail::TimeAxis* neighbour = LoadTemplatedAxis(cfg, path, failure_detail);
-        if (neighbour == nullptr) {
+        const detail::TimeAxis* neighbor = LoadTemplatedAxis(cfg, path, failure_detail);
+        if (neighbor == nullptr) {
             out.status = TemplatedBracket::Status::Fatal;
             out.message = "stream '" + cfg.stream_name + "': could not open '" + path.string() + "': " + failure_detail;
             return out;
         }
-        detail::TimeAxis adjacent = *neighbour;
+        detail::TimeAxis adjacent = *neighbor;
         if (!adjacent.valid || parse_calendar(adjacent.calendar) != parse_calendar(current->calendar) ||
             !detail::rebase_time_axis(adjacent, current->units) || adjacent.bounds.empty() != current->bounds.empty()) {
             failure_detail = "incompatible time axes (units, calendar or bounds)";
@@ -857,7 +857,7 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         }
         joined[slot(want)] = true;
 
-        // Joining files can change endpoint centres or make auto-label inference possible.
+        // Joining files can change endpoint centers or make auto-label inference possible.
         const auto merged_side = detail::locate_in_axis(merged.values, merged.units, merged.calendar, sim_dt, cfg.time_label, merged.bounds);
         if (!collective_int_matches(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, merged_side.value_or(2), "joined time-axis position",
                                     failure_detail)) {
@@ -1806,7 +1806,7 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                 } else {  // Series
                     bool templated_resolved = false;
                     if (cfg.templated) {
-                        // The bracketing records may lie in the neighbouring period's file.
+                        // The bracketing records may lie in the neighboring period's file.
                         const TemplatedBracket resolved = ResolveTemplatedBracket(cfg, input_file_path, sim_dt, failure_detail);
                         if (resolved.status == TemplatedBracket::Status::Fatal) {
                             LogFatal("[DRIVER FATAL] " + resolved.message + " (field '" + var_name + "', time=" + time_iso8601 + ")");
@@ -1983,7 +1983,7 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                     }
 
                     // Where a record is read from: the current file, or for a
-                    // date-templated stream possibly a neighbouring period's file.
+                    // date-templated stream possibly a neighboring period's file.
                     // CF packing is read once per file per step.
                     struct SlabSource {
                         amio_dataset_handle dataset = nullptr;
@@ -1998,19 +1998,19 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                             source.shape = var_shape;
                             source.have_shape = have_shape;
                         } else {
-                            const StreamConfig neighbour_cfg = ExpandedStreamConfig(cfg, path);
-                            const std::string key = HandleKey(neighbour_cfg);
-                            AmioHandleSet* set = GetOrOpenHandleSet(key, neighbour_cfg, failure_detail);
+                            const StreamConfig neighbor_cfg = ExpandedStreamConfig(cfg, path);
+                            const std::string key = HandleKey(neighbor_cfg);
+                            AmioHandleSet* set = GetOrOpenHandleSet(key, neighbor_cfg, failure_detail);
                             if (set == nullptr || set->dataset == nullptr) return false;
                             source.dataset = set->dataset;
-                            const std::string neighbour_shape_key = key + "|" + input_var_name;
-                            if (auto it = var_shape_cache_.find(neighbour_shape_key); it != var_shape_cache_.end()) {
+                            const std::string neighbor_shape_key = key + "|" + input_var_name;
+                            if (auto it = var_shape_cache_.find(neighbor_shape_key); it != var_shape_cache_.end()) {
                                 source.shape = it->second;
                                 source.have_shape = true;
                             } else {
                                 int64_t nt64 = 0;
                                 if (amio_describe(source.dataset, input_var_name.c_str(), &source.shape, &nt64) == AMIO_OK && nt64 > 0) {
-                                    var_shape_cache_[neighbour_shape_key] = source.shape;
+                                    var_shape_cache_[neighbor_shape_key] = source.shape;
                                     source.have_shape = true;
                                 }
                             }

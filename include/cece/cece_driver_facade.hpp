@@ -126,7 +126,7 @@ struct LocalWeeklyCacheEntry {
 /**
  * @brief Time-bracket resolution for a stream whose file name has date tokens.
  *
- * The records bracketing the simulation time may come from two neighbouring
+ * The records bracketing the simulation time may come from two neighboring
  * files; each endpoint names its file and its record index within that file.
  */
 struct TemplatedBracket {
@@ -381,7 +381,7 @@ class CeceDriverOrchestrator {
     AmioHandleSet* GetOrOpenHandleSet(const std::string& handle_key, const StreamConfig& cfg, std::string& failure_detail);
 
     // Date-templated streams. The file for the simulation date and, when the
-    // bracketing records reach past it, the neighbouring period's file are
+    // bracketing records reach past it, the neighboring period's file are
     // opened; files that leave the window are closed. Decoded time axes are
     // kept per path so locating the simulation time needs no open handle.
     struct TemplatedFile {
@@ -390,7 +390,7 @@ class CeceDriverOrchestrator {
     };
     struct TemplatedStreamState {
         std::unordered_map<std::string, TemplatedFile> files;  ///< keyed by expanded path
-        std::unordered_map<std::string, bool> warned_missing;  ///< missing-neighbour warnings already issued, by message
+        std::unordered_map<std::string, bool> warned_missing;  ///< missing-neighbor warnings already issued, by message
     };
     std::unordered_map<std::string, TemplatedStreamState> templated_streams_;  ///< keyed by the template's HandleKey
 
@@ -400,7 +400,7 @@ class CeceDriverOrchestrator {
     bool CollectiveFileExists(const std::filesystem::path& path);
     // Collective: open @p path, describe the variable and read its time axis.
     const detail::TimeAxis* LoadTemplatedAxis(const StreamConfig& cfg, const std::filesystem::path& path, std::string& failure_detail);
-    // Resolve the series bracket across the current period's file and a neighbour.
+    // Resolve the series bracket across the current period's file and a neighbor.
     TemplatedBracket ResolveTemplatedBracket(const StreamConfig& cfg, const std::filesystem::path& current_path, const SimDateTime& sim_dt,
                                              std::string& failure_detail);
     // Close handles and forget metadata for files not in the retained window.

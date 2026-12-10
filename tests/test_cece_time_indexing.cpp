@@ -1950,15 +1950,15 @@ TEST(CeceMergedAxis, LocateReportsTheSideOutsideTheRecords) {
     EXPECT_EQ(locate_in_axis(hourly, units, "", parse_sim_datetime("2019-03-20T23:30:00")), -1);
     EXPECT_FALSE(locate_in_axis(hourly, "months since 2019-01-01", "", parse_sim_datetime("2019-03-21T05:00:00")).has_value());
 
-    // A single record covers only its own instant, so a day-centred daily
+    // A single record covers only its own instant, so a day-centered daily
     // record at 06Z needs the previous day's file.
     EXPECT_EQ(locate_in_axis({12.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00")), -1);
-    // Start-labelled daily records are centred at midday.
+    // Start-labeled daily records are centered at midday.
     EXPECT_EQ(locate_in_axis({0.0, 24.0, 48.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 0);
     EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00"), "start"), -1);
-    // The last start-labelled record's centre depends on the next file's first
-    // stamp, so a time past the second-last centre needs that file; likewise
-    // the first end-labelled record and the previous file.
+    // The last start-labeled record's center depends on the next file's first
+    // stamp, so a time past the second-last center needs that file; likewise
+    // the first end-labeled record and the previous file.
     EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 1);
     EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T00:45:00"), "start"), 0);
     EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T01:45:00"), "start"), 1);

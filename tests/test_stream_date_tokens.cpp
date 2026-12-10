@@ -293,9 +293,9 @@ TEST_F(StreamDateTokens, StartLabelUsesThePreviousFileAtMidnight) {
     EXPECT_EQ(values, ReadValues(single_files.front(), "flux"));
 }
 
-// A file's last start-labelled record is centred halfway to the next file's
+// A file's last start-labeled record is centered halfway to the next file's
 // first stamp, which here is further away than the spacing inside the file.
-TEST_F(StreamDateTokens, StartLabelCentresTheLastRecordOnTheNextFile) {
+TEST_F(StreamDateTokens, StartLabelCentersTheLastRecordOnTheNextFile) {
     ASSERT_TRUE(WriteStamps(scratch_ / "daily_20190322.nc", 1, Hours(1, 3, 23)));
     auto concatenated = Hours(0, 0, 23);
     const auto day2 = Hours(1, 3, 23);
@@ -313,9 +313,9 @@ TEST_F(StreamDateTokens, StartLabelCentresTheLastRecordOnTheNextFile) {
     }
 }
 
-// Likewise a file's first end-labelled record is centred halfway back to the
+// Likewise a file's first end-labeled record is centered halfway back to the
 // previous file's last stamp.
-TEST_F(StreamDateTokens, EndLabelCentresTheFirstRecordOnThePreviousFile) {
+TEST_F(StreamDateTokens, EndLabelCentersTheFirstRecordOnThePreviousFile) {
     ASSERT_TRUE(WriteStamps(scratch_ / "daily_20190321.nc", 0, Hours(0, 0, 20)));
     auto concatenated = Hours(0, 0, 20);
     const auto day2 = Hours(1, 0, 23);
@@ -395,14 +395,14 @@ TEST_F(StreamDateTokens, LocalWeeklyCacheReloadsRecordsOnFileChange) {
     EXPECT_EQ(values, ReadValues(expected_files.front(), "flux"));
 }
 
-TEST_F(StreamDateTokens, MissingNeighbourFailsByNameUnderLimit) {
+TEST_F(StreamDateTokens, MissingNeighborFailsByNameUnderLimit) {
     fs::remove(scratch_ / "daily_20190322.nc");
     Run("limit", "daily_%y4%m2%d2.nc", "2019-03-21T22:00:00", "2019-03-22T00:00:00", "      taxmode: \"limit\"\n");
     EXPECT_NE(exit_status_, 0);
     EXPECT_NE(Log("limit").find("stream 'DAILY': no file for 2019-03-22T00:00 after expanding"), std::string::npos) << Log("limit");
 }
 
-TEST_F(StreamDateTokens, MissingNeighbourHoldsTheLastRecordUnderExtend) {
+TEST_F(StreamDateTokens, MissingNeighborHoldsTheLastRecordUnderExtend) {
     fs::remove(scratch_ / "daily_20190322.nc");
     const fs::path out = Run("extend", "daily_%y4%m2%d2.nc", "2019-03-21T22:00:00", "2019-03-22T00:00:00", "      taxmode: \"extend\"\n");
     const auto files = OutputFiles(out);
@@ -414,8 +414,8 @@ TEST_F(StreamDateTokens, MissingNeighbourHoldsTheLastRecordUnderExtend) {
 }
 
 // A lone single record has no interval to cover the simulation time, so an
-// explicit limit fails when the neighbouring file it needs is missing.
-TEST_F(StreamDateTokens, SingleRecordFailsUnderLimitWithoutTheNeededNeighbour) {
+// explicit limit fails when the neighboring file it needs is missing.
+TEST_F(StreamDateTokens, SingleRecordFailsUnderLimitWithoutTheNeededNeighbor) {
     for (int d = 0; d < 3; ++d) ASSERT_TRUE(WriteRecords(scratch_ / ("daily_" + std::string(kDays[d]) + ".nc"), d, 1, 1));
     const std::string limit = "      taxmode: \"limit\"\n";
     Run("single_limit_joined", "daily_%y4%m2%d2.nc", "2019-03-22T06:00:00", "2019-03-22T06:30:00", limit);
