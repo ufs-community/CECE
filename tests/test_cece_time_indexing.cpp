@@ -1920,6 +1920,26 @@ TEST(CeceMergedAxis, RebaseExpressesAnotherFilesAxisInCommonUnits) {
     EXPECT_FALSE(rebase_time_axis(undecodable, "hours since 2019-03-21 00:00:00"));
 }
 
+TEST(CeceMergedAxis, RebaseHandlesReferencesMoreThan292YearsApart) {
+    using namespace cece::detail;
+    // Both dates are representable, but they are further apart than int64
+    // nanoseconds can span.
+    TimeAxis day2;
+    day2.values = {0.0, 12.0};
+    day2.units = "hours since 2043-01-02 00:00:00";
+    day2.calendar = "gregorian";
+    ASSERT_TRUE(rebase_time_axis(day2, "days since 1750-01-01"));
+    EXPECT_EQ(day2.values, (std::vector<double>{107017.0, 107017.5}));
+
+    const std::vector<double> merged = {107016.0, 107016.5, 107017.0, 107017.5};
+    const RecordBracket bracket =
+        bracket_from_coords(merged, "days since 1750-01-01", "gregorian", parse_sim_datetime("2043-01-02T03:00:00"), "linear", 0, "limit");
+    ASSERT_TRUE(bracket.valid);
+    EXPECT_EQ(bracket.i0, 2);
+    EXPECT_EQ(bracket.i1, 3);
+    EXPECT_DOUBLE_EQ(bracket.weight, 0.25);
+}
+
 TEST(CeceMergedAxis, LocateReportsTheSideOutsideTheRecords) {
     using namespace cece::detail;
     const std::string units = "hours since 2019-03-21 00:00:00";
@@ -1933,9 +1953,17 @@ TEST(CeceMergedAxis, LocateReportsTheSideOutsideTheRecords) {
     // A single record covers only its own instant, so a day-centred daily
     // record at 06Z needs the previous day's file.
     EXPECT_EQ(locate_in_axis({12.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00")), -1);
-    // Start-labelled daily records are centred at midday once merged.
-    EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 0);
+    // Start-labelled daily records are centred at midday.
+    EXPECT_EQ(locate_in_axis({0.0, 24.0, 48.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 0);
     EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00"), "start"), -1);
+    // The last start-labelled record's centre depends on the next file's first
+    // stamp, so a time past the second-last centre needs that file; likewise
+    // the first end-labelled record and the previous file.
+    EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 1);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T00:45:00"), "start"), 0);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T01:45:00"), "start"), 1);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T00:15:00"), "end"), -1);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T01:15:00"), "end"), 0);
 }
 
 TEST(CeceMergedAxis, MergedDailyFilesBracketLikeOneConcatenatedFile) {

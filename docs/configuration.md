@@ -978,17 +978,24 @@ cece_data:
 
 For series records with a readable CF time axis, the stream behaves as if the
 existing files were concatenated into one: CECE opens the adjacent period's
-file when needed to bracket the simulation time. The files must share the same
-source grid, and their time axes must have compatible calendars and
-non-overlapping, ascending records. `tintalgo`, `taxmode` (default `cycle`),
-and `time_label` mean the same as for a fixed file name, so replacing a fixed
-file name with a pattern that expands to it gives the same results.
+file when needed to bracket the simulation time. This includes `start` and
+`end` labels, where a file's last (or first) record is centred halfway to the
+next (or previous) file's stamp. Files with a single such record may therefore
+need both neighbours open at once. The files must share the same source grid,
+and their time axes must have compatible calendars and non-overlapping,
+ascending records. `tintalgo`, `taxmode` (default `cycle`), and `time_label`
+mean the same as for a fixed file name, so replacing a fixed file name with a
+pattern that expands to it gives the same results. This holds for `nearest`
+too, whose nearest record can lie in the adjacent file.
 
 The file for the simulation period must exist; CECE does not search for
-substitute dates. If the needed adjacent file is missing, CECE warns once and
-brackets the current file alone under the stream's `taxmode`, exactly as if
-that file had been named directly. Under `taxmode: limit` a time outside the
-current file then fails, naming the missing file. Nonzero
+substitute dates. If a needed adjacent file is missing, CECE warns once and
+brackets the files that exist; when the time falls outside them, the current
+file is used alone under the stream's `taxmode`, exactly as if that file had
+been named directly. Under `taxmode: limit` a time outside the existing files
+then fails, naming the missing file. Here a file holding a single record
+covers only that record's instant, whereas a fixed single-record file always
+resolves to its record. Nonzero
 `yearFirst`/`yearLast`/`yearAlign`, lists of patterns, and globs are not
 supported for date-templated streams.
 

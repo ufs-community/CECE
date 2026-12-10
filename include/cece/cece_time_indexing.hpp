@@ -157,7 +157,10 @@ bool rebase_time_axis(TimeAxis& axis, const std::string& units);
 
 /// Where the simulation time falls on a decoded axis after time_label is
 /// applied: -1 before the first record, +1 after the last, 0 within (a single
-/// record covers only its own instant). std::nullopt when the axis is not decodable.
+/// record covers only its own instant). Also -1/+1 when the time lies between
+/// the two end records and the end record's centre was mirrored from the
+/// spacing inside the axis (start/end labels), because the neighbouring
+/// file's stamp fixes that centre. std::nullopt when the axis is not decodable.
 std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
                                   const std::string& time_label = "auto", const std::vector<double>& bounds = {});
 

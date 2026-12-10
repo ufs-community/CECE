@@ -732,7 +732,9 @@ namespace {
 struct DecodedAxis {
     std::vector<std::int64_t> rec_nanos;
     std::int64_t sim_nanos = 0;
-    std::int64_t cycle_period = 0;  ///< exact annual cycle length, 0 to let find_bracket infer it
+    std::int64_t cycle_period = 0;       ///< exact annual cycle length, 0 to let find_bracket infer it
+    bool first_center_mirrored = false;  ///< end labels: the first record's centre assumed the spacing inside the axis
+    bool last_center_mirrored = false;   ///< start labels: the last record's centre assumed the spacing inside the axis
 };
 }  // namespace
 
@@ -887,6 +889,8 @@ static bool decode_axis(const std::vector<double>& time_vals, const std::string&
                         rec_nanos[k] = raw[k] - half;
                     }
                 }
+                out.last_center_mirrored = label == "start";
+                out.first_center_mirrored = label != "start";
             }
         }
 
@@ -915,8 +919,13 @@ std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const st
     try {
         DecodedAxis axis;
         if (!decode_axis(time_vals, units, calendar, dt, 0, "limit", time_label, bounds, axis)) return std::nullopt;
-        if (axis.sim_nanos < axis.rec_nanos.front()) return -1;
-        if (axis.sim_nanos > axis.rec_nanos.back()) return 1;
+        const auto& rec = axis.rec_nanos;
+        if (axis.sim_nanos < rec.front()) return -1;
+        if (axis.sim_nanos > rec.back()) return 1;
+        // Between the two end records the bracket depends on a mirrored centre,
+        // which only the neighbouring stamp fixes.
+        if (axis.last_center_mirrored && axis.sim_nanos > rec[rec.size() - 2]) return 1;
+        if (axis.first_center_mirrored && axis.sim_nanos < rec[1]) return -1;
         return 0;
     } catch (const std::exception&) {
         return std::nullopt;
@@ -1104,10 +1113,22 @@ bool rebase_time_axis(TimeAxis& axis, const std::string& units) {
         };
         const std::int64_t from_ref = reference(from);
         const std::int64_t to_ref = reference(to);
-        const double nanos_per_to_unit = to.unit_days * static_cast<double>(tick::nanos_per_day);
+        constexpr std::int64_t npd = tick::nanos_per_day;
+        const std::int64_t units_per_day = std::llround(1.0 / to.unit_days);
+        if (units_per_day <= 0 || npd % units_per_day != 0) return false;
+        const std::int64_t nanos_per_unit = npd / units_per_day;
+        // Supported instants can be further apart than int64 nanoseconds span,
+        // so subtract whole days and the sub-day remainders separately.
+        const auto floor_div = [](std::int64_t a, std::int64_t b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); };
+        const std::int64_t to_days = floor_div(to_ref, npd);
+        const std::int64_t to_rem = to_ref - to_days * npd;
         const auto convert = [&](double value) {
             const std::int64_t nanos = cf_value_to_nanos(value, from, from_ref);
-            return static_cast<double>(nanos - to_ref) / nanos_per_to_unit;
+            const std::int64_t days = floor_div(nanos, npd);
+            const std::int64_t rem = (nanos - days * npd) - to_rem;  // in (-npd, npd)
+            const std::int64_t whole_units = (days - to_days) * units_per_day + floor_div(rem, nanos_per_unit);
+            const std::int64_t leftover = rem - floor_div(rem, nanos_per_unit) * nanos_per_unit;
+            return static_cast<double>(whole_units) + static_cast<double>(leftover) / static_cast<double>(nanos_per_unit);
         };
         for (double& value : axis.values) value = convert(value);
         for (double& value : axis.bounds) value = convert(value);
