@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(
   CECE
   LANGUAGES CXX C
-  DESCRIPTION "High-performance emissions compute component for Earth System Models"
+  DESCRIPTION "Community Emissions Computing Engine: High-performance emissions compute component for Earth System Models"
   HOMEPAGE_URL "https://ufs-community.github.io/CECE/"
 )
 
