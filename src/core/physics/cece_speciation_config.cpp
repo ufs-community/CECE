@@ -87,17 +87,19 @@ void SpeciationConfigLoader::ParseMapping(const conf::Value& node, SpeciationCon
                 std::transform(normalized.begin(), normalized.end(), normalized.begin(),
                                [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
                 if (!StringToEmissionClass(normalized, emission_class)) {
-                    // GEOS-12 addition: allow an aerosol size-bin identity source; the class
-                    // names an aerosol species defined in the mechanism, not a gas class.
-                    bool is_aerosol_source = false;
+                    // GEOS-12 addition: allow an identity source whose class names a
+                    // species defined in the mechanism rather than an emission class:
+                    // any aerosol size bin, or a gas species mapped onto itself (e.g.
+                    // DMS: {DMS: 1.0} for schemes that emit the species directly).
+                    bool is_identity_source = false;
                     for (const auto& sp : config.species)
-                        if (sp.name == class_name && sp.is_aerosol) {
-                            is_aerosol_source = true;
+                        if (sp.name == class_name && (sp.is_aerosol || class_name == mechanism_species)) {
+                            is_identity_source = true;
                             break;
                         }
-                    if (!is_aerosol_source)
+                    if (!is_identity_source)
                         throw std::invalid_argument("Invalid emission class '" + class_name + "' for mechanism species '" + mechanism_species + "'");
-                    emission_class = EmissionClass::COUNT;  // aerosol-identity sentinel (no gas class)
+                    emission_class = EmissionClass::COUNT;  // identity sentinel (no emission class)
                 }
             }
             double scale_factor = class_map[class_name].as_double();
@@ -122,7 +124,7 @@ void SpeciationConfigLoader::Validate(const SpeciationConfig& config) const {
         throw std::invalid_argument(message.str());
     }
     for (const auto& mapping : config.mappings) {
-        // COUNT is the aerosol-identity sentinel (no gas emission class).
+        // COUNT is the identity sentinel (no emission class).
         if (mapping.emission_class == EmissionClass::COUNT) continue;
         int index = static_cast<int>(mapping.emission_class);
         if (index < 0 || index >= static_cast<int>(EmissionClass::COUNT)) throw std::invalid_argument("Invalid emission class index");
@@ -152,8 +154,8 @@ std::string SpeciationConfigLoader::ToYaml(const SpeciationConfig& config) {
     for (const auto& [species, mappings] : grouped) {
         out << "    \"" << species << "\":\n";
         for (const auto* mapping : mappings) {
-            // COUNT is the aerosol-identity sentinel: the class names the aerosol
-            // species itself (not a gas class), so round-trip the species name
+            // COUNT is the identity sentinel: the class names the species itself
+            // (not an emission class), so round-trip the species name
             // rather than EmissionClassToString's "UNKNOWN".
             const std::string class_key =
                 mapping->emission_class == EmissionClass::COUNT ? mapping->mechanism_species : EmissionClassToString(mapping->emission_class);

@@ -499,6 +499,7 @@ List of physics schemes to instantiate and execute during the Run phase. Physics
 | `lightning` | Lightning NOx production | `yield_land`, `yield_ocean` |
 | `volcano` | Volcanic SO₂ emissions | `target_location`, `emission_rate` |
 | `dms` | Ocean DMS emissions | `schmidt_coeffs`, `transfer_velocity` |
+| `dms_gocart` | [Ocean DMS emissions (GOCART2G `DMSemission`)](dms_gocart.md) | `mechanism_file`, `speciation_dataset` |
 
 The C++ `bdsnp` scheme accepts two `soil_no_method` values:
 
@@ -705,7 +706,7 @@ output[TERP] = (class_total[MT_PINE] × 0.5 + class_total[MT_ACYC] × 0.3 + ...)
 | RACM2 | `data/speciation/spc_racm2.yaml` | `data/speciation/map_racm2.yaml` | 43 |
 | SAPRC07 | `data/speciation/spc_saprc07.yaml` | `data/speciation/map_saprc07.yaml` | 38 |
 | CRACMM2 | `data/speciation/spc_cracmm.yaml` | `data/speciation/map_cracmm.yaml` | 56 |
-| GOCART | `data/speciation/spc_gocart.yaml` | `data/speciation/map_gocart.yaml` | 9 (4 biogenic species for `megan3`, 5 sea salt aerosol bins for `sea_salt_geos12`) |
+| GOCART | `data/speciation/spc_gocart.yaml` | `data/speciation/map_gocart.yaml` | 10 (4 biogenic species for `megan3`, 5 sea salt aerosol bins for `sea_salt_geos12`, DMS for `dms_gocart`) |
 
 ### Adding a Custom Mechanism
 

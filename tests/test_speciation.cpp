@@ -816,7 +816,7 @@ TEST_F(CB6ConfigLoadingTest, LoadGocartSpeciationConfig) {
     auto config = loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"));
     EXPECT_EQ(config.mechanism_name, "GOCART");
     EXPECT_EQ(config.dataset_name, "MEGAN");
-    ASSERT_EQ(config.species.size(), 9u);
+    ASSERT_EQ(config.species.size(), 10u);
     ASSERT_EQ(config.mappings.size(), 9u);
     const std::vector<std::string> expected_names = {"ISOP", "LIMO", "MTPA", "MTPO"};
     for (std::size_t index = 0; index < expected_names.size(); ++index) {
@@ -825,10 +825,15 @@ TEST_F(CB6ConfigLoadingTest, LoadGocartSpeciationConfig) {
         EXPECT_FALSE(config.species[index].is_aerosol);
     }
     // The shared GOCART mechanism also carries the sea salt bins used by sea_salt_geos12.
-    for (std::size_t index = expected_names.size(); index < config.species.size(); ++index) {
+    constexpr std::size_t kNumSeaSaltBins = 5;
+    for (std::size_t index = expected_names.size(); index < expected_names.size() + kNumSeaSaltBins; ++index) {
         EXPECT_EQ(config.species[index].name, "seas" + std::to_string(index - expected_names.size() + 1));
         EXPECT_TRUE(config.species[index].is_aerosol);
     }
+    // ...and the DMS gas species used by dms_gocart (GOCART fMassDMS = 62 g/mol).
+    EXPECT_EQ(config.species.back().name, "DMS");
+    EXPECT_DOUBLE_EQ(config.species.back().molecular_weight, 62.0);
+    EXPECT_FALSE(config.species.back().is_aerosol);
     std::map<std::string, std::map<std::string, double>> profiles;
     for (const auto& mapping : config.mappings) {
         profiles[mapping.mechanism_species][EmissionClassToString(mapping.emission_class)] = mapping.scale_factor;
@@ -952,6 +957,31 @@ TEST_F(CB6ConfigLoadingTest, ToYamlRoundTripsSeaSaltAerosol) {
         ASSERT_NE(it, original_scale.end()) << "mapping missing after round-trip: " << m.mechanism_species;
         EXPECT_DOUBLE_EQ(m.scale_factor, it->second) << m.mechanism_species;
     }
+}
+
+// Gas identity mappings (e.g. DMS: {DMS: 1.0} for dms_gocart) load with the
+// COUNT sentinel and round-trip; a gas class naming a different species stays invalid.
+TEST_F(CB6ConfigLoadingTest, GasIdentityMappingLoadsAndRoundTrips) {
+    const std::string src_dir = CECE_SOURCE_DIR;
+    SpeciationConfigLoader loader;
+    const SpeciationConfig config = loader.Load(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml", "DMS");
+    ASSERT_EQ(config.mappings.size(), 1u);
+    EXPECT_EQ(config.mappings[0].mechanism_species, "DMS");
+    EXPECT_EQ(config.mappings[0].emission_class, EmissionClass::COUNT);
+    EXPECT_DOUBLE_EQ(config.mappings[0].scale_factor, 1.0);
+
+    TempFile serialized(SpeciationConfigLoader::ToYaml(config), "_gas_identity.yaml");
+    const SpeciationConfig restored = loader.Load(serialized.path, serialized.path, "DMS");
+    ASSERT_EQ(restored.mappings.size(), 1u);
+    EXPECT_EQ(restored.mappings[0].mechanism_species, "DMS");
+    EXPECT_EQ(restored.mappings[0].emission_class, EmissionClass::COUNT);
+
+    TempFile mech(
+        "name: T\nspecies:\n  - name: DMS\n    molecular weight [kg mol-1]: 0.062\n"
+        "  - name: MSA\n    molecular weight [kg mol-1]: 0.096\n",
+        "_gas_mech.yaml");
+    TempFile cross("mechanism: T\ndatasets:\n  DMS:\n    MSA:\n      DMS: 1.0\n", "_gas_cross.yaml");
+    EXPECT_THROW(loader.Load(mech.path, cross.path, "DMS"), std::invalid_argument);
 }
 
 }  // namespace cece
