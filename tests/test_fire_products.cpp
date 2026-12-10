@@ -472,9 +472,8 @@ TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
 }
 
 TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {
-    const auto path =
-        std::filesystem::temp_directory_path() /
-        ("cece-gbbepx-v5r0-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("cece-gbbepx-v5r0-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
     std::filesystem::copy_file(ProductFixturePath("GBBEPx-v4r0-crop.nc"), path);
 
     int file = -1;
