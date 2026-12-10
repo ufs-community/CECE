@@ -438,6 +438,7 @@ TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
     EXPECT_EQ(metadata.availability_cutoff.ToString(), "2023-02-26T00:00:00Z");
     ASSERT_EQ(metadata.grid_definition->Definition().nx, 2);
     ASSERT_EQ(metadata.grid_definition->Definition().ny, 2);
+    EXPECT_EQ(metadata.grid_definition->Definition().grid_id, "GBBEPx-all01GRID-v4r0");
     EXPECT_EQ(metadata.grid_definition->Definition().longitude_convention, cece::FireLongitudeConvention::ZeroTo360);
     EXPECT_EQ(data.species.size(), 8);
     EXPECT_EQ(data.species_availability.at(cece::FireBulkSpecies::CH4), cece::FireProductSpeciesAvailability::Unavailable);
@@ -468,6 +469,32 @@ TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::CH4}), std::invalid_argument);
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::TPM}), std::invalid_argument);
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::VOC}), std::invalid_argument);
+}
+
+TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {
+    const auto path =
+        std::filesystem::temp_directory_path() /
+        ("cece-gbbepx-v5r0-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
+    std::filesystem::copy_file(ProductFixturePath("GBBEPx-v4r0-crop.nc"), path);
+
+    int file = -1;
+    ASSERT_EQ(nc_open(path.c_str(), NC_WRITE, &file), NC_NOERR);
+    ASSERT_EQ(nc_redef(file), NC_NOERR);
+    ASSERT_EQ(nc_put_att_text(file, NC_GLOBAL, "PRODUCT_ALGORITHM_VERSION", 4, "v5r0"), NC_NOERR);
+    ASSERT_EQ(nc_enddef(file), NC_NOERR);
+    ASSERT_EQ(nc_close(file), NC_NOERR);
+
+    const auto product = cece::DecodeGbbepxProductFile(path.string(), ProductDecodeOptions("2023-02-26T00:00:00Z"));
+    std::filesystem::remove(path);
+    const auto& data = product.Data();
+    const auto& metadata = data.product_identity.common_identity.Metadata();
+
+    EXPECT_EQ(data.product_identity.version, "v5r0");
+    ASSERT_TRUE(metadata.grid_definition);
+    EXPECT_EQ(metadata.grid_definition->Definition().grid_id, "GBBEPx-all01GRID-v5r0");
+    EXPECT_EQ(data.species.size(), 8);
+    EXPECT_EQ(data.quantity_semantics.at(cece::FireBulkSpecies::CO).units, "kg m-2 s-1");
+    EXPECT_DOUBLE_EQ(data.source_values[SpeciesIndex(product, cece::FireBulkSpecies::CO) * 4], 1.463242327304215e-08);
 }
 
 TEST(test_fire_products, GbbepxDatelineCropKeepsNormalizedCentersAndFiniteCellAreas) {

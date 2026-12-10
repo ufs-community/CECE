@@ -1,6 +1,6 @@
 # Fire emissions: product support and limits
 
-The prepared bulk-product path is wired for local RAVE v2r0 and GBBEPx v4r0
+The prepared bulk-product path supports local RAVE v2r0 and GBBEPx v4r0/v5r0
 inputs: decoders validate source metadata, preparation writes normalized
 interval files, and the prepared runtime verifies manifests, source hashes,
 cutoffs, profile identities, and conservative spatial/temporal allocation.
@@ -69,7 +69,8 @@ budgets and deployed-mechanism compatibility remain unresolved.
 
 The native CB6 and proposed GOCART-2G examples also request separate
 `FIRE_NATIVE_*` diagnostics: RAVE provides PM25, TPM, NOX and VOC; GBBEPx
-v4r0 provides PM25 and NOX. These fields are remapped product mass fluxes,
+v4r0 and v5r0 provide PM25 and NOX. These fields are remapped product mass
+fluxes,
 not CB6 or GOCART-2G species. The NOx reference basis and VOC composition
 are unverified. PM25 and TPM overlap each other and OC/BC-derived fields;
 never add them to each other or to mapped emissions. The diagnostics are
@@ -140,8 +141,9 @@ and product versions, variant, interval start and end, acquisition and
 availability timestamps, `local_path`, and the input file's `content_sha256`.
 Relative `local_path` values are resolved relative to the source manifest.
 
-GBBEPx uses `gbbepx-v4r0` and daily intervals; RAVE uses `rave-v2r0` and
-hourly intervals. The declarations must agree with the files. Normalization
+GBBEPx uses `gbbepx-v4r0` or `gbbepx-v5r0` and daily intervals; RAVE uses
+`rave-v2r0` and hourly intervals. For V5, set both product and algorithm
+versions to `v5r0`. The declarations must agree with the files. Normalization
 currently requires local files; preparation does not download remote products.
 
 ### 4. Configure the CECE run
@@ -428,15 +430,19 @@ product's coefficients for the other or invent missing GBBEPx CH4/VOC. See
 [tasks](../specs/001-fire-emissions/tasks.md) for the remaining implementation
 and certification gates.
 
-| Product | Pinned revision and sample | Interval and units | Species support |
+| Product | Revision and sample | Interval and units | Species support |
 |---|---|---|---|
 | RAVE | v2r0; 2026-07-01 actual sample and 24 hourly crops in [`tests/data/fire/product_samples/`](../tests/data/fire/product_samples/) | Hourly; normalized to kg/cell/interval | All 11 canonical species; unscaled and embedded scaled variants |
 | GBBEPx | v4r0; 2023-02-24 actual sample and crops in [`tests/data/fire/product_samples/`](../tests/data/fire/product_samples/) | Daily; source flux kg m-2 s-1 integrated over cell area and 86400 seconds | Eight species: CO2, CO, BC, OC, PM2.5, SO2, NH3, NOx; CH4, TPM and VOC unavailable |
+| GBBEPx | v5r0; user-supplied 2026-06-30 sample | Daily; source flux kg m-2 s-1 integrated over cell area and 86400 seconds | Same eight emission species as V4; CH4, TPM and VOC unavailable |
 
-Pinned source hashes and independent crop/reference totals are recorded in
+RAVE and GBBEPx V4 source hashes and independent crop/reference totals are
+recorded in
 [`data/fire/product_samples_manifest.yaml`](../data/fire/product_samples_manifest.yaml)
 and [`tests/data/fire/product_samples/manifest.yaml`](../tests/data/fire/product_samples/manifest.yaml).
 Requesting a missing GBBEPx species is an error, not an implicit zero.
+The V5 decoder recognizes its `-9999` emission fill sentinel as zero; V4's
+zero-fill behavior is unchanged.
 
 [`data/fire/cb6_fire_factors_manifest.yaml`](../data/fire/cb6_fire_factors_manifest.yaml)
 records 17 PM2.5-referenced and 26 CO-referenced CB6r5-AE7-AQ rows and their
@@ -559,7 +565,7 @@ Preflight does not contact remote URIs or download sample granules.
 
 Run it with `--preflight-only` to check metadata without creating output. The
 non-preflight path requires the built normalizer executable. It supports local
-bulk RAVE v2r0 and GBBEPx v4r0 inputs, validates source-manifest declarations
+bulk RAVE v2r0 and GBBEPx v4r0/v5r0 inputs, validates source-manifest declarations
 against product metadata, preserves source intervals, and writes one normalized
 NetCDF file per source interval. Files are staged and checksummed before the
 manifest is atomically committed; failures remove newly committed intervals and
@@ -583,11 +589,13 @@ CECE_FIRE_PRODUCT_NORMALIZER=build-fire/cece_fire_product_normalize \
     --output-dir fire_inputs/product
 ```
 
-The configured source manifest must use adapter IDs `rave-v2r0` or
-`gbbepx-v4r0`, explicit local file hashes, product/algorithm versions, source
-variant, source interval, acquisition and availability timestamps. GBBEPx v4r0
-advertises only its eight available species; the normalized manifest records
-unavailable species explicitly.
+The configured source manifest must use adapter IDs `rave-v2r0`,
+`gbbepx-v4r0` or `gbbepx-v5r0`, explicit local file hashes, product/algorithm
+versions, source variant, source interval, acquisition and availability
+timestamps. Both supported GBBEPx revisions advertise only their eight
+available species; the normalized manifest records unavailable species
+explicitly. V5 parsing support validates the supplied daily gridded-emissions
+format; it does not implement or certify V5's upstream FRP-to-emissions method.
 
 ## Synthetic mapping scheme
 
@@ -707,9 +715,11 @@ output archive; paired sensor inputs and approved tolerances remain missing.
 The [GBBEPx V5 evidence manifest](../data/fire/gbbepx_v5_atbd_manifest.yaml)
 records a distinct algorithm: available ATBD excerpts describe direct VIIRS
 FRP-to-emissions estimates calibrated to QFED, not the RAVE FRE-to-dry-matter
-chain. The complete V5 ATBD and coefficients have not been verified, and the
-existing V4r0 decoder does not establish V5 support. Supplied product
-emissions continue to bypass all FRP-to-emissions conversion.
+chain. The decoder accepts supplied V5 daily gridded emissions using the
+verified sample's V4-like dimensions, species names and flux units; this is
+file-format support only. The complete V5 ATBD and coefficients have not been
+verified, and supplied product emissions continue to bypass all
+FRP-to-emissions conversion.
 NOAA's linked VIIRS I-band active-fire ATBD documents an upstream sensor
 product; it is not the V5 emissions ATBD.
 

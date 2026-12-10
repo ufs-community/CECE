@@ -826,6 +826,11 @@ def _normalize(  # noqa: C901, PLR0915
             "v4r0",
             ["CO2", "CO", "SO2", "OC", "BC", "PM25", "NOX", "NH3"],
         ),
+        "gbbepx-v5r0": (
+            "GBBEPx-all01GRID",
+            "v5r0",
+            ["CO2", "CO", "SO2", "OC", "BC", "PM25", "NOX", "NH3"],
+        ),
     }
     output_dir = output_dir.resolve()
     selected = sorted(
@@ -855,9 +860,9 @@ def _normalize(  # noqa: C901, PLR0915
             raise PreparationError(
                 f"source {source['source_id']!r}: variant must be unscaled or scaled"
             )
-        if adapter == "gbbepx-v4r0" and variant != "unscaled":
+        if adapter in {"gbbepx-v4r0", "gbbepx-v5r0"} and variant != "unscaled":
             raise PreparationError(
-                f"source {source['source_id']!r}: GBBEPx v4r0 supports only the unscaled variant"
+                f"source {source['source_id']!r}: GBBEPx supports only the unscaled variant"
             )
         expected_product_id, expected_version, _ = adapter_defaults[adapter]
         if source.get("product_id", expected_product_id) != expected_product_id:

@@ -59,7 +59,8 @@ void cece_core_fire_set_target_grid(void* data_ptr, int nx, int ny, const double
             if (!fire_scheme->fire) throw std::logic_error("Fire configuration lookup returned an empty configuration");
             const auto& fire_config = fire_scheme->fire.value();
             if (fire_config.mode == cece::FireInputMode::Product) {
-                if (fire_config.product_adapter == "rave-v2r0" || fire_config.product_adapter == "gbbepx-v4r0") {
+                if (fire_config.product_adapter == "rave-v2r0" || fire_config.product_adapter == "gbbepx-v4r0" ||
+                    fire_config.product_adapter == "gbbepx-v5r0") {
                     area_model = cece::FireGridAreaModel::GreatCircleEdges;
                 } else {
                     throw std::invalid_argument("unsupported product adapter for conservative target-grid area semantics");

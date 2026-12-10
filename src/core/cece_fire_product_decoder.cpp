@@ -255,9 +255,9 @@ double CanonicalGbbepxCoordinate(double coordinate, std::string_view axis) {
     return canonical;
 }
 
-std::shared_ptr<const FireGrid> MakeGbbepxGrid(const NetcdfFile& file, const GridWindow& window) {
+std::shared_ptr<const FireGrid> MakeGbbepxGrid(const NetcdfFile& file, const GridWindow& window, std::string_view version) {
     FireGridDefinition definition;
-    definition.grid_id = "GBBEPx-all01GRID-v4r0";
+    definition.grid_id = "GBBEPx-all01GRID-" + std::string(version);
     definition.nx = window.width;
     definition.ny = window.height;
     definition.crs = "EPSG:4326";
@@ -541,17 +541,17 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
 FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, const FireProductDecodeOptions& options) {
     NetcdfFile file(path);
     constexpr std::string_view product_id = "GBBEPx-all01GRID";
-    constexpr std::string_view version = "v4r0";
-    if (file.GlobalText("PRODUCT_ALGORITHM_VERSION") != version || file.GlobalText("TIME_RANGE") != "day") {
-        throw std::invalid_argument("GBBEPx decoder supports only the v4r0 daily product");
+    const auto version = file.GlobalText("PRODUCT_ALGORITHM_VERSION");
+    if ((version != "v4r0" && version != "v5r0") || file.GlobalText("TIME_RANGE") != "day") {
+        throw std::invalid_argument("GBBEPx decoder supports only the v4r0 and v5r0 daily products");
     }
     if (options.scaling != FireProductScalingKind::Unscaled) {
-        throw std::invalid_argument("GBBEPx v4r0 does not provide a scaled variant");
+        throw std::invalid_argument("GBBEPx does not provide a scaled variant");
     }
     if (file.Dimension("Time") != 1) throw std::invalid_argument("GBBEPx decoder requires exactly one daily timestep per file");
     const auto window = ResolveWindow(options.window, file.Dimension("Longitude"), file.Dimension("Latitude"));
     const auto content_hash = FireFileSha256(path);
-    auto grid = MakeGbbepxGrid(file, window);
+    auto grid = MakeGbbepxGrid(file, window, version);
     const auto interval = ReadIntervalMetadata(file, 86400);
     auto identity = MakeInputIdentity(file, std::string(product_id), std::string(version), content_hash, interval, options, std::move(grid));
 
@@ -576,12 +576,15 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
         const auto values = ReadGbbepxField(file, variable, window);
         const double fill = file.FillValue(file.Variable(variable));
         for (std::size_t cell = 0; cell < cells; ++cell) {
-            const double value = values[cell];
-            if (!std::isfinite(value) || value < 0) {
+            const double source_value = values[cell];
+            if (source_value == fill) {
+                data.source_values[index * cells + cell] = 0;
+            } else if (!std::isfinite(source_value) || source_value < 0) {
                 throw std::invalid_argument("GBBEPx variable '" + variable + "' contains a negative or nonfinite emission flux");
+            } else {
+                data.source_values[index * cells + cell] = source_value;
+                if (source_value != 0) data.quality_state[cell] = FireQualityState::Observed;
             }
-            data.source_values[index * cells + cell] = value == fill ? 0 : value;
-            if (value != 0) data.quality_state[cell] = FireQualityState::Observed;
         }
         data.species.push_back(species[index].second);
         data.quantity_semantics.emplace(species[index].second, FireProductQuantitySemantics{FireProductQuantityKind::Flux, "kg m-2 s-1"});

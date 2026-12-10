@@ -86,7 +86,9 @@ int main(int argc, char** argv) {
 
         cece::FireProductEmissionsInterval product = [&]() {
             if (adapter == "rave-v2r0") return cece::DecodeRaveProductFile(input, decode_options);
-            if (adapter == "gbbepx-v4r0") return cece::DecodeGbbepxProductFile(input, decode_options);
+            if (adapter == "gbbepx-v4r0" || adapter == "gbbepx-v5r0") {
+                return cece::DecodeGbbepxProductFile(input, decode_options);
+            }
             throw std::invalid_argument("unsupported product adapter '" + adapter + "'");
         }();
 
