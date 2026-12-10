@@ -289,14 +289,21 @@ KOKKOS_INLINE_FUNCTION double SolarAngle(int doy, double local_hour, double lati
 }
 
 /**
- * @brief HEMCO's approximate local-time zone offset when no timezone grid is supplied.
+ * @brief HEMCO's default local-time zone offset when no timezone grid is supplied.
+ *
+ * Mirrors HcoClock_GetLocal: longitude is wrapped into [-180, 180], the 15-degree bin is
+ * FLOOR((lon + 180) / 15) with exactly +180 degrees falling in the first (UTC-12) bin, and
+ * the bin index minus 12 is the offset in whole hours. This is a floor, not a rounding, so
+ * 7.6 degrees E is UTC+0 and -97.4 degrees is UTC-7.
  * @param longitude_degrees Geographic longitude in degrees.
- * @return Whole-hour UTC offset in seconds, rounded to the nearest 15-degree zone.
+ * @return Whole-hour UTC offset in seconds, from -12 to +11 hours.
  */
 KOKKOS_INLINE_FUNCTION int LongitudeTimeZoneOffsetSeconds(double longitude_degrees) noexcept {
-    const double zone = longitude_degrees / 15.0;
-    const int hours = zone >= 0.0 ? static_cast<int>(std::floor(zone + 0.5)) : static_cast<int>(std::ceil(zone - 0.5));
-    return hours * 3600;
+    const double wrapped = longitude_degrees - 360.0 * std::floor((longitude_degrees + 180.0) / 360.0);
+    int bin = static_cast<int>(std::floor((wrapped + 180.0) / 15.0));
+    if (bin > 23) bin = 0;
+    if (bin < 0) bin = 0;
+    return (bin - 12) * 3600;
 }
 
 /**

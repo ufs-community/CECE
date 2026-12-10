@@ -884,14 +884,23 @@ TEST(HEMCO3121MeganSolarAngle, MatchesHemcoFormula) {
     EXPECT_LT(SolarAngle(171, 0.0, 40.0), 0.0) << "local midnight is below the horizon";
 }
 
-TEST(HEMCO3121MeganSolarAngle, LongitudeZoneOffsetRoundsToNearestFifteenDegrees) {
+TEST(HEMCO3121MeganSolarAngle, LongitudeZoneOffsetUsesHemcoFloorBins) {
+    // HcoClock_GetLocal: IX = FLOOR((lon + 180) / 15) + 1 with index 13 = UTC, so offset = FLOOR(lon / 15) hours.
     EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(0.0), 0);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(14.9), 0);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(15.0), 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-0.1), -3600);
     EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-90.0), -6 * 3600);
-    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-97.4), -6 * 3600);
-    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-98.0), -7 * 3600);
-    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(7.4), 0);
-    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(7.6), 3600);
-    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(179.0), 12 * 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-97.4), -7 * 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(7.6), 0);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(179.0), 11 * 3600);
+    // Exactly +180 maps to the first bin (UTC-12), like -180.
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(180.0), -12 * 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-180.0), -12 * 3600);
+    // Longitudes outside [-180, 180] wrap first.
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(262.6), -7 * 3600);   // same as -97.4
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-200.0), 10 * 3600);  // same as +160
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(360.0), 0);
 }
 
 TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleUsesLocalHourFromLongitudeZone) {

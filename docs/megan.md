@@ -126,8 +126,12 @@ LAI; normalization is applied to the current and history values each step.
 
 In `clock` mode the scheme needs the clock's day of year and the grid latitude
 and longitude (supplied by the driver). Local hour uses the `local_time`
-service offsets when it is enabled, and otherwise HEMCO's 15-degree longitude
-bins. The scheme throws if the coordinates or day of year are missing.
+service offsets when it is enabled, and otherwise HEMCO's default 15-degree
+longitude bins (a floor, as in `HcoClock_GetLocal`: -97.4° is UTC-7 and 7.6° is
+UTC+0). The `local_time` offsets keep their quarter-hour minutes, whereas
+HEMCO's optional `TIMEZONES` file is floored to whole hours, so the two can
+differ by up to an hour in zones with fractional offsets. The scheme throws if
+the coordinates or day of year are missing.
 
 All required source-conformance fields and the output must have the same
 horizontal extents and one level. `leaf_area_index_prev` is required only in
