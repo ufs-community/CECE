@@ -36,7 +36,9 @@ using detail::SimDateTime;
  * configuration + file, never on simulation time.
  */
 struct StreamConfig {
-    std::filesystem::path input_file_path;      ///< stream["file"]; "" => missing (Req 1.4)
+    std::filesystem::path input_file_path;      ///< stream["file"]; "" => missing (Req 1.4). Date tokens stay unexpanded here.
+    std::string stream_name;                    ///< stream["name"], for diagnostics
+    bool templated = false;                     ///< input_file_path holds %y4/%m2/%d2/%h2/%n2 date tokens
     std::string input_var_name;                 ///< resolved file var name (falls back to model name)
     std::filesystem::path input_gridspec_file;  ///< stream["gridspec_file"]; "" => missing
     std::string kind = "grid";                  ///< stream kind (grid, point)
@@ -76,10 +78,12 @@ struct AmioHandleSet {
  * @brief Most-recent read+regrid result plus the bracket that produced it.
  */
 struct SliceCacheEntry {
-    RecordBracket last_bracket;         ///< bracket that produced ingest_buffer
-    bool valid = false;                 ///< false until first successful compute
-    std::vector<double> ingest_buffer;  ///< field_nlev * nx_ * ny_local, this rank's band
-    size_t ingest_size = 0;             ///< == field_nlev * nx_ * ny_local
+    RecordBracket last_bracket;             ///< bracket that produced ingest_buffer
+    std::filesystem::path last_lower_file;  ///< file record i0 was read from (date-templated streams cross files)
+    std::filesystem::path last_upper_file;  ///< file record i1 was read from
+    bool valid = false;                     ///< false until first successful compute
+    std::vector<double> ingest_buffer;      ///< field_nlev * nx_ * ny_local, this rank's band
+    size_t ingest_size = 0;                 ///< == field_nlev * nx_ * ny_local
 };
 
 /**
@@ -94,12 +98,14 @@ struct SliceCacheEntry {
  * ny_ so the band buffer IS the former global buffer.
  */
 struct EndpointCacheEntry {
-    int cached_i0 = -1;               ///< bracket index that produced endpoint_i0
-    int cached_i1 = -1;               ///< bracket index that produced endpoint_i1
-    bool valid = false;               ///< false until both endpoints built for (cached_i0,cached_i1)
-    std::vector<double> endpoint_i0;  ///< regrid(record i0), field_nlev*nx*ny_local
-    std::vector<double> endpoint_i1;  ///< regrid(record i1), field_nlev*nx*ny_local
-    int built_field_nlev = 0;         ///< shape at build time (shape-change invalidation)
+    int cached_i0 = -1;                    ///< bracket index that produced endpoint_i0
+    int cached_i1 = -1;                    ///< bracket index that produced endpoint_i1
+    std::filesystem::path cached_i0_file;  ///< file cached_i0 indexes into
+    std::filesystem::path cached_i1_file;  ///< file cached_i1 indexes into
+    bool valid = false;                    ///< false until both endpoints built for (cached_i0,cached_i1)
+    std::vector<double> endpoint_i0;       ///< regrid(record i0), field_nlev*nx*ny_local
+    std::vector<double> endpoint_i1;       ///< regrid(record i1), field_nlev*nx*ny_local
+    int built_field_nlev = 0;              ///< shape at build time (shape-change invalidation)
     int built_nx = 0;
     int built_ny = 0;  ///< stores ny_local (this rank's band rows), compared against band_.ny_local
 };
@@ -112,8 +118,24 @@ struct EndpointCacheEntry {
  * index (0=Monday).
  */
 struct LocalWeeklyCacheEntry {
+    std::filesystem::path source_file;
     std::unordered_map<int, std::vector<double>> records;
     Kokkos::View<std::int32_t**, Kokkos::LayoutLeft, Kokkos::HostSpace> offsets;  ///< band-local UTC offsets (s)
+};
+
+/**
+ * @brief Time-bracket resolution for a stream whose file name has date tokens.
+ *
+ * The records bracketing the simulation time may come from two neighboring
+ * files; each endpoint names its file and its record index within that file.
+ */
+struct TemplatedBracket {
+    enum class Status { Resolved, Undecodable, Fatal };
+    Status status = Status::Undecodable;
+    RecordBracket bracket;  ///< i0/i1 are record indices within lower_file/upper_file
+    std::filesystem::path lower_file;
+    std::filesystem::path upper_file;
+    std::string message;  ///< fatal diagnostic when status == Fatal
 };
 
 class CeceDriverOrchestrator {
@@ -200,7 +222,8 @@ class CeceDriverOrchestrator {
     // RegridToBandBuffer stay in lock-step), then fill each band cell from the
     // record of its LOCAL weekday and write the result to the core import field.
     // read_record reads source record t_idx into a global-geometry buffer.
-    bool ComposeLocalWeeklyField(const std::string& var_name, const io::RegridPlan& plan, int field_nlev, int file_nt, const SimDateTime& sim_dt,
+    bool ComposeLocalWeeklyField(const std::string& var_name, const std::filesystem::path& source_file, const io::RegridPlan& plan, int field_nlev,
+                                 int file_nt, const SimDateTime& sim_dt,
                                  const std::function<bool(int, std::vector<double>&, int&, int&)>& read_record, void* cece_core_data_ptr,
                                  std::vector<double>& ingest_buffer, std::string& failure_detail);
 
@@ -356,6 +379,32 @@ class CeceDriverOrchestrator {
     // returns nullptr (Req 8.1). This helper only opens; it does not read or
     // regrid.
     AmioHandleSet* GetOrOpenHandleSet(const std::string& handle_key, const StreamConfig& cfg, std::string& failure_detail);
+
+    // Date-templated streams. The file for the simulation date and, when the
+    // bracketing records reach past it, the neighboring period's file are
+    // opened; files that leave the window are closed. Decoded time axes are
+    // kept per path so locating the simulation time needs no open handle.
+    struct TemplatedFile {
+        std::string handle_key;
+        std::unordered_map<std::string, detail::TimeAxis> axes;  ///< keyed by variable and time-coordinate settings
+    };
+    struct TemplatedStreamState {
+        std::unordered_map<std::string, TemplatedFile> files;  ///< keyed by expanded path
+        std::unordered_map<std::string, bool> warned_missing;  ///< missing-neighbor warnings already issued, by message
+    };
+    std::unordered_map<std::string, TemplatedStreamState> templated_streams_;  ///< keyed by the template's HandleKey
+
+    // StreamConfig for the expanded file @p path of templated stream @p cfg.
+    static StreamConfig ExpandedStreamConfig(const StreamConfig& cfg, const std::filesystem::path& path);
+    // Collective: true only when @p path exists on every rank.
+    bool CollectiveFileExists(const std::filesystem::path& path);
+    // Collective: open @p path, describe the variable and read its time axis.
+    const detail::TimeAxis* LoadTemplatedAxis(const StreamConfig& cfg, const std::filesystem::path& path, std::string& failure_detail);
+    // Resolve the series bracket across the current period's file and a neighbor.
+    TemplatedBracket ResolveTemplatedBracket(const StreamConfig& cfg, const std::filesystem::path& current_path, const SimDateTime& sim_dt,
+                                             std::string& failure_detail);
+    // Close handles and forget metadata for files not in the retained window.
+    void EvictTemplatedFiles(const StreamConfig& cfg, const std::vector<std::filesystem::path>& keep_open);
 
     std::filesystem::path config_file_;
     int nx_{0}, ny_{0}, nz_{0};

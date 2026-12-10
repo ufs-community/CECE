@@ -852,7 +852,7 @@ Configuration for data streams that read external emission inventories and auxil
 | Key | Type | Description |
 | --- | --- | --- |
 | `name` | String | Unique identifier for the data stream |
-| `file` | String | Path to NetCDF data file(s) |
+| `file` | String | Path to the NetCDF data file. May contain date tokens (`%y4`, `%m2`, `%d2`, `%h2`, `%n2`) for inventories split by date; see [Date tokens in file names](#date-tokens-in-file-names). |
 | `refresh_interval_seconds` | Integer | (Optional) Data ingestion interval in seconds. Must be a positive multiple of `timestep_seconds`. Default: `0` (use `timestep_seconds`, i.e., ingest every step). |
 | `cadence` | String | (Optional) How file records are addressed: `series` (default), `daily`, `monthly`, `hourly`, `weekly`, or `stepwise`. See [Record Selection](#record-selection-cadence). |
 | `kind` | String | (Optional) Data stream kind: `grid` (default) or `point` (in development). Gridded data uses spatial regridding. Point data ignores regridding. |
@@ -863,7 +863,7 @@ Configuration for data streams that read external emission inventories and auxil
 | `yearFirst` | Integer | First calendar year of data coverage in the file. Default: `0`. Only consulted on the arithmetic fallback path (`daily`/`monthly` cadence with an undecodable time axis). |
 | `yearLast` | Integer | Last calendar year of data coverage in the file. Default: `0`. Same applicability as `yearFirst`. |
 | `yearAlign` | Integer | Simulation year corresponding to the first file year. Default: `0` (no shift, simulation years map 1-to-1 onto file years). |
-| `taxmode` | String | Behavior when the simulation time falls outside the file's coverage: `cycle` (default, clamp to the closest covered year), `extend` (clamp to the nearest end), or `limit` (fail). |
+| `taxmode` | String | Behavior when the simulation time falls outside coverage: `cycle` (default, clamp to the closest covered year), `extend` (hold the nearest end), or `limit` (fail). |
 | `tintalgo` | String | Temporal interpolation: `linear` or `nearest`. Default: `nearest`. Ignored by the `stepwise` cadence. |
 | `time_label` | String | (Optional) Where each time coordinate sits in the interval its record describes: `auto` (default), `start`, `center`, or `end`. Applies to decoded time axes. See [Time Labels](#time-labels-time_label). |
 | `mapalgo` | String | Spatial regridding: `consd` (default), `bilinear`, `bicubic`, `nn`/`nearest`, or `passthrough`. First-order conservative methods normalize every weight by the destination cell area (`consd` semantics), so for a regional source domain with partially filled destination cells the global integral is preserved. `consf` (source-area normalization) and `redist` (decomposition redistribution) are not implemented and are rejected during method resolution. `passthrough` requires identical dimensions and ordered source/target coordinates, then copies without AXIS regridding. Sample methods use center coordinates; bilinear and bicubic require structured source stencils. Conservative methods require usable cell boundaries with compatible declared geometry models. For `kind: point`, the default and only permitted value is `passthrough`; point ingestion remains in development. |
@@ -959,6 +959,45 @@ Any other value is a configuration error.
 > **Changed behavior:** omitting `cadence` used to mean step-index cycling. It now
 > means `series` (time-aware record selection), which is almost always what is
 > wanted. Set `cadence: stepwise` to opt back in to the old index-walking behavior.
+
+#### Date tokens in file names
+
+Set a stream's `file` to one path pattern for an inventory split by date. This
+works in both the standalone driver and coupled NUOPC runs. CECE fills
+`%y4`, `%m2`, `%d2`, `%h2`, and `%n2` with the zero-padded simulation year,
+month, day, hour, and minute, respectively. The finest token defines the
+file period. For example:
+
+```yaml
+cece_data:
+  streams:
+    - name: "SO2"
+      file: "/data/qfed/qfed2.emis_so2.006.%y4%m2%d2.nc4"
+      tintalgo: "linear"
+```
+
+For series records with a readable CF time axis, the stream behaves as if the
+existing files were concatenated into one: CECE opens the adjacent period's
+file when needed to bracket the simulation time. This includes `start` and
+`end` labels, where a file's last (or first) record is centered halfway to the
+next (or previous) file's stamp. Files with a single such record may therefore
+need both neighbors open at once. The files must share the same source grid,
+and their time axes must have compatible calendars and non-overlapping,
+ascending records. `tintalgo`, `taxmode` (default `cycle`), and `time_label`
+mean the same as for a fixed file name, so replacing a fixed file name with a
+pattern that expands to it gives the same results. This holds for `nearest`
+too, whose nearest record can lie in the adjacent file.
+
+The file for the simulation period must exist; CECE does not search for
+substitute dates. If a needed adjacent file is missing, CECE warns once and
+brackets the files that exist; when the time falls outside them, the current
+file is used alone under the stream's `taxmode`, exactly as if that file had
+been named directly. Under `taxmode: limit` a time outside the existing files
+then fails, naming the missing file. Here a file holding a single record
+covers only that record's instant, whereas a fixed single-record file always
+resolves to its record. Nonzero
+`yearFirst`/`yearLast`/`yearAlign`, lists of patterns, and globs are not
+supported for date-templated streams.
 
 #### Local-weekday weekly profiles (`use_local_time`)
 

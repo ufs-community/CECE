@@ -7,7 +7,9 @@
 
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 
+#include "cece/cece_date_tokens.hpp"
 #include "cece/cece_logger.hpp"
 
 namespace fs = std::filesystem;
@@ -182,6 +184,33 @@ void ConfigValidator::ValidateDataStreams(const conf::Value& config, ValidationR
         if (!std::filesystem::exists(data_root)) {
             result.errors.push_back({"cece_data.data_root", "Data root directory not found: " + data_root,
                                      "Verify the data root path is correct and the directory exists"});
+        }
+    }
+
+    const auto streams = cece_data["streams"];
+    if (!streams || streams.kind() != conf::Node_Kind::Sequence) return;
+    for (std::size_t i = 0; i < streams.size(); ++i) {
+        const auto stream = streams[i];
+        if (stream.kind() != conf::Node_Kind::Map || stream["source"].string_or("") == "earthaccess") continue;
+        const auto file = stream["file"];
+        if (!file) continue;
+        const std::string field = "cece_data.streams[" + std::to_string(i) + "].file";
+        const bool is_list = file.kind() == conf::Node_Kind::Sequence;
+        const auto validate_path = [&](const conf::Value& entry, const std::string& location) {
+            if (entry.kind() != conf::Node_Kind::Scalar) return;
+            const std::string path = entry.as_string();
+            if (path.find('%') == std::string::npos) return;
+            try {
+                validate_stream_file_pattern(path, stream["yearFirst"].int_or(0), stream["yearLast"].int_or(0), stream["yearAlign"].int_or(0),
+                                             location, is_list);
+            } catch (const std::invalid_argument& error) {
+                result.errors.push_back({location, error.what(), "Correct the file pattern or the date-templated stream options"});
+            }
+        };
+        if (is_list) {
+            for (std::size_t j = 0; j < file.size(); ++j) validate_path(file[j], field + "[" + std::to_string(j) + "]");
+        } else {
+            validate_path(file, field);
         }
     }
 }

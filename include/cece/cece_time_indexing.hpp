@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -130,6 +131,38 @@ RecordBracket bracket_from_dataset(amio_dataset_handle dataset, const std::strin
                                    const std::string& tintalgo, int yearAlign = 0, const std::string& taxmode = "",
                                    const std::string& units_override = "", const std::string& calendar_override = "",
                                    const std::string& time_label = "auto", const std::string& context = "");
+
+/// One file's time coordinate as stored, with the CF metadata needed to decode it.
+struct TimeAxis {
+    std::vector<double> values;
+    std::vector<double> bounds;  ///< 2 per record, or empty when the file has none
+    std::string units;
+    std::string calendar;
+    std::string var;  ///< variable the values were read from
+    bool valid = false;
+};
+
+/// Read the time coordinate of @p dataset, keeping its first @p file_nt values.
+/// Config overrides take precedence over the file's units/calendar attributes.
+TimeAxis read_time_axis(amio_dataset_handle dataset, const std::string& time_var, int file_nt, const std::string& units_override = "",
+                        const std::string& calendar_override = "");
+
+/// Report once per @p context when time_label "auto" cannot be confirmed for @p axis.
+void warn_auto_time_label_once(const TimeAxis& axis, const std::string& time_label, const std::string& context);
+
+/// Re-express @p axis (values and bounds) in @p units, keeping its calendar, so
+/// axes read from different files can be concatenated. False when either units
+/// string is not decodable.
+bool rebase_time_axis(TimeAxis& axis, const std::string& units);
+
+/// Where the simulation time falls on a decoded axis after time_label is
+/// applied: -1 before the first record, +1 after the last, 0 within (a single
+/// record covers only its own instant). Also -1/+1 when the time lies between
+/// the two end records and the end record's center was mirrored from the
+/// spacing inside the axis (start/end labels), because the neighboring
+/// file's stamp fixes that center. std::nullopt when the axis is not decodable.
+std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
+                                  const std::string& time_label = "auto", const std::vector<double>& bounds = {});
 
 }  // namespace detail
 }  // namespace cece

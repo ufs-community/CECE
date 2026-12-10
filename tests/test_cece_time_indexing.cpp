@@ -1897,4 +1897,100 @@ TEST(CeceStreamConfigValidation, LocalTimeRequiresWeeklyNearest) {
     EXPECT_THROW(validate_stream_local_time("weekly", "linear", ""), std::invalid_argument);
 }
 
+TEST(CeceMergedAxis, RebaseExpressesAnotherFilesAxisInCommonUnits) {
+    using namespace cece::detail;
+    TimeAxis day2;
+    day2.values = {0.0, 1.0, 23.0};
+    day2.bounds = {0.0, 1.0, 1.0, 2.0, 23.0, 24.0};
+    day2.units = "hours since 2019-03-22 00:00:00";
+    day2.valid = true;
+    ASSERT_TRUE(rebase_time_axis(day2, "hours since 2019-03-21 00:00:00"));
+    EXPECT_EQ(day2.values, (std::vector<double>{24.0, 25.0, 47.0}));
+    EXPECT_EQ(day2.bounds, (std::vector<double>{24.0, 25.0, 25.0, 26.0, 47.0, 48.0}));
+
+    TimeAxis in_days;
+    in_days.values = {1.5};
+    in_days.units = "days since 2019-03-21";
+    ASSERT_TRUE(rebase_time_axis(in_days, "hours since 2019-03-21 00:00:00"));
+    EXPECT_EQ(in_days.values, (std::vector<double>{36.0}));
+
+    TimeAxis undecodable;
+    undecodable.values = {0.0};
+    undecodable.units = "months since 2019-01-01";
+    EXPECT_FALSE(rebase_time_axis(undecodable, "hours since 2019-03-21 00:00:00"));
+}
+
+TEST(CeceMergedAxis, RebaseHandlesReferencesMoreThan292YearsApart) {
+    using namespace cece::detail;
+    // Both dates are representable, but they are further apart than int64
+    // nanoseconds can span.
+    TimeAxis day2;
+    day2.values = {0.0, 12.0};
+    day2.units = "hours since 2043-01-02 00:00:00";
+    day2.calendar = "gregorian";
+    ASSERT_TRUE(rebase_time_axis(day2, "days since 1750-01-01"));
+    EXPECT_EQ(day2.values, (std::vector<double>{107017.0, 107017.5}));
+
+    const std::vector<double> merged = {107016.0, 107016.5, 107017.0, 107017.5};
+    const RecordBracket bracket =
+        bracket_from_coords(merged, "days since 1750-01-01", "gregorian", parse_sim_datetime("2043-01-02T03:00:00"), "linear", 0, "limit");
+    ASSERT_TRUE(bracket.valid);
+    EXPECT_EQ(bracket.i0, 2);
+    EXPECT_EQ(bracket.i1, 3);
+    EXPECT_DOUBLE_EQ(bracket.weight, 0.25);
+}
+
+TEST(CeceMergedAxis, LocateReportsTheSideOutsideTheRecords) {
+    using namespace cece::detail;
+    const std::string units = "hours since 2019-03-21 00:00:00";
+    std::vector<double> hourly(24);
+    for (int k = 0; k < 24; ++k) hourly[k] = k;
+    EXPECT_EQ(locate_in_axis(hourly, units, "", parse_sim_datetime("2019-03-21T05:30:00")), 0);
+    EXPECT_EQ(locate_in_axis(hourly, units, "", parse_sim_datetime("2019-03-21T23:30:00")), 1);
+    EXPECT_EQ(locate_in_axis(hourly, units, "", parse_sim_datetime("2019-03-20T23:30:00")), -1);
+    EXPECT_FALSE(locate_in_axis(hourly, "months since 2019-01-01", "", parse_sim_datetime("2019-03-21T05:00:00")).has_value());
+
+    // A single record covers only its own instant, so a day-centered daily
+    // record at 06Z needs the previous day's file.
+    EXPECT_EQ(locate_in_axis({12.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00")), -1);
+    // Start-labeled daily records are centered at midday.
+    EXPECT_EQ(locate_in_axis({0.0, 24.0, 48.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 0);
+    EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00"), "start"), -1);
+    // The last start-labeled record's center depends on the next file's first
+    // stamp, so a time past the second-last center needs that file; likewise
+    // the first end-labeled record and the previous file.
+    EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-22T06:00:00"), "start"), 1);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T00:45:00"), "start"), 0);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T01:45:00"), "start"), 1);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T00:15:00"), "end"), -1);
+    EXPECT_EQ(locate_in_axis({0.0, 1.0, 2.0}, units, "", parse_sim_datetime("2019-03-21T01:15:00"), "end"), 0);
+}
+
+TEST(CeceMergedAxis, MergedDailyFilesBracketLikeOneConcatenatedFile) {
+    using namespace cece::detail;
+    // Two daily files of hourly records, each referenced to its own midnight.
+    TimeAxis day1, day2;
+    for (int k = 0; k < 24; ++k) {
+        day1.values.push_back(k);
+        day2.values.push_back(k);
+    }
+    day1.units = "hours since 2019-03-21 00:00:00";
+    day2.units = "hours since 2019-03-22 00:00:00";
+    ASSERT_TRUE(rebase_time_axis(day2, day1.units));
+    std::vector<double> merged = day1.values;
+    merged.insert(merged.end(), day2.values.begin(), day2.values.end());
+
+    std::vector<double> concatenated(48);
+    for (int k = 0; k < 48; ++k) concatenated[k] = k;
+    for (const char* when : {"2019-03-21T18:00:00", "2019-03-21T23:30:00", "2019-03-22T00:00:00", "2019-03-22T06:15:00"}) {
+        const SimDateTime dt = parse_sim_datetime(when);
+        const RecordBracket a = bracket_from_coords(merged, day1.units, "", dt, "linear", 0, "limit");
+        const RecordBracket b = bracket_from_coords(concatenated, day1.units, "", dt, "linear", 0, "limit");
+        ASSERT_TRUE(a.valid) << when;
+        EXPECT_EQ(a.i0, b.i0) << when;
+        EXPECT_EQ(a.i1, b.i1) << when;
+        EXPECT_EQ(a.weight, b.weight) << when;
+    }
+}
+
 }  // namespace cece

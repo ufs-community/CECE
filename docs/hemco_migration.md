@@ -82,6 +82,14 @@ cece_data:
       file: data/MACCity.nc
 ```
 
+For inventories with dates in the HEMCO file name, use a CECE stream `file`
+pattern such as `data/CEDS.%y4%m2%d2.nc`. Replace HEMCO's `$YYYY`, `$MM`,
+`$DD`, and `$HH` with `%y4`, `%m2`, `%d2`, and `%h2`, respectively. CECE
+also supports `%n2` for minutes.
+CECE substitutes the simulation date and does not search for an alternative
+inventory date. See [Date tokens in file names](configuration.md#date-tokens-in-file-names)
+for the missing-file policy.
+
 ### Operation Mapping
 
 | HEMCO | CECE |
