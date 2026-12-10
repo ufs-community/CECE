@@ -11,10 +11,11 @@ CREATE_SUBDIRS         = NO
 ALLOW_UNICODE_NAMES    = YES
 
 # Input files
-INPUT                  = include/cece src/
+INPUT                  = include/cece src/ docs/
 INPUT_ENCODING         = UTF-8
-FILE_PATTERNS          = *.hpp *.cpp *.h *.c
+FILE_PATTERNS          = *.hpp *.cpp *.h *.c *.md
 RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE = docs/index.md
 
 # Exclude patterns
 EXCLUDE_PATTERNS       = */test* */.git* */build/*
@@ -110,6 +111,7 @@ INCLUDE_FILE_PATTERNS  = *.h *.hpp
 PREDEFINED             = KOKKOS_LAMBDA=[] KOKKOS_FUNCTION= KOKKOS_INLINE_FUNCTION=inline
 EXPAND_AS_DEFINED      =
 SKIP_FUNCTION_MACROS   = YES
+BUILTIN_STL_SUPPORT    = YES
 
 # Source browsing
 SOURCE_BROWSER         = YES
