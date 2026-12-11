@@ -28,6 +28,8 @@
 #include "cece/cece_diagnostics.hpp"
 #include "cece/cece_logger.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 
 void CeceDiagnosticManager::ValidateName(const std::string& name) const {

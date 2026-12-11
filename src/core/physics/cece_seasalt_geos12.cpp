@@ -18,6 +18,7 @@
 
 #include <Kokkos_Core.hpp>
 #include <cmath>
+#include <filesystem>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -28,6 +29,8 @@
 #include "cece/cece_logger.hpp"
 #include "cece/cece_physics_factory.hpp"
 #include "cece/physics/cece_speciation_config.hpp"
+
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -133,8 +136,8 @@ void SeaSaltGeos12Scheme::Initialize(const conf::Value& config, CeceDiagnosticMa
     // Per-bin properties come from the shared MICM mechanism file; the map's
     // aerosol dataset selects which bins (and their emission scale) to emit,
     // using the same nested speciation format and loader as the gas schemes.
-    std::string mechanism_file = "data/speciation/spc_gocart.yaml";
-    std::string speciation_file = "data/speciation/map_gocart.yaml";
+    fs::path mechanism_file = "data/speciation/spc_gocart.yaml";
+    fs::path speciation_file = "data/speciation/map_gocart.yaml";
     std::string dataset = "SEASALT";
     if (config["mechanism_file"].is_defined()) mechanism_file = config["mechanism_file"].as_string();
     if (config["speciation_file"].is_defined()) speciation_file = config["speciation_file"].as_string();
@@ -205,8 +208,8 @@ void SeaSaltGeos12Scheme::Initialize(const conf::Value& config, CeceDiagnosticMa
         export_fields += " seasalt_mass_" + name + " seasalt_number_" + name;
     }
     export_fields += " seasalt_mass_total seasalt_number_total";
-    CECE_LOG_INFO("SeaSaltGeos12Scheme: Initialized " + std::to_string(num_species_) + " bins from '" + mechanism_file + "' + '" + speciation_file +
-                  "' (dataset " + dataset + "), weibull_flag=" + (weibull_flag_ ? "true" : "false") +
+    CECE_LOG_INFO("SeaSaltGeos12Scheme: Initialized " + std::to_string(num_species_) + " bins from '" + mechanism_file.string() + "' + '" +
+                  speciation_file.string() + "' (dataset " + dataset + "), weibull_flag=" + (weibull_flag_ ? "true" : "false") +
                   ", scale_factor=" + std::to_string(scale_factor_) + ". Export fields:" + export_fields);
 }
 

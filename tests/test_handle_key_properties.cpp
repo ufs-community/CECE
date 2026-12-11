@@ -50,6 +50,8 @@
 #include "cece/cece_driver_facade.hpp"
 #include "stream_config_generator.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 
 // ============================================================================
@@ -159,7 +161,7 @@ RC_GTEST_PROP(HandleKeyProperty, Property4_KeyEqualImpliesManifestEqual, ()) {
 
     // Keep the concatenation unambiguous: the reserved "|" separator must not
     // appear inside the string-valued key fields.
-    RC_PRE(a.input_file_path.find('|') == std::string::npos);
+    RC_PRE(a.input_file_path.native().find('|') == std::string::npos);
     RC_PRE(a.data_model.find('|') == std::string::npos);
     RC_PRE(a.kind.find('|') == std::string::npos);
     RC_PRE(a.format.find('|') == std::string::npos);
@@ -197,11 +199,11 @@ RC_GTEST_PROP(HandleKeyProperty, Property4_ManifestDifferImpliesKeyDiffer, ()) {
     const StreamConfig a = *genStreamConfig();
     const StreamConfig b = *genStreamConfig();
 
-    RC_PRE(a.input_file_path.find('|') == std::string::npos);
+    RC_PRE(a.input_file_path.native().find('|') == std::string::npos);
     RC_PRE(a.data_model.find('|') == std::string::npos);
     RC_PRE(a.kind.find('|') == std::string::npos);
     RC_PRE(a.format.find('|') == std::string::npos);
-    RC_PRE(b.input_file_path.find('|') == std::string::npos);
+    RC_PRE(b.input_file_path.string().find('|') == std::string::npos);
     RC_PRE(b.data_model.find('|') == std::string::npos);
     RC_PRE(b.kind.find('|') == std::string::npos);
     RC_PRE(b.format.find('|') == std::string::npos);

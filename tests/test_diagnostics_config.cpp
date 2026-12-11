@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -35,9 +36,11 @@
 using cece::CeceConfig;
 using cece::ParseConfig;
 
+namespace fs = std::filesystem;
+
 namespace {
 
-void WriteConfigFile(const std::string& path, const std::string& content) {
+void WriteConfigFile(const fs::path& path, const std::string& content) {
     std::ofstream f(path);
     f << content;
     f.close();
@@ -79,7 +82,7 @@ class DiagnosticsConfigTest : public ::testing::Test {
         }
     }
 
-    std::string path_;
+    fs::path path_;
 };
 
 // Minimal config carrying only the keys under test; the rest is defaulted.
@@ -102,13 +105,13 @@ TEST_F(DiagnosticsConfigTest, AdvertiseFindsIntrinsicDiagnosticsWithoutYamlDecla
                     "output:\n  include_diagnostics: true\n");
     int count = 0;
     int rc = -1;
-    cece_nuopc_diagnostic_count(path_.c_str(), static_cast<int>(path_.size()), &count, &rc);
+    cece_nuopc_diagnostic_count(path_.c_str(), static_cast<int>(path_.string().size()), &count, &rc);
     ASSERT_EQ(rc, 0);
     ASSERT_EQ(count, 1);
 
     char name[64]{};
     int name_len = 0;
-    cece_nuopc_diagnostic_name(path_.c_str(), static_cast<int>(path_.size()), 0, name, sizeof(name), &name_len, &rc);
+    cece_nuopc_diagnostic_name(path_.c_str(), static_cast<int>(path_.string().size()), 0, name, sizeof(name), &name_len, &rc);
     ASSERT_EQ(rc, 0);
     EXPECT_STREQ(name, "native_example_diag");
 }
@@ -123,7 +126,7 @@ TEST_F(DiagnosticsConfigTest, AdvertiseRejectsInvalidConfigPath) {
 
 TEST_F(DiagnosticsConfigTest, Phase1RegistersDiagnosticsBeforeGridAllocation) {
     WriteConfigFile(path_, "physics_schemes:\n  - name: native_example\n");
-    cece_set_config_file_path(path_.c_str(), static_cast<int>(path_.size()));
+    cece_set_config_file_path(path_.c_str(), static_cast<int>(path_.string().size()));
 
     void* core = nullptr;
     int rc = -1;
