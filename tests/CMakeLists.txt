@@ -149,11 +149,11 @@ add_executable(ncvar_shape ${CMAKE_CURRENT_SOURCE_DIR}/helpers/ncvar_shape.c)
 target_link_libraries(ncvar_shape netCDF::netcdf)
 
 # --- Driver / configuration --------------------------------------------------
-cece_add_gtest(test_driver_configuration)
+cece_add_gtest(test_driver_configuration MAIN KOKKOS)
 # Diagnostics configuration surface: gated validation,
 # selection semantics, and cadence-key parsing. Framework-free parser tests,
 # same pattern as test_driver_configuration.
-cece_add_gtest(test_diagnostics_config)
+cece_add_gtest(test_diagnostics_config MPI_LAUNCHER)
 # NUOPC field-coupling config section (`nuopc:`) parsing and the path-based
 # C queries the Fortran cap uses during Advertise.
 cece_add_gtest(test_coupling_config PROPERTIES RESOURCE_LOCK cece_coupling_config_test_yaml)
@@ -167,6 +167,7 @@ cece_add_gtest(test_clock_operations_unit NO_CECE)
 cece_add_gtest(
   test_driver_integration_end_to_end
   NO_CECE
+  MPI_LAUNCHER
   PROPERTIES ENVIRONMENT "${CECE_TEST_MPI_ROOT_ENVIRONMENT}"
 )
 if(netCDF_FOUND)
