@@ -213,8 +213,8 @@ inline bool IsWriterManagedName(std::string_view name) {
  * @param coord_names The list of coordinates
  * @return A suitable value for the CF coordinates attribute
  */
-template <typename string_type, size_t N>
-static inline std::string cf_coordinates_attribute_from_list(const std::array<string_type, N>& coord_names) {
+template <typename StringType, std::size_t N>
+inline std::string CfCoordinatesAttributeFromList(const std::array<StringType, N>& coord_names) {
     std::string result = "";
     if (N > 0) {
         result = coord_names[0];
