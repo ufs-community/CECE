@@ -229,7 +229,7 @@ inline std::string CfCoordinatesAttributeFromList(const std::array<StringType, N
 /// Default CF coordinates attribute for data fields: the coordinate names
 /// joined in written-shape order. Structural, so every data field gets it
 /// unless the entry configures its own coordinates value.
-inline const std::string kDefaultCoordinates = cf_coordinates_attribute_from_list(kCoordinateNames);
+inline const std::string kDefaultCoordinates = CfCoordinatesAttributeFromList(kCoordinateNames);
 
 /**
  * @struct CeceOutputField
