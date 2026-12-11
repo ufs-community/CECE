@@ -7,13 +7,14 @@
 #define CECE_PERFORMANCE_DIAGNOSTICS_HPP
 
 #include <chrono>
-#include <iostream>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-constexpr long BYTES_PER_KILOBYTE = 1 << 10;
-constexpr long BYTES_PER_MEGABYTE = 1 << 20;
+#include "cece/cece_logger.hpp"
+
+constexpr long BYTES_PER_KILOBYTE = 1u << 10u;
+constexpr long BYTES_PER_MEGABYTE = 1u << 20u;
 
 constexpr double bytes_to_megabytes(long long num_bytes) {
     return static_cast<double>(num_bytes) / BYTES_PER_MEGABYTE;
