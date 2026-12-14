@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "conf/config.hpp"
@@ -15,11 +17,33 @@ SpeciationConfig SpeciationConfigLoader::Load(const fs::path& mechanism_path, co
     if (!std::filesystem::exists(mechanism_path)) throw std::runtime_error("Mechanism file not found: " + mechanism_path.native());
     if (!std::filesystem::exists(mapping_path)) throw std::runtime_error("Mapping file not found: " + mapping_path.native());
 
+    // The same mechanism/mapping pair is parsed by both DescribeScheme and
+    // Megan3Scheme::Initialize on every runtime creation (including every
+    // CCPP evaluate_scheme call). Cache validated configs keyed by path,
+    // dataset, size and modification time so on-disk edits still reload.
+    static std::mutex cache_mutex;
+    static std::unordered_map<std::string, SpeciationConfig> cache;
+    const auto stamp = [](const fs::path& path) {
+        return std::to_string(std::filesystem::file_size(path)) + "@" +
+               std::to_string(std::filesystem::last_write_time(path).time_since_epoch().count());
+    };
+    const std::string key =
+        mechanism_path.native() + "\n" + stamp(mechanism_path) + "\n" + mapping_path.native() + "\n" + stamp(mapping_path) + "\n" + dataset;
+    {
+        const std::lock_guard<std::mutex> lock(cache_mutex);
+        if (const auto it = cache.find(key); it != cache.end()) return it->second;
+    }
+
     conf::Config mechanism = conf::Config::from_file(mechanism_path);
     conf::Config mapping = conf::Config::from_file(mapping_path);
     SpeciationConfig config = ParseMechanism(mechanism.root());
     ParseMapping(mapping.root(), config, dataset);
     Validate(config);
+
+    {
+        const std::lock_guard<std::mutex> lock(cache_mutex);
+        cache.emplace(key, config);
+    }
     return config;
 }
 
