@@ -126,6 +126,39 @@ def test_source_refresh_validates_all_inputs_before_mutating_model():
         assert not model._inputs
 
 
+def test_missing_required_input_leaves_model_inputs_unchanged():
+    source = DatasetSource(
+        xr.Dataset(
+            {"mult": ("column", [2.0], {"units": "1"})},
+            coords={
+                "column": [0],
+                "longitude": ("column", [0.0]),
+                "latitude": ("column", [0.0]),
+            },
+        ),
+        variables=["mult"],
+        tolerance="2h",
+    )
+    with cece.Model(["native_example"], grid=cece.Grid.point(0, 0)) as model:
+        model.add_source(source, mapping={"mult": "multiplier_input"})
+        with pytest.raises(
+            ValueError, match=r"Missing required inputs: \['base_anthropogenic_nox'\]"
+        ):
+            model.step(time="2020-01-01T05:00:00Z", dt=3600)
+        assert not model._inputs
+
+
+def test_source_destination_scheme_output_is_named_in_error():
+    source = DatasetSource(dataset(), variables=["base"], tolerance="2h")
+    with cece.Model(
+        ["bdsnp", "megan3"],
+        grid=cece.Grid.point(0, 0),
+        options={"bdsnp": {"soil_no_method": "yl95"}},
+    ) as model:
+        with pytest.raises(ValueError, match="soil_nox_emissions"):
+            model.add_source(source, mapping={"base": "soil_nox_emissions"})
+
+
 def test_missing_monetio_dependency_is_actionable(monkeypatch):
     monkeypatch.setitem(sys.modules, "monetio", None)
     source = MonetioSource("gfs", variables=["base"], tolerance="1h")

@@ -118,12 +118,15 @@ class Model:
         )
         self._specs = {}
         self._outputs = {}
+        self._required = set()
         for descriptor in self._runtime.descriptors:
             for spec in descriptor.fields:
                 if spec.output:
                     self._outputs[spec.name] = spec
                 else:
                     self._specs[spec.name] = spec
+                    if spec.required:
+                        self._required.add(spec.name)
         self._inputs = {}
         self._input_units = {}
         self._closed = False
@@ -158,7 +161,7 @@ class Model:
         return {
             name: {"units": spec.units, "axis": spec.axis, "extent": spec.extent}
             for name, spec in self._specs.items()
-            if spec.required and name not in self._outputs
+            if name in self._required and name not in self._outputs
         }
 
     def _prepare(self, data, mapping=None):
@@ -278,8 +281,9 @@ class Model:
         if conflict:
             raise ValueError(f"Fields already have explicit inputs: {sorted(conflict)}")
         unknown = set(mapping.values()) - self._specs.keys()
-        if unknown or set(mapping.values()) & self._outputs.keys():
-            raise ValueError(f"Invalid source destination fields: {sorted(unknown)}")
+        invalid = unknown | (set(mapping.values()) & self._outputs.keys())
+        if invalid:
+            raise ValueError(f"Invalid source destination fields: {sorted(invalid)}")
         source.open()
         self._sources.append((source, dict(mapping), dict(selection or {})))
 
@@ -320,11 +324,14 @@ class Model:
                 if name not in data:
                     raise ValueError(f"Source is missing variable: {name}")
                 updates[target] = data[name]
-        if updates:
-            self._apply_inputs(self._prepare(updates), updates)
-        missing = set(self.required_inputs()) - self._inputs.keys()
+        prepared_updates = self._prepare(updates) if updates else {}
+        missing = set(self.required_inputs()) - (
+            self._inputs.keys() | prepared_updates.keys()
+        )
         if missing:
             raise ValueError(f"Missing required inputs: {sorted(missing)}")
+        if updates:
+            self._apply_inputs(prepared_updates, updates)
         _validated_call(self._runtime.step, start, duration)
         values = {}
         for name, spec in self._outputs.items():
@@ -442,6 +449,7 @@ class Model:
                         if error is None:
                             error = exc
             finally:
+                self._sources.clear()
                 self._runtime.close()
                 self._closed = True
             if error is not None:
