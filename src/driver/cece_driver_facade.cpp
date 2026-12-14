@@ -55,13 +55,13 @@ std::string coordinate_revision(const std::vector<double>& longitude, const std:
     return std::to_string(hasher.value());
 }
 
-std::string file_revision(const std::string& path) {
+std::string file_revision(const fs::path& path) {
     if (path.empty() || path == "none" || path == "NONE") return "none";
     std::error_code size_error, time_error;
     const auto size = fs::file_size(path, size_error);
     const auto modified = fs::last_write_time(path, time_error);
-    if (size_error || time_error) return path + "|unavailable";
-    return path + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(modified.time_since_epoch().count()));
+    if (size_error || time_error) return path.string() + "|unavailable";
+    return path.string() + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(modified.time_since_epoch().count()));
 }
 
 // Reimplemented on halo::allreduce<int> (Decision C): the size>1 branch reduces
@@ -169,7 +169,7 @@ bool CeceDriverOrchestrator::CallCollectiveIntMatches(MPI_Comm comm, int local_v
     return collective_int_matches(&wrapper, comm, local_value, name, failure_detail);
 }
 
-StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const conf::Value& stream, const std::string& model_name, const std::string& file_name,
+StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const conf::Value& stream, const std::string& model_name, const fs::path& file_name,
                                                        int amio_worker_threads, int amio_staging_buffer_count, int amio_staging_buffer_capacity_bytes,
                                                        int amio_prefetch_depth) {
     // Resolve one stream variable's YAML node into a StreamConfig. Field
@@ -213,8 +213,42 @@ StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const conf::Value& stream
         }
     }
     cfg.input_var_name = file_name;
-    if (stream["mapalgo"]) {
-        cfg.mapalgo = cece::to_lower(stream["mapalgo"].as_string());
+    if (stream["kind"]) {
+        cfg.kind = cece::to_lower(stream["kind"].as_string());
+    } else {
+        cfg.kind = cece::to_lower(cfg.kind);
+    }
+    if (cfg.kind != "grid" && cfg.kind != "point") {
+        throw std::invalid_argument("cece_data stream '" + stream["name"].string_or("") + "': invalid kind '" + cfg.kind +
+                                    "'. Must be 'grid' or 'point'.");
+    }
+
+    if (stream["format"]) {
+        cfg.format = cece::to_lower(stream["format"].as_string());
+    }
+
+    if (cfg.kind == "point") {
+        if (cfg.format != "point_nc" && cfg.format != "volcano_rc") {
+            throw std::invalid_argument("cece_data stream '" + stream["name"].string_or("") +
+                                        "': point stream requires format 'point_nc' or 'volcano_rc'.");
+        }
+        if (stream["mapalgo"] && cece::to_lower(stream["mapalgo"].as_string()) != "passthrough") {
+            throw std::invalid_argument("cece_data.streams: mapalgo must be passthrough on point streams.");
+        }
+        if (stream["meshfile"] && (stream["meshfile"].kind() != conf::Node_Kind::Scalar || !stream["meshfile"].as_string().empty())) {
+            throw std::invalid_argument("cece_data.streams: meshfile must be empty on point streams.");
+        }
+        if (stream["use_local_time"] && stream["use_local_time"].as_bool()) {
+            throw std::invalid_argument("cece_data.streams: use_local_time is not supported on point streams.");
+        }
+        cfg.mapalgo = "passthrough";
+    } else {
+        if (!cfg.format.empty()) {
+            throw std::invalid_argument("cece_data stream '" + stream["name"].string_or("") + "': format is not permitted on grid streams.");
+        }
+        if (stream["mapalgo"]) {
+            cfg.mapalgo = cece::to_lower(stream["mapalgo"].as_string());
+        }
     }
     if (stream["cadence"]) {
         cfg.cadence = stream["cadence"].as_string();
@@ -248,11 +282,11 @@ StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const conf::Value& stream
     }
     // Validate the cadence and warn on knobs that the chosen cadence ignores.
     validate_stream_temporal_config(cfg.cadence, cfg.taxmode, cfg.tintalgo, cfg.yearFirst, cfg.yearLast, cfg.yearAlign,
-                                    " (stream file '" + cfg.input_file_path + "')", cfg.time_label);
+                                    " (stream file '" + cfg.input_file_path.string() + "')", cfg.time_label);
     if (stream["use_local_time"]) {
         cfg.use_local_time = stream["use_local_time"].as_bool();
         if (cfg.use_local_time) {
-            validate_stream_local_time(cfg.cadence, cfg.tintalgo, " (stream file '" + cfg.input_file_path + "')");
+            validate_stream_local_time(cfg.cadence, cfg.tintalgo, " (stream file '" + cfg.input_file_path.string() + "')");
         }
     }
     if (stream["data_model"]) {
@@ -289,8 +323,8 @@ void CeceDriverOrchestrator::ResolveStreamConfigs() {
     ResolveStreamConfigsFromFile(config_file_, stream_configs_, gridspec_file_);
 }
 
-void CeceDriverOrchestrator::ResolveStreamConfigsFromFile(const std::string& config_file, std::unordered_map<std::string, StreamConfig>& out_configs,
-                                                          std::string& out_gridspec_file) {
+void CeceDriverOrchestrator::ResolveStreamConfigsFromFile(const fs::path& config_file, std::unordered_map<std::string, StreamConfig>& out_configs,
+                                                          fs::path& out_gridspec_file) {
     // Parse config_file exactly once. On a YAML error keep the orchestrator
     // robust (out_gridspec_file = "", out_configs left empty) so the existing
     // collective gates in AdvanceTime surface any downstream problem, matching
@@ -427,6 +461,8 @@ std::string CeceDriverOrchestrator::BuildManifestContent(const StreamConfig& cfg
     m_content << "backend: netcdf4\n"
               << "path: " << cfg.input_file_path << "\n"
               << "data_model: " << data_model << "\n"
+              << "stream_kind: " << cfg.kind << "\n"
+              << "stream_format: " << cfg.format << "\n"
               << "staging_pool:\n"
               << "  buffer_count: " << cfg.amio_staging_buffer_count << "\n"
               << "  buffer_capacity_bytes: " << cfg.amio_staging_buffer_capacity_bytes << "\n"
@@ -446,7 +482,7 @@ std::string CeceDriverOrchestrator::StreamKey(const StreamConfig& cfg) {
     // but requesting a different mapalgo get distinct StreamKeys
     // and therefore distinct plans, while everything else is shared at
     // the coarser HandleKey level (Req 11.5).
-    return HandleKey(cfg) + "|" + cfg.mapalgo + "|" + cfg.input_gridspec_file + "|" + cfg.source_geometry.longitude_variable + "|" +
+    return HandleKey(cfg) + "|" + cfg.mapalgo + "|" + cfg.input_gridspec_file.string() + "|" + cfg.source_geometry.longitude_variable + "|" +
            cfg.source_geometry.latitude_variable + "|" + std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));
 }
 
@@ -464,8 +500,8 @@ std::string CeceDriverOrchestrator::GeometryPlanKey(const StreamConfig& cfg) con
     }
 
     const std::string source_file_signature = file_revision(cfg.input_file_path);
-    const std::string geometry_cache_key = HandleKey(cfg) + "|" + cfg.input_gridspec_file + "|" + cfg.source_geometry.longitude_variable + "|" +
-                                           cfg.source_geometry.latitude_variable + "|" +
+    const std::string geometry_cache_key = HandleKey(cfg) + "|" + cfg.input_gridspec_file.string() + "|" + cfg.source_geometry.longitude_variable +
+                                           "|" + cfg.source_geometry.latitude_variable + "|" +
                                            std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));
     std::string source_revision = source_file_signature;
     const auto geometry_revision = source_geometry_revisions_.find(geometry_cache_key);
@@ -516,8 +552,8 @@ std::string CeceDriverOrchestrator::HandleKey(const StreamConfig& cfg) {
     // cannot appear in NetCDF file paths, so the concatenation is unambiguous
     // (Req 11.1). Variables reading the same file/manifest share one open AMIO
     // handle set and one file record count even when mapalgo differs.
-    return cfg.input_file_path + "|" + cfg.data_model + "|" + std::to_string(cfg.amio_worker_threads) + "|" +
-           std::to_string(cfg.amio_staging_buffer_count) + "|" + std::to_string(cfg.amio_staging_buffer_capacity_bytes) + "|" +
+    return cfg.input_file_path.string() + "|" + cfg.data_model + "|" + cfg.kind + "|" + cfg.format + "|" + std::to_string(cfg.amio_worker_threads) +
+           "|" + std::to_string(cfg.amio_staging_buffer_count) + "|" + std::to_string(cfg.amio_staging_buffer_capacity_bytes) + "|" +
            std::to_string(cfg.amio_prefetch_depth);
 }
 
@@ -620,7 +656,7 @@ AmioHandleSet* CeceDriverOrchestrator::GetOrOpenHandleSet(const std::string& han
         } else {
             amio_rc = amio_open_dataset_from_string(read_core, manifest_content.c_str(), "yaml", AMIO_MODE_READ, &read_dataset);
             if (amio_rc != AMIO_OK) {
-                failure_detail = std::string("amio_open_dataset_from_string failed for '") + cfg.input_file_path +
+                failure_detail = std::string("amio_open_dataset_from_string failed for '") + cfg.input_file_path.string() +
                                  "': rc=" + std::to_string(amio_rc) + " (" + amio_strerror(amio_rc) + ")";
             }
         }
@@ -635,7 +671,8 @@ AmioHandleSet* CeceDriverOrchestrator::GetOrOpenHandleSet(const std::string& han
             // Emit the same auto-fallback INFO log the legacy code emitted when
             // a non-explicit stream fell back to a non-"enhanced" model.
             if (!cfg.data_model_explicit && candidate_model != "enhanced") {
-                CECE_LOG_INFO("[DRIVER] AMIO read manifest auto-fell back to data_model='" + candidate_model + "' for " + cfg.input_file_path);
+                CECE_LOG_INFO("[DRIVER] AMIO read manifest auto-fell back to data_model='" + candidate_model + "' for " +
+                              cfg.input_file_path.string());
             }
 
             failure_detail.clear();
@@ -664,11 +701,11 @@ AmioHandleSet* CeceDriverOrchestrator::GetOrOpenHandleSet(const std::string& han
     }
 
     // All candidates failed: leave failure_detail set, cache nothing.
-    CECE_LOG_DEBUG("[DRIVER] amio open failed for " + cfg.input_file_path + " after trying all candidate data models");
+    CECE_LOG_DEBUG("[DRIVER] amio open failed for " + cfg.input_file_path.string() + " after trying all candidate data models");
     return nullptr;
 }
 
-CeceDriverOrchestrator::CeceDriverOrchestrator(const std::string& config_file, int nx, int ny, int nz, const double* lon_coords, int lon_len,
+CeceDriverOrchestrator::CeceDriverOrchestrator(const fs::path& config_file, int nx, int ny, int nz, const double* lon_coords, int lon_len,
                                                const double* lat_coords, int lat_len, MPI_Comm comm_c)
     : config_file_(config_file),
       nx_(nx),
@@ -1269,9 +1306,15 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
         const bool has_stream_config = cfg_it != stream_configs_.end();
         const StreamConfig cfg = has_stream_config ? cfg_it->second : StreamConfig{};
 
-        std::string input_file_path = cfg.input_file_path;
+        // Short-circuit point streams here because they do not use AMIO-described grids
+        if (cfg.kind == "point") {
+            CECE_LOG_ERROR("[DRIVER FATAL] Stream kind 'point' is not implemented yet and is being ignored for variable '" + var_name + "'.");
+            continue;
+        }
+
+        fs::path input_file_path = cfg.input_file_path;
         std::string input_var_name = cfg.input_var_name;
-        const std::string& input_gridspec_file = cfg.input_gridspec_file;
+        const fs::path& input_gridspec_file = cfg.input_gridspec_file;
         const std::string& mapalgo = cfg.mapalgo;
         const std::string& cadence = cfg.cadence;
         const std::string& tintalgo = cfg.tintalgo;
@@ -1314,11 +1357,11 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
         std::error_code fs_ec;
         const bool local_file_ready = fs::exists(input_file_path, fs_ec);
         if (!local_file_ready) {
-            CECE_LOG_ERROR("[DRIVER FATAL] File '" + input_file_path +
+            CECE_LOG_ERROR("[DRIVER FATAL] File '" + input_file_path.string() +
                            "' does not exist or is unreadable on this node! (System error: " + fs_ec.message() + ")");
             failure_detail = "input file does not exist or is unreadable: " + fs_ec.message();
         } else {
-            CECE_LOG_DEBUG("[DRIVER] Input file '" + input_file_path + "' successfully verified on local filesystem.");
+            CECE_LOG_DEBUG("[DRIVER] Input file '" + input_file_path.string() + "' successfully verified on local filesystem.");
         }
         if (!collective_all_ready(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, local_file_ready, "input-file readiness for '" + var_name + "'",
                                   failure_detail))
@@ -1338,7 +1381,7 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                                                           "AMIO dataset open for '" + var_name + "'", failure_detail);
 
         if (!amio_open_ready) {
-            CECE_LOG_DEBUG("[DRIVER] amio open failed for " + input_file_path + ": " + failure_detail);
+            CECE_LOG_DEBUG("[DRIVER] amio open failed for " + input_file_path.string() + ": " + failure_detail);
         } else {
             failure_detail.clear();
             // Use the retained dataset handle for record discovery, plan
@@ -1395,7 +1438,7 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                     // step instead:
                     // file_nt = 0 makes the collective readiness gate below
                     // report a detailed error for this variable.
-                    CECE_LOG_WARNING("[DRIVER] amio_describe failed for '" + input_var_name + "' in '" + cfg.input_file_path +
+                    CECE_LOG_WARNING("[DRIVER] amio_describe failed for '" + input_var_name + "' in '" + cfg.input_file_path.string() +
                                      "' (rc=" + std::to_string(static_cast<int>(desc_rc)) + "); no record-count fallback is attempted.");
                     file_nt = 0;
                 }
@@ -1437,8 +1480,8 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                                                               "regrid-plan readiness for '" + var_name + "'", failure_detail);
             if (all_plans_ready && candidate_plan.has_value()) {
                 const std::string source_file_signature = file_revision(cfg.input_file_path);
-                const std::string geometry_cache_key = handle_key + "|" + cfg.input_gridspec_file + "|" + cfg.source_geometry.longitude_variable +
-                                                       "|" + cfg.source_geometry.latitude_variable + "|" +
+                const std::string geometry_cache_key = handle_key + "|" + cfg.input_gridspec_file.string() + "|" +
+                                                       cfg.source_geometry.longitude_variable + "|" + cfg.source_geometry.latitude_variable + "|" +
                                                        std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));
                 source_geometry_revisions_.insert_or_assign(geometry_cache_key,
                                                             SourceGeometryRevision{source_file_signature, candidate_plan->source_geometry_revision});
@@ -1487,7 +1530,7 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                 } else {  // Series
                     if (file_nt > 1) {
                         bracket = bracket_from_dataset(read_dataset, time_var, sim_dt, file_nt, tintalgo, yearAlign, taxmode, time_units, calendar,
-                                                       cfg.time_label, "field '" + var_name + "' (file '" + input_file_path + "')");
+                                                       cfg.time_label, "field '" + var_name + "' (file '" + input_file_path.string() + "')");
                     }
                     if (bracket.valid) {
                         bracket_note = "decoded axis";
@@ -1522,14 +1565,14 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                     if (!sim_dt.valid) {
                         // The simulation-time input is malformed, so the data axis cannot fix it.
                         LogFatal("[DRIVER FATAL] Unparseable simulation time '" + time_iso8601 + "' for field '" + var_name +
-                                 "'; the simulation-time input, not the time axis of '" + input_file_path + "', is invalid.");
+                                 "'; the simulation-time input, not the time axis of '" + input_file_path.string() + "', is invalid.");
                     } else if (bracket.out_of_range) {
-                        LogFatal("[DRIVER FATAL] Simulation time " + time_iso8601 + " is outside the coverage of '" + input_file_path +
+                        LogFatal("[DRIVER FATAL] Simulation time " + time_iso8601 + " is outside the coverage of '" + input_file_path.string() +
                                  "' for field '" + var_name + "' (cadence='" + cadence_note +
                                  "', taxmode='limit'). Use taxmode 'extend' to hold the nearest end or 'cycle' to clamp to the closest "
                                  "available year.");
                     } else {
-                        LogFatal("[DRIVER FATAL] Could not resolve a time record for field '" + var_name + "' in '" + input_file_path +
+                        LogFatal("[DRIVER FATAL] Could not resolve a time record for field '" + var_name + "' in '" + input_file_path.string() +
                                  "' (cadence='" + cadence_note +
                                  "'): the time axis is not usable (missing/non-fixed units, records out of ascending order, or a degenerate span) "
                                  "and there is no cadence granularity to fall back on. "
@@ -1624,16 +1667,16 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                     // Diagnostic: report which time slice(s) are being read and via which path.
                     if (local_weekly) {
                         CECE_LOG_INFO("[DRIVER] Composing local-weekday weekly records around UTC record " + std::to_string(bracket.i0 + 1) + "/" +
-                                      std::to_string(file_nt) + " from '" + input_file_path + "' for field '" + var_name + "' (time=" + time_iso8601 +
-                                      ")");
+                                      std::to_string(file_nt) + " from '" + input_file_path.string() + "' for field '" + var_name +
+                                      "' (time=" + time_iso8601 + ")");
                     } else if (bracket.i0 == bracket.i1 || bracket.weight == 0.0) {
                         CECE_LOG_INFO("[DRIVER] Reading time slice " + std::to_string(bracket.i0 + 1) + "/" + std::to_string(file_nt) + " from '" +
-                                      input_file_path + "' for field '" + var_name + "' (" + bracket_note + ", time=" + time_iso8601 + ")");
+                                      input_file_path.string() + "' for field '" + var_name + "' (" + bracket_note + ", time=" + time_iso8601 + ")");
                     } else {
                         CECE_LOG_INFO("[DRIVER] Interpolating time slices " + std::to_string(bracket.i0 + 1) + " & " +
                                       std::to_string(bracket.i1 + 1) + "/" + std::to_string(file_nt) + " (w=" + std::to_string(bracket.weight) +
-                                      ") from '" + input_file_path + "' for field '" + var_name + "' (" + bracket_note + ", tintalgo=" + tintalgo +
-                                      ", time=" + time_iso8601 + ")");
+                                      ") from '" + input_file_path.string() + "' for field '" + var_name + "' (" + bracket_note +
+                                      ", tintalgo=" + tintalgo + ", time=" + time_iso8601 + ")");
                     }
 
                     // CF packing for this variable, read once per step.
@@ -1947,11 +1990,11 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
         // Throw a fatal error on AMIO read failures
         if (!read_success) {
             std::string detail = failure_detail.empty() ? "AMIO open/read failed (no detail)" : failure_detail;
-            CECE_LOG_ERROR("[FATAL ERROR] AMIO read failed for field '" + var_name + "' in file '" + input_file_path + "'. Reason: " + detail +
-                           ". Idealized fallback is disabled!");
+            CECE_LOG_ERROR("[FATAL ERROR] AMIO read failed for field '" + var_name + "' in file '" + input_file_path.string() +
+                           "'. Reason: " + detail + ". Idealized fallback is disabled!");
             return false;
         } else {
-            CECE_LOG_INFO("[DRIVER] AMIO read succeeded for field '" + var_name + "' - loaded real data from " + input_file_path);
+            CECE_LOG_INFO("[DRIVER] AMIO read succeeded for field '" + var_name + "' - loaded real data from " + input_file_path.string());
         }
 
         const size_t expected_ingest_size = static_cast<size_t>(field_nlev) * nx_ * band_.ny_local;
@@ -2000,7 +2043,7 @@ void cece_driver_create(const char* yaml_path, int path_len, int nx, int ny, int
                         int lat_len, int mpi_comm_f, void** driver_ptr_out, int* rc) {
     if (rc) *rc = 0;
     try {
-        std::string path(yaml_path, path_len);
+        fs::path path = std::string(yaml_path, path_len);
 
         // 1. Pass custom parent communicator to AMIO
         amio_set_parent_communicator(static_cast<MPI_Fint>(mpi_comm_f));

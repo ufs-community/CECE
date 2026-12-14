@@ -23,11 +23,14 @@
 
 namespace fs = std::filesystem;
 using std::to_string;
+using namespace std::string_literals;
 
 inline std::string to_string(void* ptr) {
     std::intptr_t ptr_int = reinterpret_cast<std::intptr_t>(ptr);
     return std::to_string(ptr_int);
 }
+
+namespace fs = std::filesystem;
 
 extern "C" {
 
@@ -306,7 +309,7 @@ void cece_read_timing_config(const char* config_path, int path_len, char* start_
 
     try {
         // Convert C string to std::string
-        std::string yaml_path(config_path, path_len);
+        fs::path yaml_path = std::string(config_path, path_len);
 
         // Parse config file
         conf::Config cfg = conf::Config::from_file(yaml_path);
@@ -509,10 +512,10 @@ void cece_core_get_ingestor_streams_path(void* data_ptr, char* streams_path, int
     std::string config_content = internal_data->ingestor.SerializeStreamYaml(internal_data->config.cece_data);
 
     // Write to file (using .yaml extension for data stream configuration)
-    std::string filename = "cece_data_streams.yaml";
+    fs::path filename = "cece_data_streams.yaml";
     std::ofstream outfile(filename);
     if (!outfile.is_open()) {
-        CECE_LOG_ERROR("ERROR: Failed to open output file for data streams: "s + filename + "\n"s);
+        CECE_LOG_ERROR("ERROR: Failed to open output file for data streams: "s + filename.string() + "\n"s);
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -520,14 +523,15 @@ void cece_core_get_ingestor_streams_path(void* data_ptr, char* streams_path, int
     outfile.close();
 
     // Return filename
-    if (filename.length() >= 512) {  // Assuming 512 is buffer size from Fortran
+    ssize_t filename_strlen = filename.string().length();
+    if (filename_strlen >= 512) {  // Assuming 512 is buffer size from Fortran
         CECE_LOG_ERROR("ERROR: streams path too long\n");
         if (rc != nullptr) *rc = -1;
         return;
     }
 
     std::strncpy(streams_path, filename.c_str(), 512);
-    *path_len = filename.length();
+    *path_len = filename_strlen;
 
     if (rc != nullptr) {
         *rc = 0;
@@ -615,6 +619,65 @@ void cece_core_set_export_field(void* data_ptr, const char* name, int name_len, 
 
     CECE_LOG_INFO("INFO: cece_core_set_export_field - registered field '"s + name_str + "' ("s + std::to_string(nx) + "x"s + std::to_string(ny) +
                   "x"s + std::to_string(nz) + ")\n");
+
+    if (rc != nullptr) {
+        *rc = 0;
+    }
+}
+
+/**
+ * @brief Register/populate an import field from a host array (deep-copied).
+ *
+ * Unlike export fields, import fields are not written back to disk, so no
+ * persistent pointer is retained — the data is copied into a managed DualView
+ * that owns its memory for the simulation lifetime. Used by the driver to
+ * publish grid-derived fields (e.g. LAT/LON) that schemes consume via imports.
+ *
+ * @param data_ptr   Pointer to CeceInternalData.
+ * @param name       Field name (not null-terminated; use name_len).
+ * @param name_len   Length of the name string.
+ * @param field_data Raw pointer to the host field data (LayoutLeft nx*ny*nz).
+ * @param nx, ny, nz Grid dimensions.
+ * @param rc         Return code (0 = success, -1 = error).
+ */
+void cece_core_set_import_field(void* data_ptr, const char* name, int name_len, const double* field_data, int nx, int ny, int nz, int* rc) {
+    if (rc != nullptr) {
+        *rc = 0;
+    }
+
+    if (data_ptr == nullptr) {
+        CECE_LOG_ERROR("cece_core_set_import_field - data_ptr is null");
+        if (rc != nullptr) *rc = -1;
+        return;
+    }
+
+    if (name == nullptr || name_len <= 0) {
+        CECE_LOG_ERROR("cece_core_set_import_field - invalid name argument");
+        if (rc != nullptr) *rc = -1;
+        return;
+    }
+
+    if (field_data == nullptr) {
+        CECE_LOG_ERROR("cece_core_set_import_field - field_data is null");
+        if (rc != nullptr) *rc = -1;
+        return;
+    }
+
+    auto* internal_data = static_cast<cece::CeceInternalData*>(data_ptr);
+    std::string name_str(name, static_cast<size_t>(name_len));
+
+    using UnmanagedHostConst = Kokkos::View<const double***, Kokkos::LayoutLeft, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    UnmanagedHostConst h_view(field_data, nx, ny, nz);
+
+    cece::DualView3D dv(name_str, nx, ny, nz);
+    Kokkos::deep_copy(dv.view_host(), h_view);
+    dv.modify_host();
+    dv.sync_device();
+
+    internal_data->import_state.fields[name_str] = dv;
+
+    CECE_LOG_INFO("cece_core_set_import_field - registered import field '" + name_str + "' (" + std::to_string(nx) + "x" + std::to_string(ny) + "x" +
+                  std::to_string(nz) + ")");
 
     if (rc != nullptr) {
         *rc = 0;
@@ -942,8 +1005,8 @@ void nuopc_fill_spec(const std::vector<std::pair<std::string, cece::NuopcFieldSp
                      int name_cap, int* name_len, int* rc) {
     if (rc != nullptr) *rc = 0;
     if (index < 0 || static_cast<size_t>(index) >= fields.size()) {
-        CECE_LOG_ERROR("ERROR: cece_nuopc_"s + label + "_spec - index out of range: "s + std::to_string(index) + " (size: "s +
-                       std::to_string(fields.size()) + ")\n");
+        CECE_LOG_ERROR("cece_nuopc_" + label + "_spec - index out of range: " + std::to_string(index) + " (size: " + std::to_string(fields.size()) +
+                       ")");
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -953,7 +1016,7 @@ void nuopc_fill_spec(const std::vector<std::pair<std::string, cece::NuopcFieldSp
     // buffers untouched.
     if (static_cast<int>(cfg_key.size()) >= key_cap || static_cast<int>(spec.standard_name.size()) >= std_cap ||
         static_cast<int>(spec.units.size()) >= units_cap || static_cast<int>(spec.name.size()) >= name_cap) {
-        CECE_LOG_ERROR("ERROR: cece_nuopc_"s + label + "_spec - output buffer too small for field '"s + cfg_key + "'\n");
+        CECE_LOG_ERROR("cece_nuopc_" + label + "_spec - output buffer too small for field '" + cfg_key + "'");
         if (rc != nullptr) *rc = -1;
         return;
     }
@@ -977,11 +1040,11 @@ void nuopc_count(const char* config_path, int path_len, const char* label, bool 
     }
     *count = 0;
     try {
-        std::string yaml_path(config_path, path_len);
+        fs::path yaml_path = std::string(config_path, path_len);
         cece::CeceConfig config = cece::ParseConfig(yaml_path);
         *count = is_export ? static_cast<int>(config.nuopc.export_fields.size()) : static_cast<int>(config.nuopc.import_fields.size());
     } catch (const std::exception& e) {
-        CECE_LOG_ERROR("ERROR: cece_nuopc_"s + label + "_count - failed to parse config: "s + e.what() + "\n"s);
+        CECE_LOG_ERROR(std::string("cece_nuopc_") + label + "_count - failed to parse config: " + e.what());
         if (rc != nullptr) *rc = -1;
     }
 }
@@ -1003,12 +1066,12 @@ void cece_nuopc_export_count(const char* config_path, int path_len, int* count, 
 void cece_nuopc_export_spec(const char* config_path, int path_len, int index, char* species, int species_cap, int* species_len, char* std_name,
                             int std_cap, int* std_len, char* units, int units_cap, int* units_len, char* name, int name_cap, int* name_len, int* rc) {
     try {
-        std::string yaml_path(config_path, path_len);
+        fs::path yaml_path = std::string(config_path, path_len);
         cece::CeceConfig config = cece::ParseConfig(yaml_path);
         nuopc_fill_spec(config.nuopc.export_fields, index, "export", species, species_cap, species_len, std_name, std_cap, std_len, units, units_cap,
                         units_len, name, name_cap, name_len, rc);
     } catch (const std::exception& e) {
-        CECE_LOG_ERROR("ERROR: cece_nuopc_export_spec - failed to parse config: "s + e.what() + "\n"s);
+        CECE_LOG_ERROR(std::string("cece_nuopc_export_spec - failed to parse config: ") + e.what());
         if (rc != nullptr) *rc = -1;
     }
 }
@@ -1026,12 +1089,12 @@ void cece_nuopc_import_count(const char* config_path, int path_len, int* count, 
 void cece_nuopc_import_spec(const char* config_path, int path_len, int index, char* field, int field_cap, int* field_len, char* std_name, int std_cap,
                             int* std_len, char* units, int units_cap, int* units_len, char* name, int name_cap, int* name_len, int* rc) {
     try {
-        std::string yaml_path(config_path, path_len);
+        fs::path yaml_path = std::string(config_path, path_len);
         cece::CeceConfig config = cece::ParseConfig(yaml_path);
         nuopc_fill_spec(config.nuopc.import_fields, index, "import", field, field_cap, field_len, std_name, std_cap, std_len, units, units_cap,
                         units_len, name, name_cap, name_len, rc);
     } catch (const std::exception& e) {
-        CECE_LOG_ERROR("ERROR: cece_nuopc_import_spec - failed to parse config: "s + e.what() + "\n"s);
+        CECE_LOG_ERROR(std::string("cece_nuopc_import_spec - failed to parse config: ") + e.what());
         if (rc != nullptr) *rc = -1;
     }
 }

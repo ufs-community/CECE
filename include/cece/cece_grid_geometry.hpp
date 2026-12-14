@@ -9,6 +9,7 @@
 #include <axis/topology/enums.hpp>
 #include <axis/topology/unstructured_mesh.hpp>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -21,7 +22,7 @@ namespace cece::io {
 
 /// Geometry choices are deliberately independent of the interpolation method.
 struct GeometrySettings {
-    std::string gridspec_file;
+    std::filesystem::path gridspec_file;
     std::string named_grid;
     std::string longitude_variable;
     std::string latitude_variable;
@@ -123,7 +124,7 @@ struct PreparedGeometry {
 
 /// Load a selected mesh convention from a geometry file. The adapter owns
 /// topology decoding; callers separately validate method eligibility.
-axis::topology::UnstructuredMesh<Kokkos::HostSpace> load_mesh_from_file(int nx, int nband, int j0, const std::string& gridspec_file);
+axis::topology::UnstructuredMesh<Kokkos::HostSpace> load_mesh_from_file(int nx, int nband, int j0, const std::filesystem::path& gridspec_file);
 
 /// Read an AMIO dataset's ordered centers and any selected geometry without
 /// depending on a regridding algorithm.

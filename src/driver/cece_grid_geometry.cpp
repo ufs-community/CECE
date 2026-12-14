@@ -817,7 +817,7 @@ GridGeometry load_grid_geometry(amio_dataset_handle dataset, const GeometrySetti
         geometry.metadata = cells.geometry_metadata();
         geometry.has_cell_geometry = true;
         geometry.supplied_cells = std::make_shared<const axis::topology::UnstructuredMesh<Kokkos::HostSpace>>(std::move(cells));
-        CECE_LOG_DEBUG("[GEOMETRY] Attached gridspec cells from '" + settings.gridspec_file + "'");
+        CECE_LOG_DEBUG("[GEOMETRY] Attached gridspec cells from '" + settings.gridspec_file.string() + "'");
     }
     if (has_lon_bounds && has_lat_bounds) CECE_LOG_DEBUG("[GEOMETRY] Attached CF bounds cells for both coordinate axes");
     geometry.revision = grid_geometry_revision(geometry);

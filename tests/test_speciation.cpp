@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -32,6 +33,8 @@
 #include "cece/cece_state.hpp"
 #include "cece/physics/cece_speciation_config.hpp"
 #include "cece/physics/cece_speciation_engine.hpp"
+
+namespace fs = std::filesystem;
 
 namespace cece {
 
@@ -59,7 +62,7 @@ static std::string GenAlphaString(std::size_t len) {
 
 /// RAII helper for temporary files.
 struct TempFile {
-    std::string path;
+    fs::path path;
     TempFile(const std::string& content, const std::string& suffix) {
         // Use a unique path based on address to avoid conflicts
         path = "/tmp/cece_spec_test_" + std::to_string(reinterpret_cast<uintptr_t>(this)) + suffix;
@@ -755,9 +758,9 @@ class CB6ConfigLoadingTest : public ::testing::Test {
 };
 
 TEST_F(CB6ConfigLoadingTest, LoadCB6SpeciationConfig) {
-    std::string src_dir = CECE_SOURCE_DIR;
-    std::string spc_path = src_dir + "/data/speciation/spc_cb6.yaml";
-    std::string map_path = src_dir + "/data/speciation/map_cb6.yaml";
+    fs::path src_dir = CECE_SOURCE_DIR;
+    fs::path spc_path = src_dir / fs::path("data/speciation/spc_cb6.yaml");
+    fs::path map_path = src_dir / fs::path("data/speciation/map_cb6.yaml");
 
     SpeciationConfigLoader loader;
     SpeciationConfig config = loader.Load(spc_path, map_path, "MEGAN");
@@ -808,22 +811,30 @@ TEST_F(CB6ConfigLoadingTest, LoadCB6SpeciationConfig) {
 }
 
 TEST_F(CB6ConfigLoadingTest, LoadGocartSpeciationConfig) {
-    std::string src_dir = CECE_SOURCE_DIR;
+    fs::path src_dir = CECE_SOURCE_DIR;
     SpeciationConfigLoader loader;
-    auto config = loader.Load(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml");
+    auto config = loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"));
     EXPECT_EQ(config.mechanism_name, "GOCART");
     EXPECT_EQ(config.dataset_name, "MEGAN");
-    ASSERT_EQ(config.species.size(), 4u);
+    ASSERT_EQ(config.species.size(), 9u);
     ASSERT_EQ(config.mappings.size(), 9u);
     const std::vector<std::string> expected_names = {"ISOP", "LIMO", "MTPA", "MTPO"};
     for (std::size_t index = 0; index < expected_names.size(); ++index) {
         EXPECT_EQ(config.species[index].name, expected_names[index]);
         EXPECT_DOUBLE_EQ(config.species[index].molecular_weight, index == 0 ? 68.12 : 136.23);
+        EXPECT_FALSE(config.species[index].is_aerosol);
+    }
+    // The shared GOCART mechanism also carries the sea salt bins used by sea_salt_geos12.
+    for (std::size_t index = expected_names.size(); index < config.species.size(); ++index) {
+        EXPECT_EQ(config.species[index].name, "seas" + std::to_string(index - expected_names.size() + 1));
+        EXPECT_TRUE(config.species[index].is_aerosol);
     }
     std::map<std::string, std::map<std::string, double>> profiles;
     for (const auto& mapping : config.mappings) {
         profiles[mapping.mechanism_species][EmissionClassToString(mapping.emission_class)] = mapping.scale_factor;
     }
+    // MEGAN maps only the gas species, never the sea salt bins.
+    EXPECT_EQ(profiles.size(), expected_names.size());
     // GOCART lumping from explicit compound classes, excluding FARN.
     EXPECT_EQ(profiles["ISOP"], (std::map<std::string, double>{{"ISOP", 1.0}}));
     EXPECT_EQ(profiles["LIMO"], (std::map<std::string, double>{{"LIMO", 1.0}}));
@@ -839,9 +850,9 @@ TEST_F(CB6ConfigLoadingTest, LoadGocartSpeciationConfig) {
 }
 
 TEST_F(CB6ConfigLoadingTest, GocartExplicitClassOutputs) {
-    std::string src_dir = CECE_SOURCE_DIR;
+    fs::path src_dir = CECE_SOURCE_DIR;
     SpeciationConfigLoader loader;
-    auto config = loader.Load(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml");
+    auto config = loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"));
     SpeciationEngine engine;
     engine.Initialize(config);
     constexpr int nx = 2;
@@ -884,6 +895,63 @@ TEST_F(CB6ConfigLoadingTest, GocartExplicitClassOutputs) {
     Kokkos::deep_copy(class_totals, 0.0);
     results = RunEngineAndCollect(engine, class_totals, engine.GetMechanismSpeciesNames(), nx, ny);
     for (const auto& [name, value] : results) EXPECT_DOUBLE_EQ(value, 0.0);
+}
+
+// GEOS-12 aerosol round-trip: ToYaml must preserve aerosol size properties and
+// aerosol-identity mappings so a serialized SEASALT config re-parses equivalently.
+// Without the fix, reload throws ("Invalid emission class 'UNKNOWN'") and aerosol
+// bins degrade to gas species.
+TEST_F(CB6ConfigLoadingTest, ToYamlRoundTripsSeaSaltAerosol) {
+    const fs::path src_dir = CECE_SOURCE_DIR;
+    SpeciationConfigLoader loader;
+    const SpeciationConfig original =
+        loader.Load(src_dir / fs::path("data/speciation/spc_gocart.yaml"), src_dir / fs::path("data/speciation/map_gocart.yaml"), "SEASALT");
+
+    // Confirm the fixture actually exercises the aerosol path.
+    bool any_aerosol = false;
+    for (const auto& sp : original.species) any_aerosol |= sp.is_aerosol;
+    ASSERT_TRUE(any_aerosol) << "SEASALT dataset must contain aerosol species";
+    ASSERT_FALSE(original.mappings.empty());
+
+    // ToYaml emits one combined document (mechanism + mapping sections), so the
+    // same temp file feeds both ParseMechanism and ParseMapping via Load.
+    const std::string yaml = SpeciationConfigLoader::ToYaml(original);
+    const std::string tmp = "/tmp/cece_spec_aerosol_roundtrip.yaml";
+    {
+        std::ofstream ofs(tmp);
+        ofs << yaml;
+    }
+    SpeciationConfig reloaded;
+    ASSERT_NO_THROW(reloaded = loader.Load(tmp, tmp, "SEASALT")) << "serialized aerosol config must re-parse";
+    std::remove(tmp.c_str());
+
+    // Species: aerosol flags and size properties survive serialization.
+    ASSERT_EQ(reloaded.species.size(), original.species.size());
+    std::unordered_map<std::string, const MechanismSpecies*> by_name;
+    for (const auto& sp : reloaded.species) by_name[sp.name] = &sp;
+    for (const auto& o : original.species) {
+        auto it = by_name.find(o.name);
+        ASSERT_NE(it, by_name.end()) << "species missing after round-trip: " << o.name;
+        const MechanismSpecies& r = *it->second;
+        EXPECT_EQ(r.is_aerosol, o.is_aerosol) << o.name;
+        if (o.is_aerosol) {
+            EXPECT_DOUBLE_EQ(r.density, o.density) << o.name;
+            EXPECT_DOUBLE_EQ(r.lower_radius, o.lower_radius) << o.name;
+            EXPECT_DOUBLE_EQ(r.upper_radius, o.upper_radius) << o.name;
+            EXPECT_DOUBLE_EQ(r.effective_radius, o.effective_radius) << o.name;
+        }
+    }
+
+    // Mappings: aerosol-identity mappings (COUNT sentinel) survive with scale.
+    ASSERT_EQ(reloaded.mappings.size(), original.mappings.size());
+    auto key = [](const SpeciationMapping& m) { return m.mechanism_species + "|" + std::to_string(static_cast<int>(m.emission_class)); };
+    std::unordered_map<std::string, double> original_scale;
+    for (const auto& m : original.mappings) original_scale[key(m)] = m.scale_factor;
+    for (const auto& m : reloaded.mappings) {
+        auto it = original_scale.find(key(m));
+        ASSERT_NE(it, original_scale.end()) << "mapping missing after round-trip: " << m.mechanism_species;
+        EXPECT_DOUBLE_EQ(m.scale_factor, it->second) << m.mechanism_species;
+    }
 }
 
 }  // namespace cece
