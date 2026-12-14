@@ -30,7 +30,8 @@ except ImportError:
         __format__ = str.__format__
 
 
-# Support both package (relative) and direct-module import
+# Support both package (relative) and direct-module import: tests/scripts
+# load modules by path without a package context (see stream_bridge.py).
 try:
     from .earthaccess_resolver import EarthAccessStreamConfig, validate_short_names
 except ImportError:

@@ -122,9 +122,12 @@ class CeceException(Exception):
         c_call_site: str | None = None,
     ):
         if recovery_suggestions is None:
-            recovery_suggestions = RECOVERY_SUGGESTIONS.get(
-                error_code, RECOVERY_SUGGESTIONS.get(CECE_ERROR_COMPUTATION_FAILED)
+            suggestion_code = (
+                error_code
+                if error_code is not None
+                else getattr(self, "_default_error_code", None)
             )
+            recovery_suggestions = list(RECOVERY_SUGGESTIONS.get(suggestion_code, []))
         self.message = message
         self.error_code = error_code
         self.recovery_suggestions = recovery_suggestions or []
@@ -169,9 +172,12 @@ class CeceException(Exception):
         return self.args[0] if self.args else self.message
 
 
-class CeceConfigError(CeceException):
+class CeceConfigError(CeceException, ValueError):
     """
     Configuration validation or parsing error.
+
+    Also a ``ValueError``: invalid configuration is a bad user-supplied
+    value, so ``except ValueError`` catches it as well.
 
     Raised when an CECE configuration file or object is invalid, contains
     missing required fields, or fails schema validation.
@@ -188,6 +194,8 @@ class CeceConfigError(CeceException):
     c_call_site : str or None, optional
         C++ source location. Default is ``None``.
     """
+
+    _default_error_code = CECE_ERROR_INVALID_CONFIG
 
 
 class CeceComputationError(CeceException):
@@ -210,6 +218,8 @@ class CeceComputationError(CeceException):
         C++ source location. Default is ``None``.
     """
 
+    _default_error_code = CECE_ERROR_COMPUTATION_FAILED
+
 
 class CeceStateError(CeceException):
     """
@@ -231,10 +241,15 @@ class CeceStateError(CeceException):
         C++ source location. Default is ``None``.
     """
 
+    _default_error_code = CECE_ERROR_INVALID_STATE
 
-class CeceExecutionSpaceError(CeceException):
+
+class CeceExecutionSpaceError(CeceException, ValueError):
     """
     Error in Kokkos execution space configuration.
+
+    Also a ``ValueError``: an unavailable or invalid requested execution
+    space is a bad user-supplied value.
 
     Raised when a requested execution space (e.g., CUDA, OpenMP) is not
     available in the current CECE build.
@@ -251,6 +266,8 @@ class CeceExecutionSpaceError(CeceException):
     c_call_site : str or None, optional
         C++ source location. Default is ``None``.
     """
+
+    _default_error_code = CECE_ERROR_INVALID_EXECUTION_SPACE
 
 
 def error_code_to_exception(

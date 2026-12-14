@@ -19,9 +19,11 @@
 #include <mpi.h>
 
 #include <Kokkos_Core.hpp>
+#include <algorithm>
 #include <cstring>
 #include <ctime>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -180,6 +182,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
     //    only the rank's band via SyncAndCopyState, and the writer assembles
     //    the global field at output time. On a single rank ny_local == ny,
     //    byte-identical to the replicated allocation.
+
     for (const cece::CeceOutputField& field : parsed_config.output_config.fields.GetDataFields()) {
         std::vector<double>& buffer = sim->export_buffers_[field.name] =
             std::vector<double>(static_cast<std::size_t>(nx) * sim->band_.ny_local * nz, 0.0);
@@ -283,6 +286,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
 StepOutcome CeceSimulation::step(const std::string& step_start_iso, const std::string& step_end_iso, int step_index) {
     StepOutcome result;
     int rc = 0;
+    step_completed_ = false;
 
     // The whole sequence is exception-guarded: Step backs the C ABI
     // cece_sim_step and reports failures through StepOutcome instead.
@@ -297,6 +301,21 @@ StepOutcome CeceSimulation::step(const std::string& step_start_iso, const std::s
             // failure is never lost regardless of how output is captured.
             LogFatal("[SIM FATAL] cece_driver_advance_time failed to ingest data step - aborting simulation!");
             return result;
+        }
+
+        // Python-owned inputs persist across steps and take precedence over
+        // freshly ingested file values for the same field. Apply them only
+        // after ingestion, immediately before the compute core reads state.
+        if (band_.ny_local > 0) {
+            for (const auto& [key, staged] : staged_import_fields_) {
+                rc = 0;
+                if (!apply_import_profile(key, key, staged.values.data(), grid_.nx, band_.ny_local, staged.nz, &rc) || rc < 0) {
+                    result.rc = rc < 0 ? rc : -1;
+                    result.error = true;
+                    LogFatal("[SIM] Could not apply staged external input '" + key + "'");
+                    return result;
+                }
+            }
         }
 
         // B. Execute the compute core. The core's own clock derives hour /
@@ -331,6 +350,7 @@ StepOutcome CeceSimulation::step(const std::string& step_start_iso, const std::s
         }
 
         result.rc = 0;
+        step_completed_ = true;
         return result;
     } catch (const std::exception& e) {
         result.rc = -1;
@@ -338,6 +358,22 @@ StepOutcome CeceSimulation::step(const std::string& step_start_iso, const std::s
         LogFatal(std::string{"[SIM FATAL] Step threw: "} + e.what());
         return result;
     }
+}
+
+std::vector<double> CeceSimulation::snapshot_export(const std::string& name) const {
+    if (finalized_ || !step_completed_) throw std::logic_error("A successful live simulation step is required before reading outputs");
+    auto it = export_buffers_.find(name);
+    if (it == export_buffers_.end()) throw std::invalid_argument("Unknown simulation output: " + name);
+    if (externally_bound_exports_.count(name)) throw std::logic_error("Simulation output is bound to external host storage: " + name);
+    return it->second;
+}
+
+std::vector<std::string> CeceSimulation::output_names() const {
+    std::vector<std::string> names;
+    names.reserve(export_buffers_.size());
+    for (const auto& item : export_buffers_) names.push_back(item.first);
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 bool CeceSimulation::bind_export_field(const std::string& species, double* data_ptr, int nx, int ny_local, int nz, int* rc) {
@@ -404,6 +440,7 @@ bool CeceSimulation::bind_export_field(const std::string& species, double* data_
     // reallocates it, and each step SyncAndCopyState deep-copies the managed
     // host view into whatever this map points at.
     data->persistent_export_ptrs[species] = data_ptr;
+    externally_bound_exports_.insert(species);
     CECE_LOG_INFO("[SIM] Bound export field '" + species + "' to coupled storage (" + std::to_string(nx) + "x" + std::to_string(ny_local) + "x" +
                   std::to_string(nz) + ")");
     return true;
@@ -520,6 +557,28 @@ void CeceSimulation::diagnostic_host_copy(const std::string& name, double* out, 
 }
 
 bool CeceSimulation::set_import_field(const std::string& field, const double* data_ptr, int nx, int ny_local, int* rc) {
+    return set_import_profile(field, data_ptr, nx, ny_local, 1, rc);
+}
+
+std::string CeceSimulation::resolve_import_key(const std::string& field) const {
+    if (core_data_ptr_ == nullptr) return field;
+    auto* data = static_cast<cece::CeceInternalData*>(core_data_ptr_);
+    // Resolve through the configured mappings in the same order as
+    // CeceStateResolver::ResolveName: meteorology, then scale factor, then
+    // mask, else the name itself. A name that maps to nothing is still a
+    // valid import target under its own key, so resolution never fails here.
+    if (auto it = data->config.met_mapping.find(field); it != data->config.met_mapping.end()) return it->second;
+    if (auto it = data->config.scale_factor_mapping.find(field); it != data->config.scale_factor_mapping.end()) return it->second;
+    if (auto it = data->config.mask_mapping.find(field); it != data->config.mask_mapping.end()) return it->second;
+    return field;
+}
+
+bool CeceSimulation::set_import_profile(const std::string& field, const double* data_ptr, int nx, int ny_local, int nz, int* rc) {
+    return apply_import_profile(resolve_import_key(field), field, data_ptr, nx, ny_local, nz, rc);
+}
+
+bool CeceSimulation::apply_import_profile(const std::string& key, const std::string& field, const double* data_ptr, int nx, int ny_local, int nz,
+                                          int* rc) {
     if (rc != nullptr) {
         *rc = 0;
     }
@@ -538,27 +597,12 @@ bool CeceSimulation::set_import_field(const std::string& field, const double* da
     if (data_ptr == nullptr) {
         return fail("null data pointer for import field '" + field + "'");
     }
-    if (nx <= 0 || ny_local <= 0) {
-        return fail("invalid extents (" + std::to_string(nx) + ", " + std::to_string(ny_local) + ") for import field '" + field + "'");
+    if (nx <= 0 || ny_local <= 0 || nz <= 0) {
+        return fail("invalid extents (" + std::to_string(nx) + ", " + std::to_string(ny_local) + ", " + std::to_string(nz) + ") for import field '" +
+                    field + "'");
     }
 
     auto* data = static_cast<cece::CeceInternalData*>(core_data_ptr_);
-
-    // The cap passes the configured internal input name (a key of the
-    // meteorology/scale-factor/mask mappings). Resolve it to the import-state
-    // key the compute-side resolver reads under, using the same mapping order
-    // (CeceStateResolver::ResolveName): meteorology, then scale factor, then
-    // mask, else the name itself. A name that maps to nothing is still a valid
-    // import target under its own key, so resolution never fails here; the
-    // config parser already rejected unknown import keys.
-    std::string key = field;
-    if (auto it = data->config.met_mapping.find(field); it != data->config.met_mapping.end()) {
-        key = it->second;
-    } else if (auto it = data->config.scale_factor_mapping.find(field); it != data->config.scale_factor_mapping.end()) {
-        key = it->second;
-    } else if (auto it = data->config.mask_mapping.find(field); it != data->config.mask_mapping.end()) {
-        key = it->second;
-    }
 
     // Shape contract: the ESMF field's per-PET extents must match this rank's
     // band. The facade — not the cap — owns the decomposition, so a mismatch
@@ -573,40 +617,59 @@ bool CeceSimulation::set_import_field(const std::string& field, const double* da
         return fail("band mismatch for import field '" + field + "': field ny_local=" + std::to_string(ny_local) +
                     " != facade band ny_local=" + std::to_string(band_.ny_local));
     }
+    if (nz != 1 && nz != data->nz) {
+        return fail("vertical extent mismatch for import field '" + field + "': field nz=" + std::to_string(nz) +
+                    " must be one surface layer or the configured grid nz=" + std::to_string(data->nz));
+    }
 
     // Create the managed DualView on first use (a host-only field with no file
-    // stream). Same single-layer shape the resolver reads a 2-D surface field
-    // in: (nx, ny_local, 1).
+    // stream), preserving its explicit surface or profile extent.
     auto field_it = data->import_state.fields.find(key);
     if (field_it == data->import_state.fields.end()) {
-        DualView3D new_field(key, static_cast<size_t>(nx), static_cast<size_t>(ny_local), 1);
+        DualView3D new_field(key, static_cast<size_t>(nx), static_cast<size_t>(ny_local), static_cast<size_t>(nz));
         field_it = data->import_state.fields.emplace(key, std::move(new_field)).first;
     }
 
     auto& dual_view = field_it->second;
     auto host_view = dual_view.view_host();
 
-    // The view may already exist from file ingest at a different vertical
-    // extent; a coupled import supplies one surface layer, so require the
-    // horizontal shape to match the band and reject an incompatible view
-    // rather than silently mis-copying.
-    if (static_cast<int>(host_view.extent(0)) != nx || static_cast<int>(host_view.extent(1)) != ny_local) {
+    // A file stream may already have created this field. Require the complete
+    // shape to match; never reinterpret a surface field as a profile.
+    if (static_cast<int>(host_view.extent(0)) != nx || static_cast<int>(host_view.extent(1)) != ny_local ||
+        static_cast<int>(host_view.extent(2)) != nz) {
         return fail("shape mismatch for import field '" + field + "' (key '" + key + "'): managed view (" + std::to_string(host_view.extent(0)) +
                     ", " + std::to_string(host_view.extent(1)) + ", " + std::to_string(host_view.extent(2)) + ") != field (" + std::to_string(nx) +
-                    ", " + std::to_string(ny_local) + ", 1)");
+                    ", " + std::to_string(ny_local) + ", " + std::to_string(nz) + ")");
     }
 
     // Wrap the borrowed ESMF storage as an unmanaged LayoutLeft host view and
     // copy into the managed host mirror, then sync to device so this step's
     // compute reads the host values. The layer count of the borrowed field is
-    // one; the unmanaged view spans the same (nx, ny_local, 1) shape.
-    UnmanagedHostView3D src(const_cast<double*>(data_ptr), static_cast<size_t>(nx), static_cast<size_t>(ny_local), 1);
+    // configured number of layers; the unmanaged view uses that same shape.
+    UnmanagedHostView3D src(const_cast<double*>(data_ptr), static_cast<size_t>(nx), static_cast<size_t>(ny_local), static_cast<size_t>(nz));
     Kokkos::deep_copy(host_view, src);
     dual_view.modify_host();
     dual_view.sync_device();
 
     CECE_LOG_INFO("[SIM] Set import field '" + field + "' (key '" + key + "') from coupled storage (" + std::to_string(nx) + "x" +
-                  std::to_string(ny_local) + "x1)");
+                  std::to_string(ny_local) + "x" + std::to_string(nz) + ")");
+    return true;
+}
+
+bool CeceSimulation::stage_import_field(const std::string& field, const std::vector<double>& values, int nx, int ny_local, int nz, int* rc) {
+    if (rc != nullptr) {
+        *rc = 0;
+    }
+    if (finalized_ || core_data_ptr_ == nullptr) {
+        if (rc != nullptr) *rc = -1;
+        return false;
+    }
+    if (field.empty() || nx != grid_.nx || ny_local != band_.ny_local || nz <= 0 || (nz != 1 && nz != grid_.nz) ||
+        values.size() != static_cast<std::size_t>(nx) * ny_local * nz) {
+        if (rc != nullptr) *rc = -1;
+        return false;
+    }
+    staged_import_fields_[resolve_import_key(field)] = StagedImportField{values, nz};
     return true;
 }
 

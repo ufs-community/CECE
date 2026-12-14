@@ -9,12 +9,13 @@ import sys
 
 import pytest
 
-# Add the build output directory to the path so _cece_core can be imported
+# Add the build output directory to the path so the cece package (and its
+# _cece_core extension) can be imported with a single module identity.
 sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "build", "src", "python", "cece")
+    0, os.path.join(os.path.dirname(__file__), "..", "build", "src", "python")
 )
 
-import _cece_core
+from cece import _cece_core
 
 
 class TestVerticalDistributionMethodEnum:
@@ -142,11 +143,11 @@ class TestParseConfig:
         config = _cece_core.ParseConfig(config_path)
         assert config is not None
         assert isinstance(config, _cece_core.CeceConfig)
-        # ex1 has a "co" species
-        assert "co" in config.species_layers
+        # ex1 defines its emissions under the NOx species.
+        assert "nox" in config.species_layers
 
     def test_parse_invalid_path_raises(self):
-        from exceptions import CeceException
+        from cece.exceptions import CeceException
 
         with pytest.raises(CeceException):
             _cece_core.ParseConfig("/nonexistent/path/config.yaml")

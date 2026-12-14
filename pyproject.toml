@@ -1,3 +1,7 @@
+# This project packages only the standalone tools/scripts (cece-tools). The
+# cece Python package itself (src/python) is installed from the setup.py
+# generated into the CMake build tree; its runtime/test extras mirror
+# CECE_PYTHON_TEST_DEPS in tests/CMakeLists.txt.
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
