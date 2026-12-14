@@ -77,11 +77,13 @@ SchemeDescriptor DescribeScheme(const SchemeRequest& request, int nlev) {
                  field("deposited_nitrogen", "source_contract"),
                  field("soilnox_pulse_factor", "1")};
             f.push_back(field("soil_nox_fertilizer_emissions", "kg m-2 s-1", true, 1, "surface", true));
-        } else
+        } else {
             throw std::invalid_argument("Unknown BDSNP soil_no_method: " + mode);
+        }
         f.push_back(field("soil_nox_emissions", "kg m-2 s-1", true, 1, "surface", true));
-    } else
+    } else {
         throw std::invalid_argument("Scheme has no reviewed column contract: " + request.name);
+    }
     return result;
 }
 
@@ -137,10 +139,26 @@ void SchemeRuntime::set_field(const std::string& name, const double* values, std
     if (!values || extent != spec.extent || count != static_cast<std::size_t>(ncol_) * spec.extent)
         throw std::invalid_argument("Field dimensions do not match contract: " + name);
     if (spec.output) throw std::invalid_argument("Cannot overwrite a scheme-owned output: " + name);
+    // Physical domains for reviewed contract fields. Temperatures are Kelvin
+    // (> 0; freezing soils at e.g. 250 K stay valid), fluxes/fractions are
+    // nonnegative, and moisture/fraction fields are bounded to [0, 1].
+    // Caller-unit and source-contract growth fields without a pinned domain
+    // live in the "no check" set by omission (base_anthropogenic_nox,
+    // multiplier_input). Mirrored in field_adapter.py.
+    const bool positive = name == "temperature" || name == "soil_temperature" || name == "surface_temperature";
+    const bool nonnegative = name == "leaf_area_index" || name == "leaf_area_index_prev" || name == "par_direct" || name == "par_diffuse" ||
+                             name == "wind_speed" || name == "wind_speed_squared" || name == "soilnox_canopy_nox" || name == "soil_fertilizer" ||
+                             name == "deposited_nitrogen" || name == "soilnox_pulse_factor" || name == "soil_nox_emissions" ||
+                             name.starts_with("AEF_");
+    const bool fraction = name == "soil_moisture" || name == "soil_moisture_root" || name == "soilnox_land_fractions" ||
+                          name == "soilnox_arid_fraction" || name == "soilnox_nonarid_fraction";
     for (std::size_t i = 0; i < count; ++i) {
         if (!std::isfinite(values[i])) throw std::invalid_argument("Non-finite scheme input: " + name);
         if ((name == "solar_cosine" || name == "solar_zenith_cosine") && (values[i] < -1.0 || values[i] > 1.0))
             throw std::invalid_argument("Solar cosine must be in [-1, 1]");
+        if (positive && values[i] <= 0) throw std::invalid_argument(name + " must be positive (Kelvin)");
+        if (nonnegative && values[i] < 0) throw std::invalid_argument(name + " must be nonnegative");
+        if (fraction && (values[i] < 0 || values[i] > 1)) throw std::invalid_argument(name + " must be in [0, 1]");
     }
     // The existing MEGAN3 kernel resolves this dependency from export state.
     const bool dependency = name == "soil_nox_emissions";

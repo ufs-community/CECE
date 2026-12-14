@@ -32,7 +32,6 @@ struct SchemeFieldSpec {
 struct SchemeDescriptor {
     std::string name;                     ///< Registered scheme name.
     std::vector<SchemeFieldSpec> fields;  ///< Input and output field contracts.
-    bool evolving_history = false;        ///< Whether history evolves across calls.
 };
 
 /** Describe a reviewed column implementation.
