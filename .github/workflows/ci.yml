@@ -186,6 +186,7 @@ jobs:
       # Python/CCPP tests this job exists to run.
       - name: Verify Python/CCPP tests are registered
         run: |
+          source /opt/spack-environment/activate.sh
           cd build
           ctest -N > /tmp/ctest-list.txt
           for test in ccpp_generated_suite ccpp_metadata ccpp_numerical_parity \
