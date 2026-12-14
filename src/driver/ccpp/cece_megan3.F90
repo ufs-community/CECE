@@ -42,13 +42,12 @@ contains
     real(kind_phys), intent(in) :: time,dt,temperature(:),lai(:),lai_prev(:),pardr(:),pardf(:),suncos(:)
     real(kind_phys), intent(in) :: soil_moisture_root(:),wind_speed(:),soil_nox(:)
     real(kind_phys), intent(in) :: temperature_history_k,par_history_wm2,days_between_lai
-    character(len=512), intent(in) :: mechanism_file,speciation_file
+    character(len=*), intent(in) :: mechanism_file,speciation_file
     real(kind_phys), intent(inout) :: emissions(:,:)
     character(len=*), intent(out) :: errmsg
     integer, intent(out) :: errflg
     character(len=2048) :: options
     character(len=80) :: history_temp,history_par,history_days,doy
-    real(kind_phys) :: inputs(ncol,9)
     integer, parameter :: manifest_species_count=36
     character(len=32), parameter :: species(manifest_species_count) = [character(len=32):: &
       'MEGAN_ISOP', &
@@ -87,7 +86,9 @@ contains
       'MEGAN_CH3COOH', &
       'MEGAN_ISPD', &
       'MEGAN_UNREAC']
-    real(c_double) :: inputs_c(ncol,9), outputs_c(ncol,nspecies)
+    real(c_double), allocatable :: inputs_c(:,:), outputs_c(:,:)
+    integer :: alloc_stat
+    character(len=256) :: alloc_msg
     if (nspecies/=manifest_species_count .or. size(emissions,1)/=ncol .or. size(emissions,2)/=nspecies) then
       errmsg='CECE MEGAN3 CB6 species manifest/shape mismatch'
       errflg=1
@@ -124,21 +125,27 @@ contains
         'temperature_history_k: '//trim(history_temp)//achar(10)// &
         'par_history_wm2: '//trim(history_par)//achar(10)// &
         'days_between_lai: '//trim(history_days)//achar(10)//'day_of_year: '//trim(doy)
-    inputs(:,1)=temperature
-    inputs(:,2)=lai
-    inputs(:,3)=lai_prev
-    inputs(:,4)=pardr
-    inputs(:,5)=pardf
-    inputs(:,6)=suncos
-    inputs(:,7)=soil_moisture_root
-    inputs(:,8)=wind_speed
-    inputs(:,9)=soil_nox
-    inputs_c=real(inputs,c_double)
+    allocate(inputs_c(ncol,9),outputs_c(ncol,nspecies),stat=alloc_stat,errmsg=alloc_msg)
+    if (alloc_stat/=0) then
+      errmsg='CECE MEGAN3 staging allocation failed: '//trim(alloc_msg)
+      errflg=1
+      return
+    end if
+    inputs_c(:,1)=real(temperature,c_double)
+    inputs_c(:,2)=real(lai,c_double)
+    inputs_c(:,3)=real(lai_prev,c_double)
+    inputs_c(:,4)=real(pardr,c_double)
+    inputs_c(:,5)=real(pardf,c_double)
+    inputs_c(:,6)=real(suncos,c_double)
+    inputs_c(:,7)=real(soil_moisture_root,c_double)
+    inputs_c(:,8)=real(wind_speed,c_double)
+    inputs_c(:,9)=real(soil_nox,c_double)
     outputs_c=0.0_c_double
     call evaluate_scheme('megan3',trim(options),ncol,1,1, &
         [character(len=32)::'temperature','leaf_area_index','leaf_area_index_prev', &
         'par_direct','par_diffuse','solar_cosine','soil_moisture_root','wind_speed','soil_nox_emissions'], &
         inputs_c,species,outputs_c,real(time,c_double),real(dt,c_double),errmsg,errflg)
     if (errflg==0) emissions=real(outputs_c,kind_phys)
+    deallocate(inputs_c,outputs_c)
   end subroutine
 end module

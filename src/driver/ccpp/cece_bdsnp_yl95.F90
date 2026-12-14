@@ -41,20 +41,27 @@ contains
     real(kind_phys), intent(inout) :: emissions(:)
     character(len=*), intent(out) :: errmsg
     integer, intent(out) :: errflg
-    real(kind_phys) :: inputs(ncol,2)
-    real(c_double) :: inputs_c(ncol,2),outputs_c(ncol,1)
+    real(c_double), allocatable :: inputs_c(:,:),outputs_c(:,:)
+    integer :: alloc_stat
+    character(len=256) :: alloc_msg
     if (size(soil_temperature)/=ncol .or. size(soil_moisture)/=ncol .or. size(emissions)/=ncol) then
       errmsg='CECE BDSNP YL95 shape mismatch'
       errflg=1
       return
     end if
-    inputs(:,1)=soil_temperature
-    inputs(:,2)=soil_moisture
-    inputs_c=real(inputs,c_double)
+    allocate(inputs_c(ncol,2),outputs_c(ncol,1),stat=alloc_stat,errmsg=alloc_msg)
+    if (alloc_stat/=0) then
+      errmsg='CECE BDSNP YL95 staging allocation failed: '//trim(alloc_msg)
+      errflg=1
+      return
+    end if
+    inputs_c(:,1)=real(soil_temperature,c_double)
+    inputs_c(:,2)=real(soil_moisture,c_double)
     outputs_c=0.0_c_double
     call evaluate_scheme('bdsnp','soil_no_method: yl95',ncol,1,1, &
         [character(len=32)::'soil_temperature','soil_moisture'],inputs_c, &
         ['soil_nox_emissions'],outputs_c,real(time,c_double),real(dt,c_double),errmsg,errflg)
     if (errflg==0) emissions=real(outputs_c(:,1),kind_phys)
+    deallocate(inputs_c,outputs_c)
   end subroutine
 end module

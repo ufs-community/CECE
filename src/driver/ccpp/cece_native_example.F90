@@ -42,8 +42,9 @@ contains
     character(len=*), intent(out) :: errmsg
     integer, intent(out) :: errflg
     character(len=128) :: options
-    real(kind_phys) :: inputs(ncol*nlev,1)
-    real(c_double) :: inputs_c(ncol*nlev,1), outputs_c(ncol*nlev,1)
+    real(c_double), allocatable :: inputs_c(:,:), outputs_c(:,:)
+    integer :: alloc_stat
+    character(len=256) :: alloc_msg
     if (size(base_nox,1)/=ncol .or. size(base_nox,2)/=nlev .or. &
         size(emissions,1)/=ncol .or. size(emissions,2)/=nlev) then
       errmsg='CECE native example shape mismatch'
@@ -51,12 +52,18 @@ contains
       return
     end if
     write(options,'(a,es25.16e3)') 'multiplier: ',multiplier
-    inputs(:,1)=reshape(base_nox,[ncol*nlev])
-    inputs_c=real(inputs,c_double)
+    allocate(inputs_c(ncol*nlev,1),outputs_c(ncol*nlev,1),stat=alloc_stat,errmsg=alloc_msg)
+    if (alloc_stat/=0) then
+      errmsg='CECE native example staging allocation failed: '//trim(alloc_msg)
+      errflg=1
+      return
+    end if
+    inputs_c(:,1)=real(reshape(base_nox,[ncol*nlev]),c_double)
     outputs_c=0.0_c_double
     call evaluate_scheme('native_example',trim(options),ncol,nlev,nlev, &
         ['base_anthropogenic_nox'],inputs_c,['nox'],outputs_c, &
         real(time,c_double),real(dt,c_double),errmsg,errflg)
     if (errflg==0) emissions=reshape(real(outputs_c(:,1),kind_phys),[ncol,nlev])
+    deallocate(inputs_c,outputs_c)
   end subroutine
 end module

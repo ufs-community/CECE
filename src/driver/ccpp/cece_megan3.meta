@@ -134,14 +134,14 @@
  units = none
  dimensions = ()
  type = character
- kind = len=512
+ kind = len=*
  intent = in
 [speciation_file]
  standard_name = cece_speciation_file
  units = none
  dimensions = ()
  type = character
- kind = len=512
+ kind = len=*
  intent = in
 [temperature_history_k]
  standard_name = cece_effective_temperature_history
