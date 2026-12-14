@@ -139,8 +139,8 @@ void SchemeRuntime::set_field(const std::string& name, const double* values, std
     if (spec.output) throw std::invalid_argument("Cannot overwrite a scheme-owned output: " + name);
     for (std::size_t i = 0; i < count; ++i) {
         if (!std::isfinite(values[i])) throw std::invalid_argument("Non-finite scheme input: " + name);
-        if ((name == "solar_cosine" || name == "solar_zenith_cosine") && (values[i] < 0 || values[i] > 1))
-            throw std::invalid_argument("Solar cosine must be in [0, 1]");
+        if ((name == "solar_cosine" || name == "solar_zenith_cosine") && (values[i] < -1.0 || values[i] > 1.0))
+            throw std::invalid_argument("Solar cosine must be in [-1, 1]");
     }
     // The existing MEGAN3 kernel resolves this dependency from export state.
     const bool dependency = name == "soil_nox_emissions";
@@ -199,6 +199,8 @@ std::vector<double> SchemeRuntime::get_field(const std::string& name) {
     require_open();
     auto it = exports_.fields.find(name);
     if (it == exports_.fields.end()) throw std::invalid_argument("Unknown output field: " + name);
+    if (external_exports_.count(name))
+        throw std::invalid_argument("Field is an externally supplied input, not a scheme output: " + name);
     it->second.sync_host();
     const auto host = it->second.view_host();
     std::vector<double> result(static_cast<std::size_t>(ncol_) * host.extent(2));

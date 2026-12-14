@@ -127,6 +127,37 @@ def test_megan3_batch_matches_independent_columns_and_responds_to_forcing():
         assert np.all(night.MEGAN_ISOP.values < actual.MEGAN_ISOP.values)
 
 
+def test_megan3_nighttime_solar_cosine_is_accepted():
+    with cece.Model(["megan3"], grid=cece.Grid.point(0, 30)) as model:
+        data = megan_inputs(1)
+        with pytest.raises(ValueError, match=r"\[-1, 1\]"):
+            model.set_inputs({**data, "solar_cosine": np.array([-1.1])})
+        data["solar_cosine"] = np.array([-0.25])
+        model.set_inputs(data)
+        result = model.step(time=0, dt=3600)
+        assert np.isfinite(result.MEGAN_ISOP.values).all()
+
+
+def test_external_input_is_not_returned_as_output():
+    from pathlib import Path
+
+    from cece import _cece_core
+
+    data = Path(cece.__file__).parent / "data" / "speciation"
+    options = (
+        f'mechanism_file: "{data / "spc_cb6.yaml"}"\n'
+        f'speciation_file: "{data / "map_cb6.yaml"}"\n'
+    )
+    _cece_core.initialize_kokkos()
+    runtime = _cece_core.SchemeRuntime([("megan3", options)], 1, 1)
+    try:
+        runtime.set_field("soil_nox_emissions", np.zeros((1, 1), order="F"))
+        with pytest.raises(cece.CeceConfigError, match="externally supplied"):
+            runtime.get_field("soil_nox_emissions")
+    finally:
+        runtime.close()
+
+
 def test_megan_requires_explicit_soil_no_policy():
     with cece.Model(["megan3"], grid=cece.Grid.point(0, 30)) as model:
         data = megan_inputs(1)

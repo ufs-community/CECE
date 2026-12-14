@@ -91,9 +91,9 @@ def canonical_field(value, spec, grid):
     if not np.all(np.isfinite(array)):
         raise ValueError(f"{spec.name}: non-finite values are not allowed")
     if spec.name in ("solar_cosine", "solar_zenith_cosine") and np.any(
-        (array < 0) | (array > 1)
+        (array < -1) | (array > 1)
     ):
-        raise ValueError(f"{spec.name}: solar cosine must be in [0, 1]")
+        raise ValueError(f"{spec.name}: solar cosine must be in [-1, 1]")
     return np.array(
         array.reshape(grid.ncol, spec.extent), dtype=np.float64, order="F", copy=True
     )
