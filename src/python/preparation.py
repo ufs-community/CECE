@@ -59,13 +59,30 @@ def select_time(dataset, time, *, tolerance):
         return dataset
     if tolerance is None:
         raise ValueError("An explicit nearest-time tolerance is required")
+    import numpy as np
     import pandas as pd
 
     limit = pd.Timedelta(tolerance)
     if pd.isna(limit) or limit < pd.Timedelta(0):
         raise ValueError("Time tolerance must be finite and nonnegative")
+    requested = pd.Timestamp(time)
+    axis = dataset.coords["time"]
+    axis_tz = getattr(axis.dtype, "tz", None)
+    if requested.tzinfo is not None and axis_tz is None:
+        requested = requested.tz_convert("UTC").tz_localize(None)
+    elif requested.tzinfo is None and axis_tz is not None:
+        requested = requested.tz_localize(axis_tz)
+    if axis.ndim == 0:
+        observed = pd.Timestamp(np.asarray(axis.values).item())
+        if observed.tzinfo is not None and axis_tz is None:
+            observed = observed.tz_convert("UTC").tz_localize(None)
+        if pd.isna(observed) or pd.isna(requested):
+            raise ValueError("Forecast valid time and requested time must be finite")
+        if abs(observed - requested) > limit:
+            raise ValueError(f"No time within tolerance {limit} of {time}")
+        return dataset
     try:
-        return dataset.sel(time=time, method="nearest", tolerance=limit)
+        return dataset.sel(time=requested, method="nearest", tolerance=limit)
     except KeyError as exc:
         raise ValueError(f"No time within tolerance {limit} of {time}") from exc
 
