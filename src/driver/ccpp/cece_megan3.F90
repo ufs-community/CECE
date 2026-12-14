@@ -115,9 +115,9 @@ contains
       errflg=1
       return
     end if
-    write(history_temp,'(es24.16)') temperature_history_k
-    write(history_par,'(es24.16)') par_history_wm2
-    write(history_days,'(es24.16)') days_between_lai
+    write(history_temp,'(es25.16e3)') temperature_history_k
+    write(history_par,'(es25.16e3)') par_history_wm2
+    write(history_days,'(es25.16e3)') days_between_lai
     write(doy,'(i0)') day_of_year
     options='mechanism_file: "'//trim(mechanism_file)//'"'//achar(10)// &
         'speciation_file: "'//trim(speciation_file)//'"'//achar(10)// &

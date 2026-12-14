@@ -50,7 +50,7 @@ contains
       errflg=1
       return
     end if
-    write(options,'(a,es24.16)') 'multiplier: ',multiplier
+    write(options,'(a,es25.16e3)') 'multiplier: ',multiplier
     inputs(:,1)=reshape(base_nox,[ncol*nlev])
     inputs_c=real(inputs,c_double)
     outputs_c=0.0_c_double
