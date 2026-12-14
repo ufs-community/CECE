@@ -30,12 +30,12 @@ set_property(
   APPEND
   PROPERTY
     CMAKE_CONFIGURE_DEPENDS
-    ${_ccpp_scheme_files}
-    "${_caps}/cece_native_example.F90"
-    "${_caps}/cece_bdsnp_yl95.F90"
-    "${_caps}/cece_megan3.F90"
-    "${CMAKE_CURRENT_SOURCE_DIR}/host.meta"
-    "${CMAKE_CURRENT_SOURCE_DIR}/suite_cece.xml"
+      ${_ccpp_scheme_files}
+      "${_caps}/cece_native_example.F90"
+      "${_caps}/cece_bdsnp_yl95.F90"
+      "${_caps}/cece_megan3.F90"
+      "${CMAKE_CURRENT_SOURCE_DIR}/host.meta"
+      "${CMAKE_CURRENT_SOURCE_DIR}/suite_cece.xml"
 )
 add_executable(test_cece_ccpp_suite host.F90 test_generated_suite.F90 ${_generated_sources})
 target_link_libraries(test_cece_ccpp_suite PRIVATE cece_ccpp)

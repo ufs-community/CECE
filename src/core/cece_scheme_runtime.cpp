@@ -199,8 +199,7 @@ std::vector<double> SchemeRuntime::get_field(const std::string& name) {
     require_open();
     auto it = exports_.fields.find(name);
     if (it == exports_.fields.end()) throw std::invalid_argument("Unknown output field: " + name);
-    if (external_exports_.count(name))
-        throw std::invalid_argument("Field is an externally supplied input, not a scheme output: " + name);
+    if (external_exports_.count(name)) throw std::invalid_argument("Field is an externally supplied input, not a scheme output: " + name);
     it->second.sync_host();
     const auto host = it->second.view_host();
     std::vector<double> result(static_cast<std::size_t>(ncol_) * host.extent(2));

@@ -3,6 +3,38 @@
 from __future__ import annotations
 
 
+def _utc_naive(timestamp):
+    if timestamp.tzinfo is not None:
+        return timestamp.tz_convert("UTC").tz_localize(None)
+    return timestamp
+
+
+def _match_axis_tz(requested, axis_tz):
+    if requested.tzinfo is not None and axis_tz is None:
+        return _utc_naive(requested)
+    if requested.tzinfo is None and axis_tz is not None:
+        return requested.tz_localize(axis_tz)
+    return requested
+
+
+def _select_scalar_time(dataset, coord, time, tolerance):
+    import numpy as np
+    import pandas as pd
+
+    if tolerance is None:
+        raise ValueError("An explicit nearest-time tolerance is required")
+    limit = pd.Timedelta(tolerance)
+    if pd.isna(limit) or limit < pd.Timedelta(0):
+        raise ValueError("Time tolerance must be finite and nonnegative")
+    observed = _utc_naive(pd.Timestamp(np.asarray(dataset[coord].values).item()))
+    requested = _utc_naive(pd.Timestamp(time))
+    if pd.isna(observed) or pd.isna(requested):
+        raise ValueError("Forecast valid time and requested time must be finite")
+    if abs(observed - requested) > limit:
+        raise ValueError(f"No time within tolerance {limit} of {time}")
+    return dataset
+
+
 def select_time(dataset, time, *, tolerance):
     """Select the nearest time within an explicit tolerance; leave static data alone.
 
@@ -33,54 +65,23 @@ def select_time(dataset, time, *, tolerance):
     if "time" not in dataset.dims and "time" not in dataset.coords:
         if "validDate" not in dataset.coords:
             return dataset
-        import numpy as np
-        import pandas as pd
-
         valid = dataset.coords["validDate"]
         if valid.ndim != 0:
             raise ValueError(
                 "Forecast validDate must be a scalar or prepared as a time axis"
             )
-        if tolerance is None:
-            raise ValueError("An explicit nearest-time tolerance is required")
-        limit = pd.Timedelta(tolerance)
-        if pd.isna(limit) or limit < pd.Timedelta(0):
-            raise ValueError("Time tolerance must be finite and nonnegative")
-        observed = pd.Timestamp(np.asarray(valid.values).item())
-        requested = pd.Timestamp(time)
-        if pd.isna(observed) or pd.isna(requested):
-            raise ValueError("Forecast valid time and requested time must be finite")
-        if observed.tzinfo is not None:
-            observed = observed.tz_convert("UTC").tz_localize(None)
-        if requested.tzinfo is not None:
-            requested = requested.tz_convert("UTC").tz_localize(None)
-        if abs(observed - requested) > limit:
-            raise ValueError(f"No time within tolerance {limit} of {time}")
-        return dataset
+        return _select_scalar_time(dataset, "validDate", time, tolerance)
+    axis = dataset.coords["time"]
+    if axis.ndim == 0:
+        return _select_scalar_time(dataset, "time", time, tolerance)
     if tolerance is None:
         raise ValueError("An explicit nearest-time tolerance is required")
-    import numpy as np
     import pandas as pd
 
     limit = pd.Timedelta(tolerance)
     if pd.isna(limit) or limit < pd.Timedelta(0):
         raise ValueError("Time tolerance must be finite and nonnegative")
-    requested = pd.Timestamp(time)
-    axis = dataset.coords["time"]
-    axis_tz = getattr(axis.dtype, "tz", None)
-    if requested.tzinfo is not None and axis_tz is None:
-        requested = requested.tz_convert("UTC").tz_localize(None)
-    elif requested.tzinfo is None and axis_tz is not None:
-        requested = requested.tz_localize(axis_tz)
-    if axis.ndim == 0:
-        observed = pd.Timestamp(np.asarray(axis.values).item())
-        if observed.tzinfo is not None and axis_tz is None:
-            observed = observed.tz_convert("UTC").tz_localize(None)
-        if pd.isna(observed) or pd.isna(requested):
-            raise ValueError("Forecast valid time and requested time must be finite")
-        if abs(observed - requested) > limit:
-            raise ValueError(f"No time within tolerance {limit} of {time}")
-        return dataset
+    requested = _match_axis_tz(pd.Timestamp(time), getattr(axis.dtype, "tz", None))
     try:
         return dataset.sel(time=requested, method="nearest", tolerance=limit)
     except KeyError as exc:

@@ -978,14 +978,12 @@ if(Python3_Interpreter_FOUND)
       )
     endif()
     if(CECE_BUILD_CCPP AND CECE_CCPP_FRAMEWORK_DIR)
-      cece_add_pytest(
-        ccpp_metadata
-        ccpp/test_metadata.py
-        "${CMAKE_BINARY_DIR}/src/python"
-      )
+      cece_add_pytest(ccpp_metadata ccpp/test_metadata.py "${CMAKE_BINARY_DIR}/src/python")
       set_tests_properties(
         ccpp_metadata
-        PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}/src/python;CCPP_FRAMEWORK=${CECE_CCPP_FRAMEWORK_DIR}"
+        PROPERTIES
+          ENVIRONMENT
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/src/python;CCPP_FRAMEWORK=${CECE_CCPP_FRAMEWORK_DIR}"
       )
       cece_add_pytest(
         ccpp_numerical_parity
@@ -1002,9 +1000,24 @@ if(Python3_Interpreter_FOUND)
     set(_bindings_pkg "${CMAKE_BINARY_DIR}/src/python/cece")
     # These legacy suites import both the top-level _cece_core extension
     # (package dir) and the cece package itself (parent dir).
-    cece_add_pytest(test_enum_config_bindings test_enum_config_bindings.py "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}" -v)
-    cece_add_pytest(test_state_bindings test_state_bindings.py "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}" -v)
-    cece_add_pytest(test_compute_bindings test_compute_bindings.py "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}" -v)
+    cece_add_pytest(
+      test_enum_config_bindings
+      test_enum_config_bindings.py
+      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      -v
+    )
+    cece_add_pytest(
+      test_state_bindings
+      test_state_bindings.py
+      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      -v
+    )
+    cece_add_pytest(
+      test_compute_bindings
+      test_compute_bindings.py
+      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      -v
+    )
     cece_add_pytest(
       test_validator_logger_bindings
       test_validator_logger_bindings.py

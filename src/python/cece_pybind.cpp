@@ -4,7 +4,6 @@
 #include <pybind11/stl/filesystem.h>
 
 #include <Kokkos_Core.hpp>
-
 #include <memory>
 
 #include "cece/cece_compute.hpp"

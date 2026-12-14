@@ -150,13 +150,15 @@ def test_missing_required_input_leaves_model_inputs_unchanged():
 
 def test_source_destination_scheme_output_is_named_in_error():
     source = DatasetSource(dataset(), variables=["base"], tolerance="2h")
-    with cece.Model(
-        ["bdsnp", "megan3"],
-        grid=cece.Grid.point(0, 0),
-        options={"bdsnp": {"soil_no_method": "yl95"}},
-    ) as model:
-        with pytest.raises(ValueError, match="soil_nox_emissions"):
-            model.add_source(source, mapping={"base": "soil_nox_emissions"})
+    with (
+        cece.Model(
+            ["bdsnp", "megan3"],
+            grid=cece.Grid.point(0, 0),
+            options={"bdsnp": {"soil_no_method": "yl95"}},
+        ) as model,
+        pytest.raises(ValueError, match="soil_nox_emissions"),
+    ):
+        model.add_source(source, mapping={"base": "soil_nox_emissions"})
 
 
 def test_missing_monetio_dependency_is_actionable(monkeypatch):

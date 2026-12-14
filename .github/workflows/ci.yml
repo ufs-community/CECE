@@ -172,7 +172,10 @@ jobs:
           source /opt/spack-environment/activate.sh
           mkdir -p build
           cd build
+          # BUILD_SHARED_LIBS: the Python simulation extension requires a
+          # shared Kokkos runtime (see src/python/CMakeLists.txt).
           cmake .. -DENABLE_ESMF=ON -DCECE_MPIEXEC_CONTAINER_FLAGS=ON -DMPIEXEC_PREFLAGS="--allow-run-as-root;--oversubscribe" \
+            -DBUILD_SHARED_LIBS=ON \
             -DBUILD_PYTHON_BINDINGS=ON \
             -DCECE_BUILD_CCPP=ON \
             -DCECE_CCPP_TEST_STUBS=ON \

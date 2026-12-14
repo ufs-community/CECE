@@ -32,9 +32,7 @@ def test_timezone_aware_request_matches_naive_axis():
     )
     assert result.t.item() == pytest.approx(2.0)
     with pytest.raises(ValueError, match="tolerance"):
-        select_time(
-            data, datetime(2020, 1, 2, tzinfo=timezone.utc), tolerance="2h"
-        )
+        select_time(data, datetime(2020, 1, 2, tzinfo=timezone.utc), tolerance="2h")
 
 
 def test_scalar_time_coordinate_uses_tolerance():
