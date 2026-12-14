@@ -18,6 +18,7 @@
 
 #include "cece/cece_amio_utils.hpp"
 #include "cece/cece_logger.hpp"
+#include "cece/cece_string_utils.hpp"
 
 namespace fs = std::filesystem;
 
@@ -1557,7 +1558,7 @@ bool build_regrid_plan_from_coordinates(int source_nx, int source_ny, const std:
         return std::all_of(lons.begin(), lons.end(), finite) && std::all_of(lats.begin(), lats.end(), finite);
     };
     if (!valid_grid(source_nx, source_ny, src_lons, src_lats) || !valid_grid(nx, ny, target_lons, target_lats) || j0 < 0 || j1 < j0 || j1 > ny ||
-        (map_algo != "passthrough" && source_ny == 1 && source_nx > 1 && src_lats.size() == 1)) {
+        (cece::to_lower(map_algo) != "passthrough" && source_ny == 1 && source_nx > 1 && src_lats.size() == 1)) {
         throw std::invalid_argument("Invalid regrid coordinates, dimensions, or target row bounds");
     }
     plan = RegridPlan{};

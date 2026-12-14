@@ -138,6 +138,17 @@ TEST_F(CeceUtilsTest, CoordinatePlanPassesThroughIdenticalGridWithoutDataset) {
     EXPECT_EQ(output, (std::vector<double>{4., 5., 6., 7., 8., 9.}));
 }
 
+TEST_F(CeceUtilsTest, CoordinatePlanPassesThroughSingleRowCaseInsensitively) {
+    const std::vector<double> lon = {0., 120., 240.};
+    const std::vector<double> lat = {0.};
+    const std::vector<double> input = {1., 2., 3.};
+    io::RegridPlan plan;
+    ASSERT_TRUE(io::build_regrid_plan_from_coordinates(3, 1, lon, lat, 3, 1, lon, lat, "PASSTHROUGH", 0, 1, "", plan));
+    std::vector<double> output;
+    ASSERT_TRUE(io::apply_regrid_plan(plan, 0, false, input.data(), 3, 1, 3, output));
+    EXPECT_EQ(output, input);
+}
+
 TEST_F(CeceUtilsTest, CoordinatePlanRejectsMixedTargetGeometry) {
     const std::vector<double> lon = {0., 120., 240.};
     const std::vector<double> lat = {-45., 0., 45.};
