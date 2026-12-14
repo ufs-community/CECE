@@ -96,6 +96,8 @@ def load_config(config: str | dict | CeceConfig) -> CeceConfig:
                 with open(path, "r") as f:
                     yaml_str = f.read()
                 return _load_config_from_yaml(yaml_str)
+            except CeceConfigError:
+                raise
             except (OSError, TypeError, ValueError, AttributeError) as e:
                 raise CeceConfigError(
                     f"Failed to load config from file '{config}': {e!s}"
@@ -104,6 +106,8 @@ def load_config(config: str | dict | CeceConfig) -> CeceConfig:
             # Treat as YAML string
             try:
                 return _load_config_from_yaml(config)
+            except CeceConfigError:
+                raise
             except (TypeError, ValueError) as e:
                 raise CeceConfigError(f"Failed to parse config YAML: {e!s}")
 

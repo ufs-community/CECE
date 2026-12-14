@@ -172,9 +172,12 @@ class CeceException(Exception):
         return self.args[0] if self.args else self.message
 
 
-class CeceConfigError(CeceException):
+class CeceConfigError(CeceException, ValueError):
     """
     Configuration validation or parsing error.
+
+    Also a ``ValueError``: invalid configuration is a bad user-supplied
+    value, so ``except ValueError`` catches it as well.
 
     Raised when an CECE configuration file or object is invalid, contains
     missing required fields, or fails schema validation.
@@ -241,9 +244,12 @@ class CeceStateError(CeceException):
     _default_error_code = CECE_ERROR_INVALID_STATE
 
 
-class CeceExecutionSpaceError(CeceException):
+class CeceExecutionSpaceError(CeceException, ValueError):
     """
     Error in Kokkos execution space configuration.
+
+    Also a ``ValueError``: an unavailable or invalid requested execution
+    space is a bad user-supplied value.
 
     Raised when a requested execution space (e.g., CUDA, OpenMP) is not
     available in the current CECE build.

@@ -56,6 +56,21 @@ class TestExceptionHierarchy:
         """Test that CeceExecutionSpaceError is a subclass of CeceException."""
         assert issubclass(CeceExecutionSpaceError, CeceException)
 
+    def test_config_and_execution_space_errors_are_value_errors(self):
+        """Bad user values are also catchable as plain ValueError."""
+        assert issubclass(CeceConfigError, ValueError)
+        assert issubclass(CeceExecutionSpaceError, ValueError)
+        with pytest.raises(ValueError):
+            raise CeceConfigError("bad config")
+        with pytest.raises(ValueError):
+            raise CeceExecutionSpaceError("bad space")
+
+    def test_other_cece_errors_are_not_value_errors(self):
+        """Computation/state errors stay distinct from ValueError."""
+        assert not issubclass(CeceException, ValueError)
+        assert not issubclass(CeceComputationError, ValueError)
+        assert not issubclass(CeceStateError, ValueError)
+
 
 class TestExceptionInitialization:
     """Tests for exception initialization and attributes."""
