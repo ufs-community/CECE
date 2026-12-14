@@ -4,6 +4,7 @@ import gc
 
 import cece
 import numpy as np
+import pytest
 from cece import _cece_core
 
 
@@ -12,6 +13,11 @@ def test_export_view_retains_allocation_after_state_destruction():
     state = _cece_core.CeceExportState()
     state.set_field("field", np.full((9, 7, 2), 17.0, order="F"))
     result = state.get_field("field")
+    # The returned array aliases mutable host storage; it must be read-only
+    # so callers cannot silently desynchronize host/device state.
+    assert not result.flags.writeable
+    with pytest.raises(ValueError):
+        result[0, 0, 0] = -1.0
     del state
     gc.collect()
     _allocations = [np.full(result.shape, -99.0, order="F") for _ in range(100)]

@@ -5,6 +5,8 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <memory>
+
 #include "cece/cece_compute.hpp"
 #include "cece/cece_config.hpp"
 #include "cece/cece_config_validator.hpp"
@@ -343,8 +345,9 @@ PYBIND11_MODULE(_cece_core, m) {
                 // Retain a Kokkos view reference, not just the raw pointer. This
                 // keeps the allocation alive even after the state/map is destroyed.
                 using HostView = decltype(host_view);
-                auto* owner = new HostView(host_view);
-                py::capsule capsule(owner, [](void* pointer) { delete static_cast<HostView*>(pointer); });
+                auto owner = std::make_unique<HostView>(host_view);
+                py::capsule capsule(static_cast<void*>(owner.get()), [](void* pointer) { delete static_cast<HostView*>(pointer); });
+                owner.release();
 
                 // Return py::array_t with shape/strides pointing to host view data
                 // Kokkos LayoutLeft = Fortran column-major order
@@ -352,7 +355,11 @@ PYBIND11_MODULE(_cece_core, m) {
                 std::vector<ssize_t> strides = {static_cast<ssize_t>(sizeof(double)), static_cast<ssize_t>(sizeof(double) * nx),
                                                 static_cast<ssize_t>(sizeof(double) * nx * ny)};
 
-                return py::array_t<double>(shape, strides, host_view.data(), capsule);
+                auto result = py::array_t<double>(shape, strides, host_view.data(), capsule);
+                // The array aliases mutable host storage; exposing it writable
+                // would silently desynchronize host/device state.
+                result.attr("setflags")(py::cast(false));
+                return result;
             },
             py::arg("name"), "Get a 3D field as a NumPy array (zero-copy from Kokkos host view).")
         .def(

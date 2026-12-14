@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Python lifecycle adapter for the shared standalone/NUOPC simulation facade.
 #include <mpi.h>
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
 #include <Kokkos_Core.hpp>
+#include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -69,9 +71,16 @@ class PythonSimulation {
         if (rc != 0) throw std::runtime_error("CECE simulation step failed; see native log");
         return complete != 0;
     }
-    void set_input(const std::string& name, const std::vector<double>& values, int nx, int ny_local, int nz) {
+    void set_input(const std::string& name, const py::array_t<double, py::array::f_style | py::array::forcecast>& values,
+                   int nx, int ny_local, int nz) {
+        const auto expected = static_cast<py::ssize_t>(nx) * ny_local * nz;
+        if (values.size() != expected)
+            throw std::invalid_argument("External import '" + name + "' has " + std::to_string(values.size()) +
+                                        " values; expected " + std::to_string(expected));
+        const double* data = values.data();
+        const std::vector<double> staging(data, data + values.size());
         int rc = 0;
-        if (!impl().stage_import_field(name, values, nx, ny_local, nz, &rc) || rc != 0)
+        if (!impl().stage_import_field(name, staging, nx, ny_local, nz, &rc) || rc != 0)
             throw std::invalid_argument("Could not stage external import '" + name + "' (shape or lifecycle mismatch)");
     }
     py::dict geometry() const {
@@ -97,10 +106,18 @@ PYBIND11_MODULE(_cece_simulation, module) {
     module.def("kokkos_initialized", [] { return Kokkos::is_initialized(); });
     py::class_<PythonSimulation>(module, "Simulation")
         .def(py::init<const std::string&>())
-        .def("step", &PythonSimulation::step)
+        .def("step", &PythonSimulation::step, py::call_guard<py::gil_scoped_release>())
         .def("set_input", &PythonSimulation::set_input)
         .def("geometry", &PythonSimulation::geometry)
         .def("output_names", [](const PythonSimulation& self) { return self.impl().output_names(); })
-        .def("snapshot", [](const PythonSimulation& self, const std::string& name) { return self.impl().snapshot_export(name); })
+        .def(
+            "snapshot",
+            [](const PythonSimulation& self, const std::string& name) {
+                const auto values = self.impl().snapshot_export(name);
+                py::array_t<double> result(static_cast<py::ssize_t>(values.size()));
+                auto* out = result.mutable_data();
+                std::copy(values.begin(), values.end(), out);
+                return result;
+            })
         .def("close", &PythonSimulation::close);
 }
