@@ -41,7 +41,7 @@ add_executable(test_cece_ccpp_suite host.F90 test_generated_suite.F90 ${_generat
 target_link_libraries(test_cece_ccpp_suite PRIVATE cece_ccpp)
 set_target_properties(
   test_cece_ccpp_suite
-  PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modules"
+  PROPERTIES Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modules" LINKER_LANGUAGE Fortran
 )
 target_include_directories(test_cece_ccpp_suite PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/modules")
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")

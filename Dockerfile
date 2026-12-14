@@ -2,6 +2,9 @@
 # Dockerfile
 # CECE Development and Verification Environment (optionally with ESMF & NUOPC)
 # Based on Ubuntu 24.04 with GCC-13, OpenMPI, NetCDF-C, NetCDF-Fortran, Kokkos 5.1.1, RapidCheck, and KokkosKernels
+# NOTE: this image builds/installs dependencies only; it does not build CECE
+# itself. Configure and build CECE from a mounted checkout (see
+# docs/interfaces/ccpp.md for the Python/CCPP recipe).
 FROM ubuntu:24.04
 
 # Set to ON to build ESMF (with NUOPC support)

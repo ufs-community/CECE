@@ -828,6 +828,9 @@ if(Python3_Interpreter_FOUND)
     numpy
     xarray
     hypothesis
+    # AXIS Python bindings from the vendored HELM checkout, so the AXIS
+    # regrid tests run instead of skipping (docs/interfaces/providers.md).
+    "${PROJECT_SOURCE_DIR}/extern/helm/libs/axis"
   )
 
   # Prefetch the venv + packages at configure time: configure typically runs
@@ -997,31 +1000,32 @@ if(Python3_Interpreter_FOUND)
             "PYTHONPATH=${CMAKE_BINARY_DIR}/src/python;CECE_CCPP_SUITE_EXE=${CMAKE_CURRENT_BINARY_DIR}/../src/driver/ccpp/tests/test_cece_ccpp_suite"
       )
     endif()
-    set(_bindings_pkg "${CMAKE_BINARY_DIR}/src/python/cece")
+    set(_bindings_pkg_parent "${CMAKE_BINARY_DIR}/src/python")
+    set(_bindings_ext_dir "${CMAKE_BINARY_DIR}/src/python/cece")
     # These legacy suites import both the top-level _cece_core extension
     # (package dir) and the cece package itself (parent dir).
     cece_add_pytest(
       test_enum_config_bindings
       test_enum_config_bindings.py
-      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      "${_bindings_pkg_parent}:${_bindings_ext_dir}"
       -v
     )
     cece_add_pytest(
       test_state_bindings
       test_state_bindings.py
-      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      "${_bindings_pkg_parent}:${_bindings_ext_dir}"
       -v
     )
     cece_add_pytest(
       test_compute_bindings
       test_compute_bindings.py
-      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      "${_bindings_pkg_parent}:${_bindings_ext_dir}"
       -v
     )
     cece_add_pytest(
       test_validator_logger_bindings
       test_validator_logger_bindings.py
-      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
+      "${_bindings_pkg_parent}:${_bindings_ext_dir}"
       -v
     )
     cece_add_pytest(
