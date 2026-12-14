@@ -9,12 +9,13 @@ import sys
 
 import pytest
 
-# Add the build output directory to the path so _cece_core can be imported
+# Add the build output directory to the path so the cece package (and its
+# _cece_core extension) can be imported with a single module identity.
 sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "build", "src", "python", "cece")
+    0, os.path.join(os.path.dirname(__file__), "..", "build", "src", "python")
 )
 
-import _cece_core
+from cece import _cece_core
 
 
 class TestVerticalDistributionMethodEnum:
