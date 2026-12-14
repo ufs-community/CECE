@@ -306,13 +306,15 @@ StepOutcome CeceSimulation::step(const std::string& step_start_iso, const std::s
         // Python-owned inputs persist across steps and take precedence over
         // freshly ingested file values for the same field. Apply them only
         // after ingestion, immediately before the compute core reads state.
-        for (const auto& [field, staged] : staged_import_fields_) {
-            rc = 0;
-            if (!set_import_profile(field, staged.values.data(), grid_.nx, band_.ny_local, staged.nz, &rc) || rc < 0) {
-                result.rc = rc < 0 ? rc : -1;
-                result.error = true;
-                LogFatal("[SIM] Could not apply staged external input '" + field + "'");
-                return result;
+        if (band_.ny_local > 0) {
+            for (const auto& [key, staged] : staged_import_fields_) {
+                rc = 0;
+                if (!apply_import_profile(key, key, staged.values.data(), grid_.nx, band_.ny_local, staged.nz, &rc) || rc < 0) {
+                    result.rc = rc < 0 ? rc : -1;
+                    result.error = true;
+                    LogFatal("[SIM] Could not apply staged external input '" + key + "'");
+                    return result;
+                }
             }
         }
 
@@ -558,7 +560,25 @@ bool CeceSimulation::set_import_field(const std::string& field, const double* da
     return set_import_profile(field, data_ptr, nx, ny_local, 1, rc);
 }
 
+std::string CeceSimulation::resolve_import_key(const std::string& field) const {
+    if (core_data_ptr_ == nullptr) return field;
+    auto* data = static_cast<cece::CeceInternalData*>(core_data_ptr_);
+    // Resolve through the configured mappings in the same order as
+    // CeceStateResolver::ResolveName: meteorology, then scale factor, then
+    // mask, else the name itself. A name that maps to nothing is still a
+    // valid import target under its own key, so resolution never fails here.
+    if (auto it = data->config.met_mapping.find(field); it != data->config.met_mapping.end()) return it->second;
+    if (auto it = data->config.scale_factor_mapping.find(field); it != data->config.scale_factor_mapping.end()) return it->second;
+    if (auto it = data->config.mask_mapping.find(field); it != data->config.mask_mapping.end()) return it->second;
+    return field;
+}
+
 bool CeceSimulation::set_import_profile(const std::string& field, const double* data_ptr, int nx, int ny_local, int nz, int* rc) {
+    return apply_import_profile(resolve_import_key(field), field, data_ptr, nx, ny_local, nz, rc);
+}
+
+bool CeceSimulation::apply_import_profile(const std::string& key, const std::string& field, const double* data_ptr, int nx, int ny_local, int nz,
+                                          int* rc) {
     if (rc != nullptr) {
         *rc = 0;
     }
@@ -583,22 +603,6 @@ bool CeceSimulation::set_import_profile(const std::string& field, const double* 
     }
 
     auto* data = static_cast<cece::CeceInternalData*>(core_data_ptr_);
-
-    // The cap passes the configured internal input name (a key of the
-    // meteorology/scale-factor/mask mappings). Resolve it to the import-state
-    // key the compute-side resolver reads under, using the same mapping order
-    // (CeceStateResolver::ResolveName): meteorology, then scale factor, then
-    // mask, else the name itself. A name that maps to nothing is still a valid
-    // import target under its own key, so resolution never fails here; the
-    // config parser already rejected unknown import keys.
-    std::string key = field;
-    if (auto it = data->config.met_mapping.find(field); it != data->config.met_mapping.end()) {
-        key = it->second;
-    } else if (auto it = data->config.scale_factor_mapping.find(field); it != data->config.scale_factor_mapping.end()) {
-        key = it->second;
-    } else if (auto it = data->config.mask_mapping.find(field); it != data->config.mask_mapping.end()) {
-        key = it->second;
-    }
 
     // Shape contract: the ESMF field's per-PET extents must match this rank's
     // band. The facade — not the cap — owns the decomposition, so a mismatch
@@ -665,7 +669,7 @@ bool CeceSimulation::stage_import_field(const std::string& field, const std::vec
         if (rc != nullptr) *rc = -1;
         return false;
     }
-    staged_import_fields_[field] = StagedImportField{values, nz};
+    staged_import_fields_[resolve_import_key(field)] = StagedImportField{values, nz};
     return true;
 }
 

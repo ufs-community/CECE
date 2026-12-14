@@ -51,6 +51,8 @@ def test_configured_simulation_runs_to_completion(tmp_path):
             column.set_inputs({'base_anthropogenic_nox': 2.})
             assert column.step(time='2020-01-01T00:00:00Z', dt=60).nox.item() == 4.
     """).replace("CONFIG", repr(str(config)))
+    # Subprocess: only one full simulation may be active per process and MPI
+    # is one-shot, so successive simulations must not pollute this process.
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -346,6 +348,44 @@ def test_simulation_coordinate_validation_uses_tolerance():
     )
     with pytest.raises(ValueError, match="do not match"):
         sim._validate_horizontal_coordinates("source", rejected)
+
+
+def test_staged_alias_and_canonical_names_share_one_slot(tmp_path):
+    original = Path(__file__).parent / "data" / "test_driver_mesh_config.yaml"
+    data = yaml.safe_load(original.read_text())
+    data["meteorology"] = {"CO_anthro": "EXT_CO"}
+    data["output"] = {"enabled": False, "fields": ["CO"]}
+    config = tmp_path / "simulation-alias.yaml"
+    config.write_text(yaml.safe_dump(data))
+    script = textwrap.dedent("""
+        import cece
+        import numpy as np
+        first = np.full((4, 4), 1.0)
+        second = np.full((4, 4), 2.0)
+        with cece.Model.from_config(CONFIG) as model:
+            model.set_inputs({'CO_anthro': first})
+            model.set_inputs({'EXT_CO': second})
+            result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
+            np.testing.assert_allclose(result.CO.values[:, :, 0], second)
+        with cece.Model.from_config(CONFIG) as model:
+            model.set_inputs({'EXT_CO': second})
+            model.set_inputs({'CO_anthro': first})
+            result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
+            np.testing.assert_allclose(result.CO.values[:, :, 0], first)
+        with cece.Model.from_config(CONFIG) as model:
+            model.set_inputs({'CO_anthro': first, 'EXT_CO': second})
+            result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
+            np.testing.assert_allclose(result.CO.values[:, :, 0], second)
+    """).replace("CONFIG", repr(str(config)))
+    # Subprocess: one active simulation per process (see above).
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_null_stream_config_is_empty_not_an_error():

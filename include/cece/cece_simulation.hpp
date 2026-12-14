@@ -327,6 +327,12 @@ class CeceSimulation {
 
     CeceSimulation() = default;
 
+    /// Resolve a caller-supplied import name to its import-state key through
+    /// the meteorology/scale-factor/mask mappings (exactly one hop).
+    std::string resolve_import_key(const std::string& field) const;
+    /// Apply a profile under an already-resolved import-state key.
+    bool apply_import_profile(const std::string& key, const std::string& field, const double* data_ptr, int nx, int ny_local, int nz, int* rc);
+
     // Test-only access, following the CeceDriverOrchestrator/
     // EndpointCacheTestAccess precedent: lets tests build an instance with a
     // known clock anchor and sentinel handles so Step's call sequence can be
