@@ -119,3 +119,81 @@ jobs:
           cp examples/cece_config_ex1.yaml cece_config.yaml
           export LD_LIBRARY_PATH="$(pwd)/build/lib:$(pwd)/build${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
           build/bin/cece_nuopc_app
+
+  python_ccpp:
+    runs-on: ubuntu-latest
+    name: Python and CCPP interfaces (CECE)
+    container: jcsda/docker-gnu-openmpi-dev:1.9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # Pinned framework from tests/data/interfaces/compatibility-lock.json;
+      # keep the ref in sync with ccpp_framework_commit there.
+      - name: Checkout pinned CCPP framework
+        uses: actions/checkout@v7
+        with:
+          repository: NCAR/ccpp-framework
+          ref: c4b7d9aed935e8985309e2d974ed43cb46324e50
+          path: ccpp-framework
+
+      - name: Configure safe Git directory
+        run: git config --global --add safe.directory '*'
+
+      - name: Install xmllint
+        run: |
+          command -v xmllint || (apt-get update && apt-get install -y libxml2-utils)
+
+      - name: Cache dependencies and build
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/_deps
+            build/lib
+            build/bin
+          key: ${{ runner.os }}-cece-deps-${{ hashFiles('**/CMakeLists.txt', 'cmake/*.cmake') }}-python-ccpp
+          restore-keys: |
+            ${{ runner.os }}-cece-deps-${{ hashFiles('**/CMakeLists.txt', 'cmake/*.cmake') }}-python-ccpp
+            ${{ runner.os }}-cece-deps-
+
+      - name: Install Python dependencies
+        run: |
+          source /opt/spack-environment/activate.sh
+          python3 -m pip install --upgrade pip
+          python3 -m pip install jinja2 numpy
+
+      - name: Configure and build CECE with Python and CCPP interfaces
+        run: |
+          source /opt/spack-environment/activate.sh
+          mkdir -p build
+          cd build
+          cmake .. -DENABLE_ESMF=ON -DCECE_MPIEXEC_CONTAINER_FLAGS=ON -DMPIEXEC_PREFLAGS="--allow-run-as-root;--oversubscribe" \
+            -DBUILD_PYTHON_BINDINGS=ON \
+            -DCECE_BUILD_CCPP=ON \
+            -DCECE_CCPP_TEST_STUBS=ON \
+            -DCECE_CCPP_FRAMEWORK_DIR="${GITHUB_WORKSPACE}/ccpp-framework"
+          make -j$(nproc)
+
+      # Guard against configure-time test gating silently dropping the
+      # Python/CCPP tests this job exists to run.
+      - name: Verify Python/CCPP tests are registered
+        run: |
+          cd build
+          ctest -N > /tmp/ctest-list.txt
+          for test in ccpp_generated_suite ccpp_metadata ccpp_numerical_parity \
+                      test_python_extension_identity test_python_model \
+                      test_python_simulation; do
+            grep -q "${test}" /tmp/ctest-list.txt || { echo "MISSING TEST: ${test}"; exit 1; }
+          done
+          cat /tmp/ctest-list.txt | tail -3
+
+      - name: Run Python/CCPP tests
+        run: |
+          source /opt/spack-environment/activate.sh
+          cd build
+          ctest --output-on-failure -R 'ccpp|test_python|test_sources|test_monetio|test_earthaccess|test_point|test_state|test_enum|test_compute|test_validator|test_source_time'

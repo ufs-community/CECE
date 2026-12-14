@@ -957,6 +957,7 @@ if(Python3_Interpreter_FOUND)
       _script
       test_python_config_parity
       test_python_result_lifetime
+      test_python_extension_identity
       test_python_model
       test_python_field_validation
       test_source_time_selection
@@ -976,14 +977,38 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_BINARY_DIR}/src/python"
       )
     endif()
+    if(CECE_BUILD_CCPP AND CECE_CCPP_FRAMEWORK_DIR)
+      cece_add_pytest(
+        ccpp_metadata
+        ccpp/test_metadata.py
+        "${CMAKE_BINARY_DIR}/src/python"
+      )
+      set_tests_properties(
+        ccpp_metadata
+        PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_BINARY_DIR}/src/python;CCPP_FRAMEWORK=${CECE_CCPP_FRAMEWORK_DIR}"
+      )
+      cece_add_pytest(
+        ccpp_numerical_parity
+        ccpp/test_numerical_parity.py
+        "${CMAKE_BINARY_DIR}/src/python"
+      )
+      set_tests_properties(
+        ccpp_numerical_parity
+        PROPERTIES
+          ENVIRONMENT
+            "PYTHONPATH=${CMAKE_BINARY_DIR}/src/python;CECE_CCPP_SUITE_EXE=${CMAKE_CURRENT_BINARY_DIR}/../src/driver/ccpp/tests/test_cece_ccpp_suite"
+      )
+    endif()
     set(_bindings_pkg "${CMAKE_BINARY_DIR}/src/python/cece")
-    cece_add_pytest(test_enum_config_bindings test_enum_config_bindings.py "${_bindings_pkg}" -v)
-    cece_add_pytest(test_state_bindings test_state_bindings.py "${_bindings_pkg}" -v)
-    cece_add_pytest(test_compute_bindings test_compute_bindings.py "${_bindings_pkg}" -v)
+    # These legacy suites import both the top-level _cece_core extension
+    # (package dir) and the cece package itself (parent dir).
+    cece_add_pytest(test_enum_config_bindings test_enum_config_bindings.py "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}" -v)
+    cece_add_pytest(test_state_bindings test_state_bindings.py "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}" -v)
+    cece_add_pytest(test_compute_bindings test_compute_bindings.py "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}" -v)
     cece_add_pytest(
       test_validator_logger_bindings
       test_validator_logger_bindings.py
-      "${_bindings_pkg}"
+      "${CMAKE_BINARY_DIR}/src/python:${_bindings_pkg}"
       -v
     )
     cece_add_pytest(
