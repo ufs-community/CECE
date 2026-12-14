@@ -85,7 +85,20 @@ def _scheme_import_contract(config, levels):
 
 
 def _configured_import_contract(config, levels):
-    """Collect field names and known units consumed by the CECE execution."""
+    """Collect field names and known units consumed by the CECE execution.
+
+    Parameters
+    ----------
+    config : dict
+        Parsed CECE driver configuration.
+    levels : int
+        Number of vertical levels used for scheme descriptors.
+
+    Returns
+    -------
+    tuple of (set of str, dict)
+        Import field names and their known canonical units.
+    """
     fields = _species_import_fields(config) | _stream_import_fields(config)
     units = {}
     for section in ("meteorology", "scale_factors", "masks"):
@@ -178,12 +191,24 @@ class Simulation:
 
     @property
     def grid(self):
-        """Grid: Resolved global geometry."""
+        """Resolved global geometry.
+
+        Returns
+        -------
+        Grid
+            Resolved global geometry.
+        """
         return self._grid
 
     @property
     def complete(self):
-        """bool: Whether the configured simulation has completed."""
+        """Whether the configured simulation has completed.
+
+        Returns
+        -------
+        bool
+            Whether the configured simulation has completed.
+        """
         return self._complete
 
     def step(self, *, time, dt):

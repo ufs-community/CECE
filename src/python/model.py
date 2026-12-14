@@ -119,10 +119,21 @@ class Model:
         self._specs = {}
         self._outputs = {}
         self._required = set()
+        self._caller_units = {}
         for descriptor in self._runtime.descriptors:
+            caller_input = next(
+                (
+                    s.name
+                    for s in descriptor.fields
+                    if not s.output and s.units == "caller"
+                ),
+                None,
+            )
             for spec in descriptor.fields:
                 if spec.output:
                     self._outputs[spec.name] = spec
+                    if spec.units == "caller" and caller_input is not None:
+                        self._caller_units[spec.name] = caller_input
                 else:
                     self._specs[spec.name] = spec
                     if spec.required:
@@ -134,7 +145,13 @@ class Model:
 
     @property
     def options(self):
-        """An independent snapshot; scientific configuration is fixed per model."""
+        """An independent snapshot; scientific configuration is fixed per model.
+
+        Returns
+        -------
+        dict
+            Independent snapshot of the scheme options.
+        """
         return deepcopy(self._options)
 
     @property
@@ -348,7 +365,10 @@ class Model:
                 self._grid.dims + (() if spec.axis == "surface" else (spec.axis,)),
                 values[name],
                 {
-                    "units": self._input_units.get("base_anthropogenic_nox", "unknown")
+                    "units": self._input_units.get(
+                        self._caller_units.get(name, "base_anthropogenic_nox"),
+                        "unknown",
+                    )
                     if spec.units == "caller"
                     else spec.units
                 },
