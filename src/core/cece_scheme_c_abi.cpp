@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 
 #include "cece/cece_scheme_runtime.hpp"
 
@@ -14,7 +15,7 @@ std::mutex api_mutex;
 std::map<cece_scheme_handle, std::unique_ptr<cece::SchemeRuntime>> instances;
 cece_scheme_handle next_handle = 1;
 bool owns_kokkos = false;
-void message(char* dest, int cap, const std::string& text) {
+void message(char* dest, int cap, std::string_view text) {
     if (!dest || cap <= 0) return;
     auto length = std::min(text.size(), static_cast<std::size_t>(cap - 1));
     std::memcpy(dest, text.data(), length);
@@ -22,13 +23,14 @@ void message(char* dest, int cap, const std::string& text) {
 }
 template <class Function>
 int guarded(char* error, int cap, Function&& operation) noexcept {
-    std::lock_guard<std::mutex> lock(api_mutex);
+    std::unique_lock<std::mutex> lock;
     try {
+        lock = std::unique_lock<std::mutex>(api_mutex);
         operation();
         message(error, cap, "");
         return 0;
     } catch (const std::exception& exception) {
-        message(error, cap, exception.what());
+        message(error, cap, exception.what() ? exception.what() : "");
         return -1;
     } catch (...) {
         message(error, cap, "Unknown CECE scheme failure");
@@ -101,8 +103,11 @@ int cece_scheme_output_name(cece_scheme_handle handle, int index, char* name, in
 }
 int cece_scheme_destroy(cece_scheme_handle handle, char* error, int cap) {
     return guarded(error, cap, [&] {
-        runtime(handle).close();
-        instances.erase(handle);
+        auto it = instances.find(handle);
+        if (it == instances.end()) throw std::invalid_argument("Invalid or destroyed CECE scheme handle");
+        auto instance = std::move(it->second);
+        instances.erase(it);
+        instance->close();
     });
 }
 int cece_scheme_finalize_runtime(char* error, int cap) {
