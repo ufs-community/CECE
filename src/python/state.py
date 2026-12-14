@@ -93,10 +93,15 @@ class FieldDict(Mapping[str, np.ndarray]):
     fields_dict : dict
         Mapping of field names to ``CeceField`` objects. This dict is
         shared with the owning ``CeceState`` and mutated in place.
+    setter : Callable[[str, numpy.ndarray], None], optional
+        Called as ``setter(name, value)`` when a field is assigned through
+        this dict instead of storing into ``fields_dict`` directly.
     """
 
     def __init__(
-        self, fields_dict: dict[str, CeceField], setter: Callable | None = None
+        self,
+        fields_dict: dict[str, CeceField],
+        setter: Callable[[str, np.ndarray], None] | None = None,
     ) -> None:
         self._fields = fields_dict
         self._setter = setter

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 
 def _utc_naive(timestamp):
     if timestamp.tzinfo is not None:
@@ -188,17 +190,16 @@ def regrid_rectilinear(field, target_grid, *, method):
                 "Regridding requires the AXIS Python package from HELM"
             ) from exc
         target = xr.Dataset(coords=target_grid.coordinates())
-        regridder = axis.Regridder(
-            source.to_dataset(name="_cece_field"),
-            target,
-            method="nearest",
-            unmapped="error",
-            norm_type="dstarea",
-        )
-        try:
+        with contextlib.closing(
+            axis.Regridder(
+                source.to_dataset(name="_cece_field"),
+                target,
+                method="nearest",
+                unmapped="error",
+                norm_type="dstarea",
+            )
+        ) as regridder:
             result = np.asarray(regridder(source).values).copy()
-        finally:
-            regridder.close()
     return xr.DataArray(
         result.reshape(target_grid.shape),
         dims=target_grid.dims,
@@ -313,17 +314,16 @@ def sample_point(field, *, longitude, latitude, max_distance_km):
         )
     lat = np.asarray(field.latitude.values, dtype=float)
     lon = np.asarray(field.longitude.values, dtype=float)
-    latitude, longitude, max_distance_km = (
-        float(latitude),
-        float(longitude),
-        float(max_distance_km),
-    )
+    latitude = float(latitude)
+    longitude = float(longitude)
+    max_distance_km = float(max_distance_km)
     if (
         not np.isfinite(latitude)
         or abs(latitude) > 90
         or not np.isfinite(longitude)
         or not np.isfinite(max_distance_km)
         or max_distance_km < 0
+        or max_distance_km > 21_000
         or not lat.size
         or not lon.size
         or not np.isfinite(lat).all()
@@ -331,18 +331,18 @@ def sample_point(field, *, longitude, latitude, max_distance_km):
         or np.any(np.abs(lat) > 90)
     ):
         raise ValueError(
-            "Point sampling requires finite valid coordinates and nonnegative distance"
+            "Point sampling requires finite valid coordinates and a distance between 0 and 21000 km"
         )
     delta_lon = np.deg2rad((lon - longitude + 180.0) % 360.0 - 180.0)
     lat_rad = np.deg2rad(lat)
     target_lat = np.deg2rad(latitude)
-    hav = (
+    haversine_sq = (
         np.sin((lat_rad[:, None] - target_lat) / 2.0) ** 2
         + np.cos(lat_rad[:, None])
         * np.cos(target_lat)
         * np.sin(delta_lon[None, :] / 2.0) ** 2
     )
-    distances = 2.0 * 6371.0 * np.arcsin(np.sqrt(np.clip(hav, 0.0, 1.0)))
+    distances = 2.0 * 6371.0 * np.arcsin(np.sqrt(np.clip(haversine_sq, 0.0, 1.0)))
     iy, ix = np.unravel_index(np.argmin(distances), distances.shape)
     distance = float(distances[iy, ix])
     if distance > max_distance_km:

@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Mapping, Sequence
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
 from .base import DatasetSource
+
+if TYPE_CHECKING:
+    from typing import Self
+
+    import numpy as np
+    import pandas as pd
+    import xarray as xr
 
 
 class MonetioSource:
@@ -27,7 +38,15 @@ class MonetioSource:
     screening, and retrieval-to-emission conversion are not performed here.
     """
 
-    def __init__(self, source, files=None, *, variables, tolerance, **reader_options):
+    def __init__(
+        self,
+        source: str,
+        files: str | Sequence[str] | None = None,
+        *,
+        variables: Sequence[str],
+        tolerance: str | timedelta | pd.Timedelta,
+        **reader_options: Any,
+    ) -> None:
         self.source = source
         self.files = files
         self.variables = tuple(variables)
@@ -38,7 +57,7 @@ class MonetioSource:
         self._delegate = None
         self._closed = False
 
-    def open(self):
+    def open(self) -> MonetioSource:
         """Load the dataset on first use and return this source.
 
         Returns
@@ -72,15 +91,21 @@ class MonetioSource:
             )
         return self
 
-    def read(self, time, selection=None):
+    def read(
+        self,
+        time: datetime | np.datetime64 | str,
+        selection: Mapping[Hashable, Hashable | Sequence[Hashable] | slice]
+        | None = None,
+    ) -> xr.Dataset:
         """Read selected variables at a bounded time.
 
         Parameters
         ----------
         time : datetime-like
             Requested valid time.
-        selection : mapping, optional
-            Explicit coordinate labels for ensemble and forecast dimensions.
+        selection : Mapping[Hashable, Hashable | Sequence[Hashable] | slice], optional
+            Explicit coordinate labels for ensemble and forecast dimensions;
+            see :meth:`DatasetSource.read` for the required keys.
 
         Returns
         -------
@@ -90,15 +115,15 @@ class MonetioSource:
         self.open()
         return self._delegate.read(time, selection)
 
-    def close(self):
+    def close(self) -> None:
         """Close the loaded dataset; repeated calls have no effect."""
         if not self._closed:
             if self._delegate is not None:
                 self._delegate.close()
             self._closed = True
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self.open()
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: object) -> None:
         self.close()

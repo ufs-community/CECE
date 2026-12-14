@@ -6,33 +6,32 @@ import xarray as xr
 from cece import Grid
 from cece.preparation import regrid_rectilinear
 
+LATITUDE = [-45.0, 0.0, 45.0]
+LONGITUDE = [0.0, 90.0, 180.0, 270.0]
+
 
 def test_passthrough_retains_values_units_and_target_coordinates():
     source = xr.DataArray(
         np.arange(12.0).reshape(3, 4),
         dims=("latitude", "longitude"),
-        coords={"latitude": [-45.0, 0.0, 45.0], "longitude": [0.0, 90.0, 180.0, 270.0]},
+        coords={"latitude": LATITUDE, "longitude": LONGITUDE},
         attrs={"units": "K"},
         name="temperature",
     )
-    grid = Grid.structured(
-        longitude=[0.0, 90.0, 180.0, 270.0], latitude=[-45.0, 0.0, 45.0]
-    )
+    grid = Grid.structured(longitude=LONGITUDE, latitude=LATITUDE)
     result = regrid_rectilinear(source, grid, method="passthrough")
     xr.testing.assert_identical(result, source)
 
 
-def test_regrid_uses_axis_for_nearest_neighbor():
+def test_axis_nearest_regrid_agrees_at_original_points():
     pytest.importorskip("axis")
     source = xr.DataArray(
         np.arange(12.0).reshape(3, 4),
         dims=("latitude", "longitude"),
-        coords={"latitude": [-45.0, 0.0, 45.0], "longitude": [0.0, 90.0, 180.0, 270.0]},
+        coords={"latitude": LATITUDE, "longitude": LONGITUDE},
         attrs={"units": "K"},
     )
-    grid = Grid.structured(
-        longitude=[0.0, 90.0, 180.0, 270.0], latitude=[-45.0, 0.0, 45.0]
-    )
+    grid = Grid.structured(longitude=LONGITUDE, latitude=LATITUDE)
     result = regrid_rectilinear(source, grid, method="nearest")
     np.testing.assert_allclose(result.values, source.values)
 
@@ -85,7 +84,6 @@ def test_regrid_rejects_missing_values():
 @pytest.mark.parametrize("axis_first", [True, False])
 def test_axis_and_model_share_runtime_across_initialization_orders(axis_first):
     pytest.importorskip("axis")
-    import os
     import subprocess
     import sys
     import textwrap
@@ -111,7 +109,6 @@ def test_axis_and_model_share_runtime_across_initialization_orders(axis_first):
     """).replace("FIRST", repr(axis_first))
     result = subprocess.run(
         [sys.executable, "-c", script],
-        env=os.environ.copy(),
         capture_output=True,
         text=True,
         timeout=60,
