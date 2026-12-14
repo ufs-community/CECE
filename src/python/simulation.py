@@ -11,6 +11,7 @@ import numpy as np
 import yaml
 
 from . import _cece_core
+from .exceptions import CeceConfigError
 from .grid import Grid
 from .model import _seconds
 
@@ -38,7 +39,7 @@ def _species_import_fields(config):
 
 def _stream_import_fields(config):
     fields = set()
-    for stream in (config.get("cece_data", {}) or {}).get("streams", []):
+    for stream in (config.get("cece_data", {}) or {}).get("streams") or []:
         variables = stream.get("variables")
         if isinstance(variables, Mapping):
             fields.update(variables.values())
@@ -68,10 +69,13 @@ def _scheme_import_contract(config, levels):
             descriptor = _cece_core.describe_scheme(
                 name, yaml.safe_dump(options), levels
             )
-        except (ValueError, RuntimeError):
+        except CeceConfigError as error:
+            if not str(error).startswith("Scheme has no reviewed column contract"):
+                raise
             # Registered schemes without a reviewed generic field descriptor
             # remain usable by the native simulation, but cannot be inferred
-            # as external Python imports here.
+            # as external Python imports here. Other configuration errors
+            # (e.g. bad options for a scheme with a contract) still surface.
             continue
         for spec in descriptor.fields:
             if not spec.output:
@@ -237,7 +241,10 @@ class Simulation:
                 .reshape(self._shape, order="F")
                 .copy()
             )
-            output[name] = (("longitude", "latitude", "level"), values)
+            output[name] = (
+                ("latitude", "longitude", "level"),
+                values.transpose(1, 0, 2),
+            )
         return xr.Dataset(
             output,
             coords={
@@ -272,6 +279,14 @@ class Simulation:
         dims = self._validate_level_coordinates(source_name, value)
         return np.asarray(value.transpose(*dims).values, dtype=float)
 
+    @staticmethod
+    def _coordinates_match(actual, expected):
+        actual = np.asarray(actual)
+        expected = np.asarray(expected)
+        return actual.shape == expected.shape and np.allclose(
+            actual, expected, rtol=0, atol=1e-10
+        )
+
     def _validate_horizontal_coordinates(self, source_name, value):
         for coordinate, expected in (
             ("longitude", self._grid.longitude),
@@ -281,25 +296,23 @@ class Simulation:
                 raise ValueError(
                     f"External field {source_name!r}: {coordinate} coordinates are required"
                 )
-            if not np.array_equal(np.asarray(value[coordinate]), np.asarray(expected)):
+            if not self._coordinates_match(value[coordinate], expected):
                 raise ValueError(
                     f"External field {source_name!r} coordinates do not match the simulation grid"
                 )
 
     def _validate_level_coordinates(self, source_name, value):
         if "level" not in value.dims:
-            return ("longitude", "latitude")
+            return ("latitude", "longitude")
         if "level" not in value.coords:
             raise ValueError(
                 f"External field {source_name!r}: level coordinates are required"
             )
-        if not np.array_equal(
-            np.asarray(value["level"]), np.asarray(self._grid.levels)
-        ):
+        if not self._coordinates_match(value["level"], self._grid.levels):
             raise ValueError(
                 f"External field {source_name!r} level coordinates do not match the simulation grid"
             )
-        return ("longitude", "latitude", "level")
+        return ("latitude", "longitude", "level")
 
     def _prepare_external_field(self, source_name, name, value):
         if hasattr(value, "dims") and hasattr(value, "attrs"):
@@ -307,26 +320,19 @@ class Simulation:
         else:
             array = np.asarray(value, dtype=float)
         nx, ny, grid_nz = self._shape
-        if array.shape not in ((nx, ny), (nx, ny, grid_nz)):
+        if array.shape not in ((ny, nx), (ny, nx, grid_nz)):
             raise ValueError(
-                f"External field {name!r} has shape {array.shape}; expected {(nx, ny)} or {(nx, ny, grid_nz)}"
+                f"External field {name!r} has shape {array.shape}; expected {(ny, nx)} or {(ny, nx, grid_nz)}"
             )
         if not np.isfinite(array).all():
             raise ValueError(f"External field {name!r} contains non-finite values")
-        return np.asfortranarray(array)
+        # Public fields use (latitude, longitude[, level]); native staging
+        # stores (longitude, latitude[, level]) in Fortran order.
+        native = array.T if array.ndim == 2 else array.transpose(1, 0, 2)
+        return np.asfortranarray(native)
 
     def _validate_input_ownership(self, prepared):
-        file_targets = set()
-        stream_config = self._config_data.get("cece_data", {})
-        for stream in stream_config.get("streams", []):
-            variables = stream.get("variables") or [stream.get("name", "")]
-            if isinstance(variables, Mapping):
-                file_targets.update(variables.values())
-            else:
-                file_targets.update(
-                    item if isinstance(item, str) else item.get("model", "")
-                    for item in variables
-                )
+        file_targets = _stream_import_fields(self._config_data)
         config_mapping = {}
         for section in ("meteorology", "scale_factors", "masks"):
             config_mapping.update(self._config_data.get(section, {}) or {})
@@ -346,8 +352,9 @@ class Simulation:
         ----------
         data : mapping or xarray.Dataset
             Fields in canonical CECE units. NumPy fields use
-            ``(longitude, latitude)`` for surfaces or
-            ``(longitude, latitude, level)`` for profiles. Labeled fields must
+            ``(latitude, longitude)`` for surfaces or
+            ``(latitude, longitude, level)`` for profiles, matching
+            ``Simulation.grid.shape``. Labeled fields must
             declare units, may reorder these named dimensions, and must carry
             coordinates matching this simulation grid. Units are checked when
             the configured scheme declares a concrete field unit; source-contract
@@ -402,7 +409,7 @@ class Simulation:
         # Validate the entire update above before changing the native model.
         for name, array in prepared.items():
             nz = array.shape[2] if array.ndim == 3 else 1
-            self._native.set_input(name, array.ravel(order="F").tolist(), nx, ny, nz)
+            self._native.set_input(name, array, nx, ny, nz)
 
     def close(self):
         """Release simulation resources without finalizing the host runtime."""

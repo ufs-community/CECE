@@ -127,8 +127,9 @@ with cece.Model.from_config('cece_control.yaml', execution='simulation') as run:
 
 This interface supports one MPI rank, rectilinear grids, and one active full
 simulation per process. `run.set_inputs()` accepts canonical-unit surface
-arrays shaped `(longitude, latitude)` or profiles shaped
-`(longitude, latitude, level)`, plus labeled xarray fields with unit metadata and
+arrays shaped `(latitude, longitude)` or profiles shaped
+`(latitude, longitude, level)` — the same axis order as `run.grid.shape` —
+plus labeled xarray fields with unit metadata and
 the exact simulation coordinates. Units are checked for fields with a reviewed
 scheme descriptor with a concrete unit; `source_contract` fields only require
 declared units. Other configured import fields are assumed to already use the
