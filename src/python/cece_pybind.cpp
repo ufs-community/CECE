@@ -9,7 +9,6 @@
 #include "cece/cece_config.hpp"
 #include "cece/cece_config_validator.hpp"
 #include "cece/cece_logger.hpp"
-#include "cece/cece_performance_diagnostics.hpp"
 #include "cece/cece_stacking_engine.hpp"
 #include "cece/cece_state.hpp"
 #include "conf/config.hpp"
@@ -472,36 +471,6 @@ PYBIND11_MODULE(_cece_core, m) {
             }
         },
         "Get the current CECE log level as a string.");
-
-    m.def(
-        "get_diagnostics",
-        []() {
-            const auto& diagnostics = cece::PerformanceDiagnostics::GetInstance();
-            py::dict timings;
-            for (const auto& [name, timing] : diagnostics.Timings()) {
-                py::dict record;
-                record["total_time_ms"] = timing.total_time_ms;
-                record["call_count"] = timing.call_count;
-                record["average_time_ms"] = timing.GetAverageTime();
-                record["min_time_ms"] = timing.min_time_ms;
-                record["max_time_ms"] = timing.max_time_ms;
-                timings[py::str(name)] = std::move(record);
-            }
-            py::dict memory;
-            for (const auto& [name, values] : diagnostics.Memory()) {
-                py::dict record;
-                record["current_memory_bytes"] = values.current_memory_bytes;
-                record["peak_memory_bytes"] = values.peak_memory_bytes;
-                memory[py::str(name)] = std::move(record);
-            }
-            py::dict result;
-            result["timings"] = std::move(timings);
-            result["memory"] = std::move(memory);
-            return result;
-        },
-        "Return timing and memory diagnostics grouped by component name.");
-
-    m.def("reset_diagnostics", []() { cece::PerformanceDiagnostics::GetInstance().Clear(); }, "Clear all accumulated timing and memory diagnostics.");
 
     // --- Execution Space Bindings ---
 
