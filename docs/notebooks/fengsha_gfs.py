@@ -677,6 +677,54 @@ print("for scale: published global dust emission budgets are 1000-3000 Tg/yr. Th
       "above that range as missing erodibility alone")
 
 # %% [markdown]
+# ## 5b. Calibrated levers (2500 Tg/yr annual fit)
+#
+# The two YAML files deliberately keep the **reference constants** (`alpha = 1.0`,
+# `c_tune = 0.05`): their identical-forcing contract is what makes the ON/OFF comparison
+# above meaningful. The calibrated values below were fitted separately, on the same
+# inputs this notebook uses (LAI fed raw, per-source coverage masks), over **four
+# representative months of 2026 (Jan/Apr/Jul/Oct)** and verified end-to-end at
+# 2500.0 Tg/yr with 0.00 % error (`cache/calibrated_2500*.json` on the analysis machine).
+#
+# Both levers are *exact linear prefactors* in the kernel -- Webb's `alpha` and the
+# brittle branch's `c_tune` (verified to 1e-16 relative error) -- so
+# `tuned_total = reference_total * value / reference` needs no re-run to predict, and
+# the table below applies them to this window's own results. The annual fit is against
+# the four-month annualisation, **not** this single window: July runs ~1.2x the annual
+# mean rate, so the July-reprojected column here reads above 2500 by design.
+#
+# | branch | threshold set | lever | reference | calibrated (2500 Tg/yr) |
+# |---|---|---|---|---|
+# | brittle | `uthres` | `c_tune` | 0.05 | **0.014864** |
+# | brittle | `uthres_sg` | `c_tune` | 0.05 | **0.026720** |
+# | webb | `uthres` | `alpha` | 1.0 | **0.673944** |
+# | webb | `uthres_sg` | `alpha` | 1.0 | **1.045416** |
+#
+# At equal annual totals the branches still differ in *seasonality*: the brittle runs
+# are ~15-22 % colder in January and hotter in July (its `u*^(2+kappa)` wind sensitivity
+# concentrates emission into strong-wind events). Same budget, different temporal
+# distribution -- relevant if this feeds a transport model.
+
+# %%
+# (lever name, reference value, calibrated value for a 2500 Tg/yr four-month annual fit)
+CALIBRATED = {
+    ("brittle", "uthres"): ("c_tune", 0.05, 0.014864),
+    ("brittle", "uthres_sg"): ("c_tune", 0.05, 0.026720),
+    ("webb", "uthres"): ("alpha", 1.0, 0.673944),
+    ("webb", "uthres_sg"): ("alpha", 1.0, 1.045416),
+}
+
+print(f"\n{'flux':<9}{'set':<10}{'lever':<8}{'value':>10}{'window Tg':>12}"
+      f"{'reproj Tg/yr':>14}")
+for (flux, threshold), tg in WINDOW_TG.items():
+    lever, ref, value = CALIBRATED[(flux, threshold)]
+    tuned_tg = tg * value / ref  # exact: the lever is a linear prefactor on every cell
+    annual = tuned_tg * 365.0 / max(WINDOW_DAYS, 1e-9)
+    print(f"{flux:<9}{threshold:<10}{lever:<8}{value:>10.6f}{tuned_tg:>12.2f}{annual:>14.0f}")
+print("reproj is this window's rate x 365 (July runs hot); the levers were fitted so the")
+print("Jan/Apr/Jul/Oct annualisation -- not July alone -- lands on 2500 Tg/yr.")
+
+# %% [markdown]
 # ## 6. Maps and totals
 #
 # Geography first, then the numbers behind it: this path is still a data-pipeline demonstration, and
