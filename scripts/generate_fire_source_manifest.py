@@ -9,7 +9,6 @@ from pathlib import Path
 
 import yaml
 
-
 PRODUCTS = {
     "gbbepx-v4r0": ("GBBEPx-all01GRID", "v4r0", timedelta(days=1), "day"),
     "gbbepx-v5r0": ("GBBEPx-all01GRID", "v5r0", timedelta(days=1), "day"),
@@ -58,11 +57,17 @@ def make_source(directory, adapter, timestamp):
         end = datetime.strptime(match[2], "%Y%m%d%H%M%S0")
         created = datetime.strptime(match[3], "%Y%m%d%H%M%S0")
     except ValueError as error:
-        raise ValueError(f"invalid timestamp in product filename: {path.name}") from error
+        raise ValueError(
+            f"invalid timestamp in product filename: {path.name}"
+        ) from error
     if start != timestamp:
-        raise ValueError(f"product start does not match requested timestamp: {path.name}")
+        raise ValueError(
+            f"product start does not match requested timestamp: {path.name}"
+        )
     if end != start + interval - timedelta(seconds=1):
-        raise ValueError(f"product end does not match the expected interval: {path.name}")
+        raise ValueError(
+            f"product end does not match the expected interval: {path.name}"
+        )
     return {
         "source_id": f"{adapter}-{stamp[:8]}-{unit}-{stamp[8:10]}",
         "adapter_id": adapter,
@@ -83,16 +88,29 @@ def make_source(directory, adapter, timestamp):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--input_source", required=True, choices=[*PRODUCTS, *ALIASES],
+        "--input_source",
+        required=True,
+        choices=[*PRODUCTS, *ALIASES],
         help="Product adapter (gbbepx_v4 and gbbepx_v5 are aliases)",
     )
-    parser.add_argument("--input_path", required=True, type=Path, help="Product directory")
-    parser.add_argument("--start", type=parse_time, help="Inclusive UTC start (YYYYMMDDHHMM)")
-    parser.add_argument("--end", type=parse_time, help="Exclusive UTC end (YYYYMMDDHHMM)")
     parser.add_argument(
-        "--time_range", nargs="+", type=parse_time, help="Individual UTC timestamps (YYYYMMDDHHMM)"
+        "--input_path", required=True, type=Path, help="Product directory"
     )
-    parser.add_argument("--output", required=True, type=Path, help="Output source manifest")
+    parser.add_argument(
+        "--start", type=parse_time, help="Inclusive UTC start (YYYYMMDDHHMM)"
+    )
+    parser.add_argument(
+        "--end", type=parse_time, help="Exclusive UTC end (YYYYMMDDHHMM)"
+    )
+    parser.add_argument(
+        "--time_range",
+        nargs="+",
+        type=parse_time,
+        help="Individual UTC timestamps (YYYYMMDDHHMM)",
+    )
+    parser.add_argument(
+        "--output", required=True, type=Path, help="Output source manifest"
+    )
     args = parser.parse_args()
 
     adapter = ALIASES.get(args.input_source, args.input_source)
@@ -106,20 +124,31 @@ def main():
             parser.error("provide both --start and --end, or --time_range")
         duration = args.end - args.start
         if duration <= timedelta(0) or duration % interval:
-            parser.error("the range must contain a whole, positive number of product intervals")
-        timestamps = [args.start + index * interval for index in range(duration // interval)]
+            parser.error(
+                "the range must contain a whole, positive number of product intervals"
+            )
+        timestamps = [
+            args.start + index * interval for index in range(duration // interval)
+        ]
 
     if len(set(timestamps)) != len(timestamps):
         parser.error("timestamps must be unique")
-    if any(t.minute != 0 or (interval == timedelta(days=1) and t.hour != 0) for t in timestamps):
-        parser.error("GBBEPx timestamps must be at 00:00 UTC and RAVE timestamps on the hour")
+    if any(
+        t.minute != 0 or (interval == timedelta(days=1) and t.hour != 0)
+        for t in timestamps
+    ):
+        parser.error(
+            "GBBEPx timestamps must be at 00:00 UTC and RAVE timestamps on the hour"
+        )
     if not args.input_path.is_dir():
         parser.error(f"input directory does not exist: {args.input_path}")
 
     try:
         sources = [make_source(args.input_path, adapter, time) for time in timestamps]
         with args.output.open("w", encoding="utf-8") as output:
-            yaml.safe_dump({"schema_version": 1, "sources": sources}, output, sort_keys=False)
+            yaml.safe_dump(
+                {"schema_version": 1, "sources": sources}, output, sort_keys=False
+            )
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"Generated {args.output} with {len(sources)} sources")
