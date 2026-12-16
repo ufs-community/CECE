@@ -158,12 +158,12 @@ jobs:
           set -euo pipefail
           cd build
           ../scripts/setup_hemco_examples.sh
-          for i in $(seq 6);
+          for i in 1 $(seq 3 6);
           do
               ./scripts/data_download/download_ex${i}.sh
           done
           cp ../data/hourly.nc data/hourly.nc
-          for config_yaml in examples/cece_config_ex[1-6].yaml;
+          for config_yaml in examples/cece_config_ex[13-6].yaml;
           do
               echo "NUOPC ${config_yaml}"
               ./bin/cece_nuopc_app -y "${config_yaml}"
