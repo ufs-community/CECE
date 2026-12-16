@@ -121,24 +121,6 @@ jobs:
               build/cece_standalone_driver "${config_yaml}"
           done
 
-      - name: Run all generated examples
-        run: |
-          source /opt/spack-environment/activate.sh
-          set -euo pipefail
-          cd build
-          ../scripts/setup_hemco_examples.sh
-          for i in $(seq 6);
-          do
-              ./scripts/data_download/download_ex${i}.sh
-          done
-          for config_yaml in examples/cece_config_ex[1-6].yaml;
-          do
-              echo "NUOPC ${config_yaml}"
-              ./bin/cece_nuopc_app -y "${config_yaml}"
-              echo "Standalone ${config_yaml}"
-              ./cece_standalone_driver "${config_yaml}"
-          done
-
       - name: Run HEMCO parity examples
         run: |
           source /opt/spack-environment/activate.sh
@@ -169,3 +151,21 @@ jobs:
           cp examples/cece_config_ex1.yaml cece_config.yaml
           export LD_LIBRARY_PATH="$(pwd)/build/lib:$(pwd)/build${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
           build/bin/cece_nuopc_app
+
+      - name: Run all generated examples
+        run: |
+          source /opt/spack-environment/activate.sh
+          set -euo pipefail
+          cd build
+          ../scripts/setup_hemco_examples.sh
+          for i in $(seq 6);
+          do
+              ./scripts/data_download/download_ex${i}.sh
+          done
+          for config_yaml in examples/cece_config_ex[1-6].yaml;
+          do
+              echo "NUOPC ${config_yaml}"
+              ./bin/cece_nuopc_app -y "${config_yaml}"
+              echo "Standalone ${config_yaml}"
+              ./cece_standalone_driver "${config_yaml}"
+          done
