@@ -146,6 +146,35 @@ GBBEPx uses `gbbepx-v4r0` or `gbbepx-v5r0` and daily intervals; RAVE uses
 versions to `v5r0`. The declarations must agree with the files. Normalization
 currently requires local files; preparation does not download remote products.
 
+For NOAA files named like
+`GBBEPx-all01GRID_v5r0_blend_sYYYYMMDDHHMMSS0_eYYYYMMDDHHMMSS0_cYYYYMMDDHHMMSS0.nc`
+or the equivalent RAVE product, generate a source manifest instead of editing
+each entry manually. For example, from the repository root:
+
+```bash
+python scripts/generate_fire_source_manifest.py \
+  --input_source gbbepx_v5 \
+  --input_path /path/to/gbbepx \
+  --start 202606300000 \
+  --end 202607030000 \
+  --output /path/to/gbbepx_v5_sources.yaml
+```
+
+Replace the paths with your input directory and desired manifest location; the
+output directory must already exist. Supported adapters are `gbbepx-v4r0`,
+`gbbepx-v5r0`, and `rave-v2r0` (`gbbepx_v4` and `gbbepx_v5` are aliases).
+Times are UTC in `YYYYMMDDHHMM` format, with an inclusive start and exclusive
+end. GBBEPx timestamps must be at midnight and RAVE timestamps on the hour;
+the range must contain whole daily or hourly intervals. Alternatively, replace
+`--start` and `--end` with `--time_range` followed by one or more individual
+timestamps. Exactly one matching file must exist for each timestamp directly
+in the input directory. The script hashes each file and writes absolute
+`local_path` values; update them if the files move. It sets both `acquired_at`
+and `available_at` to the filename's creation time and derives the interval
+end from the product cadence. Verify these declarations against the actual
+product metadata and availability before preflight. The output is a source
+manifest, not a complete CECE driver configuration.
+
 ### 4. Configure the CECE run
 
 Start with one of the native or factor configurations for each product in the
@@ -297,7 +326,8 @@ provide all the files needed for these three-day runs.
    version, variant and chemistry declarations. Paths are absolute or relative
    to the new source manifest's directory; the copied example's relative path
    must therefore be updated. Do not invent acquisition times or reuse a hash
-   for a different file.
+   for a different file. For files with the supported NOAA filenames, the
+   generator in step 3 above can create each source manifest instead.
 
    Intervals must cover the run period without gaps or overlapping selected
    intervals. Include only sources overlapping the requested model period:
