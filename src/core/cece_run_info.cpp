@@ -30,6 +30,7 @@
 #include "cece/cece_log_setup.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_mpi_env.hpp"
+#include "cece/cece_string_utils.hpp"
 
 #if defined(__has_include)
 #if __has_include(<Kokkos_Core.hpp>)
@@ -122,6 +123,21 @@ void cece_run_log_setup(const char* config_path, int path_len) {
         } else {
             CECE_LOG_WARNING("WARNING: Could not open log file '"s + log_file_path.string() + "' - continuing with console output only."s);
             delete log_file_stream;
+        }
+    }
+
+    if (!config.driver_config.log_level.empty()) {
+        const std::string log_level = cece::to_lower(config.driver_config.log_level);
+        if (log_level == "error") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::ERROR);
+        } else if (log_level == "warning") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::WARNING);
+        } else if (log_level == "info") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::INFO);
+        } else if (log_level == "debug") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::DEBUG);
+        } else {
+            CECE_LOG_ERROR("Unrecognized log_level: "s + config.driver_config.log_level);
         }
     }
 

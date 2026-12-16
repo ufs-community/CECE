@@ -480,6 +480,7 @@ struct DriverConfig {
     int amio_prefetch_depth = 2;  ///< AMIO read look-ahead depth (default: 2). Lower = fewer in-flight slabs.
     fs::path earthaccess_helper;  ///< Absolute path to earthacess standalone ingest helper script
     fs::path log_file;            ///< Log file for CECE output
+    std::string log_level;        ///< Minimum level of CECE messages output: ERROR/WARNING/INFO/DEBUG
 };
 
 /**

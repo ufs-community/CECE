@@ -485,6 +485,11 @@ CeceConfig ParseConfigFromValue(const conf::Value root) {
             config.driver_config.earthaccess_helper = helper_path;
         }
         config.driver_config.log_file = string_or(driver, "log_file");
+        std::string log_level = cece::to_lower(string_or(driver, "log_level", "INFO"));
+        if (log_level != "error" && log_level != "warning" && log_level != "info" && log_level != "debug") {
+            throw std::invalid_argument("driver.log_level must be error, warning, info, or debug");
+        }
+        config.driver_config.log_level = log_level;
     }
 
     // Optional NUOPC field-coupling section. Declares the fields CECE advertises
