@@ -162,6 +162,7 @@ jobs:
           do
               ./scripts/data_download/download_ex${i}.sh
           done
+          cp -s ../data/hourly.nc data/hourly.nc
           for config_yaml in examples/cece_config_ex[1-6].yaml;
           do
               echo "NUOPC ${config_yaml}"
