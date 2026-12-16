@@ -15,7 +15,7 @@ CECE is designed as a modular, performance-portable emissions framework. Key com
 ## Global Coding Standards
 *   **Language:** C++20 and Fortran 2008+.
 *   **Style:** Google C++ Style Guide for C++.
-*   **Namespace:** `cece::` (defined in `include/cece/cece.hpp`).
+*   **Namespace:** `cece::` (used by C++ headers under `include/cece`).
 *   **Documentation:** Doxygen format (`/** ... */`) required for all public APIs.
 *   **Memory:** Use `Kokkos::View` for data. Avoid raw pointers.
 *   **ESMF:** Use `ESMC_` C API for C++ bridge. Wrap data in `Kokkos::View` with `Kokkos::MemoryTraits<Kokkos::Unmanaged>`.
@@ -33,7 +33,7 @@ When implementing or modifying physics schemes:
     *   `ResolveImport(name, state)`: Retrieve input fields.
     *   `ResolveExport(name, state)`: Retrieve output fields.
     *   `MarkModified(name, state)`: Signal that an export field has been updated.
-    *   `ResolveDiagnostic(name, nx, ny, nz)`: Register/retrieve diagnostic fields.
+    *   `ResolveDiagnostic(name, units, long_name)`: Register/retrieve diagnostic fields.
 3.  **Optimization:** Use Horner's Method for evaluating polynomials (e.g., Schmidt numbers, SST scaling) to minimize floating-point operations.
 
 ## Vertical Distribution

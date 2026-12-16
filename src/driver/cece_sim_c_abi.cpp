@@ -26,6 +26,8 @@
 #include "cece/cece_logger.hpp"
 #include "cece/cece_simulation.hpp"
 
+namespace fs = std::filesystem;
+
 namespace {
 
 /// Copy a (possibly non-NUL-terminated) C string buffer into a std::string,
@@ -140,7 +142,7 @@ void cece_sim_create(const char* config_path, int path_len, const CeceGridSpec* 
         return;
     }
 
-    const std::string path = cstr_to_string(config_path, path_len);
+    const fs::path path = cstr_to_string(config_path, path_len);
     const cece::GridSpec spec = to_grid_spec(*grid);
     MPI_Comm comm = (mpi_comm_f != 0) ? MPI_Comm_f2c(static_cast<MPI_Fint>(mpi_comm_f)) : MPI_COMM_WORLD;
 
@@ -195,7 +197,7 @@ void cece_sim_create_from_yaml(const char* config_path, int path_len, int mpi_co
     // Keeping both steps behind one C entry lets the cap reach parity by
     // construction without marshalling coordinate buffers through Fortran.
     try {
-        const std::string path = cstr_to_string(config_path, path_len);
+        const fs::path path = cstr_to_string(config_path, path_len);
         conf::Config config = conf::Config::from_file(path);
         const cece::GridSpec spec = cece::GridSpec::from_yaml(path, config);
 
@@ -209,9 +211,9 @@ void cece_sim_create_from_yaml(const char* config_path, int path_len, int mpi_co
         c_grid.lat_coords = spec.lat_coords.data();
         c_grid.lat_len = static_cast<int>(spec.lat_coords.size());
         c_grid.gridspec_file = spec.gridspec_file.empty() ? nullptr : spec.gridspec_file.c_str();
-        c_grid.gridspec_file_len = static_cast<int>(spec.gridspec_file.size());
+        c_grid.gridspec_file_len = static_cast<int>(spec.gridspec_file.string().size());
 
-        cece_sim_create(path.c_str(), static_cast<int>(path.length()), &c_grid, mpi_comm_f, out_sim, rc);
+        cece_sim_create(path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
     } catch (const std::exception& e) {
         cece::LogFatal(std::string("[SIM FATAL] cece_sim_create_from_yaml grid resolution failed: ") + e.what());
         set_out(rc, -1);
@@ -259,7 +261,7 @@ void cece_sim_describe_yaml_grid(const char* config_path, int path_len, char* bu
         return;
     }
     try {
-        const std::string path = cstr_to_string(config_path, path_len);
+        const fs::path path = cstr_to_string(config_path, path_len);
         conf::Config config = conf::Config::from_file(path);
         const std::string desc = cece::GridSpec::from_yaml(path, config).describe();
         *buf_len_out = static_cast<int>(desc.size());
@@ -339,7 +341,7 @@ void cece_sim_create_from_esmf(const char* config_path, int path_len, int nx, in
 
     try {
         const cece::GridSpec spec = cece::GridSpec::from_esmf(nx, ny, nz, is_rad != 0, lon, lat);
-        const std::string path = cstr_to_string(config_path, path_len);
+        const fs::path path = cstr_to_string(config_path, path_len);
 
         CeceGridSpec c_grid{};
         c_grid.nx = spec.nx;
@@ -353,7 +355,7 @@ void cece_sim_create_from_esmf(const char* config_path, int path_len, int nx, in
         c_grid.gridspec_file = nullptr;
         c_grid.gridspec_file_len = 0;
 
-        cece_sim_create(path.c_str(), static_cast<int>(path.length()), &c_grid, mpi_comm_f, out_sim, rc);
+        cece_sim_create(path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
     } catch (const std::exception& e) {
         cece::LogFatal(std::string("[SIM FATAL] cece_sim_create_from_esmf rejected the grid: ") + e.what());
         set_out(rc, -1);
@@ -380,13 +382,16 @@ void cece_sim_diagnostic_units(CeceSimulation* sim, const char* name, int name_l
         set_out(rc, -1);
         return;
     }
-    cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
-    const std::string diag_name = cstr_to_string(name, name_len);
-    std::string units_str, long_name_str;
-    if (!cpp_sim.diagnostic_metadata(diag_name, units_str, long_name_str, rc)) {
-        return;
+    try {
+        cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
+        const std::string diag_name = cstr_to_string(name, name_len);
+        std::string units_str, long_name_str;
+        cpp_sim.diagnostic_metadata(diag_name, units_str, long_name_str);
+        abi_copy_str(units_str, "cece_sim_diagnostic_units", units, units_max, units_len_out, rc);
+    } catch (const std::exception& e) {
+        CECE_LOG_ERROR(std::string("[SIM] cece_sim_diagnostic_units: ") + e.what());
+        set_out(rc, -1);
     }
-    abi_copy_str(units_str, "cece_sim_diagnostic_units", units, units_max, units_len_out, rc);
 }
 
 void cece_sim_diagnostic_long_name(CeceSimulation* sim, const char* name, int name_len, char* long_name, int long_name_max, int* long_name_len_out,
@@ -397,13 +402,16 @@ void cece_sim_diagnostic_long_name(CeceSimulation* sim, const char* name, int na
         set_out(rc, -1);
         return;
     }
-    cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
-    const std::string diag_name = cstr_to_string(name, name_len);
-    std::string units_str, long_name_str;
-    if (!cpp_sim.diagnostic_metadata(diag_name, units_str, long_name_str, rc)) {
-        return;
+    try {
+        cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
+        const std::string diag_name = cstr_to_string(name, name_len);
+        std::string units_str, long_name_str;
+        cpp_sim.diagnostic_metadata(diag_name, units_str, long_name_str);
+        abi_copy_str(long_name_str, "cece_sim_diagnostic_long_name", long_name, long_name_max, long_name_len_out, rc);
+    } catch (const std::exception& e) {
+        CECE_LOG_ERROR(std::string("[SIM] cece_sim_diagnostic_long_name: ") + e.what());
+        set_out(rc, -1);
     }
-    abi_copy_str(long_name_str, "cece_sim_diagnostic_long_name", long_name, long_name_max, long_name_len_out, rc);
 }
 
 void cece_sim_bind_diagnostic_field(CeceSimulation* sim, const char* name, int name_len, double* data_ptr, int nx, int ny_local, int nz, int* rc) {
@@ -413,9 +421,14 @@ void cece_sim_bind_diagnostic_field(CeceSimulation* sim, const char* name, int n
         return;
     }
 
-    cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
-    const std::string diag_name = cstr_to_string(name, name_len);
-    cpp_sim.bind_diagnostic_field(diag_name, data_ptr, nx, ny_local, nz, rc);
+    try {
+        cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
+        const std::string diag_name = cstr_to_string(name, name_len);
+        cpp_sim.bind_diagnostic_field(diag_name, data_ptr, nx, ny_local, nz);
+    } catch (const std::exception& e) {
+        CECE_LOG_ERROR(std::string("[SIM] cece_sim_bind_diagnostic_field: ") + e.what());
+        set_out(rc, -1);
+    }
 }
 
 void cece_sim_diagnostic_host_copy(CeceSimulation* sim, const char* name, int name_len, double* out, int out_max, int* count_out, int* rc) {
@@ -426,9 +439,14 @@ void cece_sim_diagnostic_host_copy(CeceSimulation* sim, const char* name, int na
         return;
     }
 
-    cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
-    const std::string diag_name = cstr_to_string(name, name_len);
-    cpp_sim.diagnostic_host_copy(diag_name, out, out_max, count_out, rc);
+    try {
+        cece::CeceSimulation& cpp_sim = *reinterpret_cast<cece::CeceSimulation*>(sim);
+        const std::string diag_name = cstr_to_string(name, name_len);
+        cpp_sim.diagnostic_host_copy(diag_name, out, out_max, count_out);
+    } catch (const std::exception& e) {
+        CECE_LOG_ERROR(std::string("[SIM] cece_sim_diagnostic_host_copy: ") + e.what());
+        set_out(rc, -1);
+    }
 }
 
 void cece_sim_set_import_field(CeceSimulation* sim, const char* field, int field_len, const double* data_ptr, int nx, int ny_local, int* rc) {
@@ -451,7 +469,7 @@ void cece_sim_clock_info(const char* config_path, int path_len, int* timestep_se
     }
 
     try {
-        const std::string path = cstr_to_string(config_path, path_len);
+        const fs::path path = cstr_to_string(config_path, path_len);
         conf::Config config = conf::Config::from_file(path);
         const std::string start_str = config.get_string("driver.start_time");
         const std::string end_str = config.get_string("driver.end_time");

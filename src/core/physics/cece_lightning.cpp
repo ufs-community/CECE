@@ -33,6 +33,7 @@
 #include <iostream>
 #include <limits>
 
+#include "cece/cece_logger.hpp"
 #include "cece/cece_physics_factory.hpp"
 
 namespace cece {
@@ -91,7 +92,7 @@ void LightningScheme::Initialize(const conf::Value& config, CeceDiagnosticManage
             "lightning yields and flash_rate_coeff must be finite and nonnegative; flash_rate_power must be finite and positive");
     }
 
-    std::cout << "LightningScheme: Initialized.\n";
+    CECE_LOG_INFO("LightningScheme: Initialized.\n");
 }
 
 void LightningScheme::Run(CeceImportState& import_state, CeceExportState& export_state) {

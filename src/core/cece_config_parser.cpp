@@ -1,20 +1,63 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <string>
 
 #include "cece/cece_config.hpp"
+#include "cece/cece_geometry_config.hpp"
 #include "cece/cece_string_utils.hpp"
 #include "conf/config.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
 
-CeceConfig ParseConfig(const std::string& filename) {
+namespace io {
+ReconstructionModel parse_reconstruction_model(const std::string& name) {
+    const std::string value = cece::to_lower(name);
+    if (value.empty() || value == "none") return ReconstructionModel::None;
+    if (value == "rectilinear_midpoint") return ReconstructionModel::RectilinearMidpoint;
+    if (value == "gaussian_latlon") return ReconstructionModel::GaussianLatLon;
+    if (value == "curvilinear_approximate") return ReconstructionModel::CurvilinearApproximate;
+    throw std::invalid_argument("unsupported geometry reconstruction policy '" + name + "'");
+}
+
+std::optional<RegridMethodSettings> parse_regrid_method(const std::string& method_name) {
+    const std::string name = cece::to_lower(method_name);
+    RegridMethodSettings result;
+    if (name == "nearest" || name == "near" || name == "nn") {
+        result.method = RegridMethod::Nearest;
+        result.canonical_name = "nearest";
+    } else if (name == "bilinear" || name == "bilin" || name == "bi") {
+        result.method = RegridMethod::Bilinear;
+        result.canonical_name = "bilinear";
+    } else if (name == "cubic" || name == "bicubic" || name == "cu") {
+        result.method = RegridMethod::Bicubic;
+        result.canonical_name = "bicubic";
+    } else if (name == "conss" || name == "conservative2nd" || name == "cons2nd") {
+        result.method = RegridMethod::Conservative2;
+        result.canonical_name = "conservative2nd";
+    } else if (name == "consd" || name == "conservative" || name == "cons" || name == "conservative1st") {
+        result.method = RegridMethod::Conservative1;
+        result.canonical_name = "conservative1st";
+    } else if (name == "passthrough") {
+        result.method = RegridMethod::Passthrough;
+        result.canonical_name = "passthrough";
+    } else {
+        return std::nullopt;
+    }
+    return result;
+}
+
+}  // namespace io
+
+CeceConfig ParseConfig(const fs::path& filename) {
     struct stat buffer;
-    if (stat(filename.c_str(), &buffer) != 0) throw std::runtime_error("File not found: " + filename);
+    if (stat(filename.c_str(), &buffer) != 0) throw std::runtime_error("File not found: " + filename.string());
     conf::Config parsed = conf::Config::from_file(filename);
     conf::Value root = parsed.root();
     CeceConfig config;
@@ -173,13 +216,23 @@ CeceConfig ParseConfig(const std::string& filename) {
         for (std::size_t i = 0; i < streams.size(); ++i) {
             conf::Value node = streams[i];
             if (string_or(node, "source") == "earthaccess") {
+                if (node["use_local_time"].bool_or(false)) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) +
+                                                "]: use_local_time is not supported for earthaccess streams.");
+                }
                 continue;
             }
             CeceDataStreamConfig stream;
             stream.name = string_or(node, "name");
             conf::Value files = node["file"];
-            if (files)
-                stream.file_paths = files.kind() == conf::Node_Kind::Sequence ? files.as_string_list() : std::vector<std::string>{files.as_string()};
+            if (files) {
+                if (files.kind() == conf::Node_Kind::Sequence) {
+                    std::vector<std::string> tmp_paths = files.as_string_list();
+                    stream.file_paths.assign(tmp_paths.begin(), tmp_paths.end());
+                } else {
+                    stream.file_paths.assign(1, fs::path(files.as_string()));
+                }
+            }
             conf::Value variables = node["variables"];
             if (!variables || variables.kind() == conf::Node_Kind::Null || (variables.kind() == conf::Node_Kind::Sequence && variables.size() == 0)) {
                 if (stream.name.empty()) {
@@ -216,18 +269,78 @@ CeceConfig ParseConfig(const std::string& filename) {
             }
             stream.taxmode = string_or(node, "taxmode", stream.taxmode);
             stream.tintalgo = string_or(node, "tintalgo", stream.tintalgo);
-            stream.mapalgo = to_lower(string_or(node, "mapalgo", stream.mapalgo));
+
+            stream.kind = to_lower(string_or(node, "kind", "grid"));
+            if (stream.kind != "grid" && stream.kind != "point") {
+                throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: invalid kind '" + stream.kind +
+                                            "'. Must be 'grid' or 'point'.");
+            }
+
+            stream.format = to_lower(string_or(node, "format"));
+            if (stream.kind == "point") {
+                if (stream.format != "point_nc" && stream.format != "volcano_rc") {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) +
+                                                "]: point stream requires format 'point_nc' or 'volcano_rc'.");
+                }
+                if (node["mapalgo"] && to_lower(node["mapalgo"].as_string()) != "passthrough") {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: mapalgo must be passthrough on point streams.");
+                }
+                if (node["meshfile"] && (node["meshfile"].kind() != conf::Node_Kind::Scalar || !node["meshfile"].as_string().empty())) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: meshfile must be empty on point streams.");
+                }
+                if (node["use_local_time"].bool_or(false)) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: use_local_time is not supported on point streams.");
+                }
+                stream.mapalgo = "passthrough";
+            } else {
+                if (!stream.format.empty()) {
+                    throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: format is not permitted on grid streams.");
+                }
+                stream.mapalgo = to_lower(string_or(node, "mapalgo", stream.mapalgo));
+            }
+
             stream.dtlimit = node["dtlimit"].int_or(stream.dtlimit);
             stream.yearFirst = node["yearFirst"].int_or(stream.yearFirst);
             stream.yearLast = node["yearLast"].int_or(stream.yearLast);
             stream.yearAlign = node["yearAlign"].int_or(stream.yearAlign);
             stream.offset = node["offset"].int_or(stream.offset);
             stream.meshfile = string_or(node, "meshfile");
+            const std::string input_gridspec = string_or(node, "input_gridspec_file");
+            const std::string gridspec_alias = string_or(node, "gridspec_file");
+            if (!input_gridspec.empty() && !gridspec_alias.empty() && input_gridspec != gridspec_alias)
+                throw std::invalid_argument("cece_data.streams[" + std::to_string(i) +
+                                            "]: input_gridspec_file and gridspec_file specify different paths");
+            stream.input_gridspec_file = input_gridspec.empty() ? gridspec_alias : input_gridspec;
+            stream.geometry_reconstruction = to_lower(string_or(node, "geometry_reconstruction", stream.geometry_reconstruction));
+            try {
+                if (stream.geometry_reconstruction.empty()) throw std::invalid_argument("empty policy");
+                (void)io::parse_reconstruction_model(stream.geometry_reconstruction);
+            } catch (const std::invalid_argument&) {
+                throw std::invalid_argument("cece_data.streams[" + std::to_string(i) + "]: unsupported geometry_reconstruction '" +
+                                            stream.geometry_reconstruction + "'");
+            }
             stream.lev_dimname = string_or(node, "lev_dimname", stream.lev_dimname);
             stream.time_var = string_or(node, "time_var", stream.time_var);
             stream.lon_var = string_or(node, "lon_var", stream.lon_var);
             stream.lat_var = string_or(node, "lat_var", stream.lat_var);
+            stream.longitude_variable = string_or(node, "longitude_variable");
+            stream.latitude_variable = string_or(node, "latitude_variable");
             stream.refresh_interval_seconds = node["refresh_interval_seconds"].int_or(0);
+            stream.use_local_time = node["use_local_time"].bool_or(false);
+            if (stream.use_local_time) {
+                const std::string where = "cece_data.streams[" + std::to_string(i) + "] ('" + stream.name + "')";
+                if (!config.local_time.enabled) {
+                    throw std::invalid_argument(where +
+                                                " sets use_local_time but local_time.enabled is false. Enable the local_time section or "
+                                                "remove use_local_time from the stream.");
+                }
+                if (to_lower(string_or(node, "cadence")) != "weekly") {
+                    throw std::invalid_argument(where + ": use_local_time is only supported with cadence: weekly.");
+                }
+                if (to_lower(stream.tintalgo) != "nearest") {
+                    throw std::invalid_argument(where + ": use_local_time requires tintalgo: nearest.");
+                }
+            }
             config.cece_data.streams.push_back(std::move(stream));
         }
     }
@@ -306,8 +419,24 @@ CeceConfig ParseConfig(const std::string& filename) {
     if (driver) {
         config.driver_config.start_time = string_or(driver, "start_time", config.driver_config.start_time);
         config.driver_config.end_time = string_or(driver, "end_time", config.driver_config.end_time);
-        config.driver_config.timestep_seconds = driver["timestep_seconds"].int_or(config.driver_config.timestep_seconds);
+        if (driver["timestep_seconds"]) {
+            int timestep = driver["timestep_seconds"].as_int();
+            if (timestep < 1) {
+                throw std::invalid_argument("driver.timestep_seconds must be >= 1; got " + std::to_string(timestep) + ".");
+            }
+            config.driver_config.timestep_seconds = timestep;
+        }
         config.driver_config.gridspec_file = string_or(driver, "gridspec_file");
+        config.driver_config.longitude_variable = string_or(driver, "longitude_variable");
+        config.driver_config.latitude_variable = string_or(driver, "latitude_variable");
+        config.driver_config.geometry_reconstruction = to_lower(string_or(driver, "geometry_reconstruction", "none"));
+        try {
+            if (config.driver_config.geometry_reconstruction.empty()) throw std::invalid_argument("empty policy");
+            (void)io::parse_reconstruction_model(config.driver_config.geometry_reconstruction);
+        } catch (const std::invalid_argument&) {
+            throw std::invalid_argument("driver.geometry_reconstruction has unsupported value '" + config.driver_config.geometry_reconstruction +
+                                        "'");
+        }
         conf::Value grid = driver["grid"];
         config.driver_config.grid.nx = grid["nx"].int_or(config.driver_config.grid.nx);
         config.driver_config.grid.ny = grid["ny"].int_or(config.driver_config.grid.ny);
@@ -400,7 +529,7 @@ CeceConfig ParseConfig(const std::string& filename) {
         read_field_map(nuopc["import_fields"], "import_fields", input_keys, "meteorology/scale-factor/mask input", config.nuopc.import_fields);
     }
 
-    // Validation of the diagnostics surface (V1-V4). Only runs when the channel
+    // Validation of the diagnostics surface. Only runs when the channel
     // is live: a dormant block stays inert so existing example configs keep
     // loading unchanged. Placed after both the output and driver blocks so
     // driver.timestep_seconds is always known regardless of document order.

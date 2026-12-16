@@ -23,29 +23,17 @@
  */
 
 #include <algorithm>
-#include <array>
-#include <iostream>
-#include <string_view>
 #include <utility>
 
 #include "cece/cece_diagnostics.hpp"
 #include "cece/cece_logger.hpp"
 
+namespace fs = std::filesystem;
+
 namespace cece {
-namespace {
-
-// Names the standalone writer always emits as coordinate/bounds/mesh variables.
-// A diagnostic may never reuse one (FR-009); mirrors the writer's manifest.
-constexpr std::array<std::string_view, 7> kReservedCoordinateNames{"lon", "lat", "lev", "time", "lon_bnds", "lat_bnds", "mesh"};
-
-bool IsReservedCoordinate(std::string_view name) {
-    return std::ranges::find(kReservedCoordinateNames, name) != kReservedCoordinateNames.end();
-}
-
-}  // namespace
 
 void CeceDiagnosticManager::ValidateName(const std::string& name) const {
-    if (IsReservedCoordinate(name)) {
+    if (IsWriterManagedName(name)) {
         throw std::invalid_argument("diagnostic name '" + name + "' collides with a reserved coordinate variable name");
     }
     if (std::ranges::find(reserved_names_, name) != reserved_names_.end()) {
@@ -54,7 +42,7 @@ void CeceDiagnosticManager::ValidateName(const std::string& name) const {
 }
 
 void CeceDiagnosticManager::WarnUnregisteredSelection(const std::vector<std::string>& requested) const {
-    // FR-013: a selected name no scheme ever registered is a non-fatal
+    // A selected name no scheme ever registered is a non-fatal
     // configuration gap — warn once per offender, then stay quiet.
     for (const auto& name : requested) {
         if (fields_.contains(name) || pending_.contains(name)) {
@@ -68,7 +56,7 @@ void CeceDiagnosticManager::WarnUnregisteredSelection(const std::vector<std::str
 }
 
 DiagnosticFieldInfo& CeceDiagnosticManager::Allocate(const DiagnosticDeclaration& declaration) {
-    // Grid-sized field, zero-initialized so unfilled regions are well-defined.
+    // Rank-local field, zero-initialized so unfilled regions are well-defined.
     DualView3D view(declaration.name, nx_, ny_, nz_);
     Kokkos::deep_copy(view.view_host(), 0.0);
     view.modify_host();
@@ -99,7 +87,7 @@ void CeceDiagnosticManager::SetGrid(int nx, int ny, int nz) {
     ny_ = ny;
     nz_ = nz;
 
-    // Promote every pending declaration to a grid-sized field.
+    // Promote every pending declaration to a rank-local field.
     for (auto& [name, declaration] : pending_) {
         Allocate(declaration);
     }
@@ -111,20 +99,19 @@ void CeceDiagnosticManager::SetReservedNames(std::vector<std::string> names) {
 }
 
 /**
- * @brief Register a diagnostic, returning the shared grid-sized field.
+ * @brief Register a diagnostic, returning the shared rank-local field.
  *
- * Duplicate names return the existing field (FR-003). Coordinate/reserved names
- * throw naming the offender (FR-009). Metadata is first-non-empty-wins. Before
+ * Duplicate names return the existing field. Coordinate/reserved names
+ * throw naming the offender. Metadata is first-non-empty-wins. Before
  * SetGrid the declaration is held pending and an empty handle is returned.
  */
-DualView3D CeceDiagnosticManager::RegisterDiagnostic(const std::string& name, int /*nx*/, int /*ny*/, int /*nz*/, const std::string& units,
-                                                     const std::string& long_name) {
+DualView3D CeceDiagnosticManager::RegisterDiagnostic(const std::string& name, const std::string& units, const std::string& long_name) {
     ValidateName(name);
 
     if (grid_set_) {
         auto it = fields_.find(name);
         if (it != fields_.end()) {
-            // Shared field exists: fill unset metadata, never clobber (FR-004).
+            // Shared field exists: fill unset metadata, never clobber.
             if (it->second.units.empty() && !units.empty()) {
                 it->second.units = units;
             }
@@ -153,6 +140,15 @@ DualView3D CeceDiagnosticManager::RegisterDiagnostic(const std::string& name, in
         }
     }
     return {};
+}
+
+Kokkos::View<const double***, Kokkos::LayoutLeft, Kokkos::HostSpace> CeceDiagnosticManager::SyncHost(const std::string& name) {
+    auto it = fields_.find(name);
+    if (it == fields_.end()) {
+        return {};
+    }
+    it->second.data.sync_host();
+    return Kokkos::View<const double***, Kokkos::LayoutLeft, Kokkos::HostSpace>(it->second.data.view_host());
 }
 
 }  // namespace cece

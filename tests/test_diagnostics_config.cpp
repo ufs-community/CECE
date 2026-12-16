@@ -3,8 +3,7 @@
  * @brief Table-driven tests for the diagnostics configuration surface (feature
  * 003, user story 2).
  *
- * Covers the full validation matrix and precedence table of
- * contracts/diagnostics-config.md:
+ * Covers the full validation matrix and precedence table:
  *   - output.include_diagnostics parsed (bool, default false)
  *   - diagnostics:variables non-empty -> selection; empty/absent -> write-all
  *   - output_interval_seconds honored, with the deprecated output_interval
@@ -24,19 +23,24 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "cece/cece_c_api.h"
 #include "cece/cece_config.hpp"
+#include "cece/cece_diagnostics.hpp"
 
 using cece::CeceConfig;
 using cece::ParseConfig;
 
+namespace fs = std::filesystem;
+
 namespace {
 
-void WriteConfigFile(const std::string& path, const std::string& content) {
+void WriteConfigFile(const fs::path& path, const std::string& content) {
     std::ofstream f(path);
     f << content;
     f.close();
@@ -78,7 +82,7 @@ class DiagnosticsConfigTest : public ::testing::Test {
         }
     }
 
-    std::string path_;
+    fs::path path_;
 };
 
 // Minimal config carrying only the keys under test; the rest is defaulted.
@@ -93,6 +97,50 @@ std::string WithDriverAndDiagnostics(const std::string& diagnostics_block, const
 // ---------------------------------------------------------------------------
 // output.include_diagnostics
 // ---------------------------------------------------------------------------
+
+TEST_F(DiagnosticsConfigTest, AdvertiseFindsIntrinsicDiagnosticsWithoutYamlDeclarations) {
+    WriteConfigFile(path_,
+                    "physics_schemes:\n  - name: native_example\n  - name: k14\n"
+                    "diagnostics:\n  variables: [native_example_diag]\n"
+                    "output:\n  include_diagnostics: true\n");
+    int count = 0;
+    int rc = -1;
+    cece_nuopc_diagnostic_count(path_.c_str(), static_cast<int>(path_.string().size()), &count, &rc);
+    ASSERT_EQ(rc, 0);
+    ASSERT_EQ(count, 1);
+
+    char name[64]{};
+    int name_len = 0;
+    cece_nuopc_diagnostic_name(path_.c_str(), static_cast<int>(path_.string().size()), 0, name, sizeof(name), &name_len, &rc);
+    ASSERT_EQ(rc, 0);
+    EXPECT_STREQ(name, "native_example_diag");
+}
+
+TEST_F(DiagnosticsConfigTest, AdvertiseRejectsInvalidConfigPath) {
+    int count = 1;
+    int rc = 0;
+    cece_nuopc_diagnostic_count(nullptr, 1, &count, &rc);
+    EXPECT_LT(rc, 0);
+    EXPECT_EQ(count, 0);
+}
+
+TEST_F(DiagnosticsConfigTest, Phase1RegistersDiagnosticsBeforeGridAllocation) {
+    WriteConfigFile(path_, "physics_schemes:\n  - name: native_example\n");
+    cece_set_config_file_path(path_.c_str(), static_cast<int>(path_.string().size()));
+
+    void* core = nullptr;
+    int rc = -1;
+    cece_core_initialize_p1(&core, &rc);
+    ASSERT_EQ(rc, 0);
+    ASSERT_NE(core, nullptr);
+
+    int count = 0;
+    cece_core_diagnostic_count(core, &count, &rc);
+    EXPECT_EQ(rc, 0);
+    EXPECT_EQ(count, 2);
+    cece_core_finalize(core, &rc);
+    EXPECT_EQ(rc, 0);
+}
 
 TEST_F(DiagnosticsConfigTest, IncludeDiagnosticsDefaultsFalse) {
     const CeceConfig config = Parse("output:\n  enabled: true\n  directory: ./out\n");
@@ -111,7 +159,7 @@ TEST_F(DiagnosticsConfigTest, NoOutputBlockKeepsDefaults) {
 }
 
 // ---------------------------------------------------------------------------
-// diagnostics:variables — selection vs write-all (Q2=A precedence)
+// diagnostics:variables — selection vs write-all precedence
 // ---------------------------------------------------------------------------
 
 TEST_F(DiagnosticsConfigTest, NonEmptyVariablesIsSelection) {
@@ -160,7 +208,7 @@ TEST_F(DiagnosticsConfigTest, ZeroIntervalIsValidMeaningEveryFileWrite) {
 }
 
 // ---------------------------------------------------------------------------
-// Validation matrix V1-V5
+// Validation matrix V1-V5 (the TEST names below carry the same numbering)
 // ---------------------------------------------------------------------------
 
 TEST_F(DiagnosticsConfigTest, V1NegativeIntervalThrowsNamingKeyAndValue) {
@@ -187,6 +235,20 @@ TEST_F(DiagnosticsConfigTest, V2ValidMultipleOfCustomTimestepAccepted) {
     EXPECT_EQ(config.diagnostics.output_interval_seconds, 10800);
 }
 
+// The cadence modulo divides by driver.timestep_seconds, so an explicit
+// non-positive base timestep is rejected at parse time (not just when the
+// diagnostics channel is live) — otherwise `interval % 0` is undefined.
+TEST_F(DiagnosticsConfigTest, NonPositiveTimestepRejected) {
+    ExpectRejected("driver:\n  timestep_seconds: 0\noutput:\n  enabled: true\n", {"timestep_seconds", "0"});
+    ExpectRejected("driver:\n  timestep_seconds: -3600\noutput:\n  enabled: true\n", {"timestep_seconds", "-3600"});
+}
+
+// An explicit positive timestep is preserved (the rejection is only for <= 0).
+TEST_F(DiagnosticsConfigTest, PositiveTimestepPreserved) {
+    const CeceConfig config = Parse("driver:\n  timestep_seconds: 1800\noutput:\n  enabled: true\n");
+    EXPECT_EQ(config.driver_config.timestep_seconds, 1800);
+}
+
 TEST_F(DiagnosticsConfigTest, V3CoordinateNameInSelectionThrowsNamingOffender) {
     // Every writer-managed coordinate/bounds/mesh name is reserved.
     for (const std::string& name : {"lon", "lat", "lev", "time", "lon_bnds", "lat_bnds", "mesh"}) {
@@ -202,7 +264,7 @@ TEST_F(DiagnosticsConfigTest, V4SpeciesNameInSelectionThrowsNamingOffender) {
 
 // Backward compatibility: a diagnostics block that would be invalid when
 // live stays inert (and parseable) while include_diagnostics is false —
-// existing example configs keep running unchanged (SC-005).
+// existing example configs keep running unchanged.
 TEST_F(DiagnosticsConfigTest, DormantBlockIsNotValidated) {
     const std::string content =
         "species:\n  co: []\ndriver:\n  timestep_seconds: 3600\ndiagnostics:\n  output_interval_seconds: 5400\n"
@@ -257,7 +319,7 @@ TEST_F(DiagnosticsConfigTest, GridHintKeysParsedNotRejected) {
 }
 
 // ---------------------------------------------------------------------------
-// Precedence table rows (§2): the parsed fields must be able to express every
+// Precedence table rows: the parsed fields must be able to express every
 // row — the channel gating itself is the writer's job.
 // ---------------------------------------------------------------------------
 

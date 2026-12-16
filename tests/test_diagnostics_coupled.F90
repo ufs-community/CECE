@@ -1,6 +1,6 @@
 !> @file test_diagnostics_coupled.F90
-!> @brief Real-ESMF integration test for diagnostics through the NUOPC cap
-!> (feature 003, US3 / T023). Constitution II: no mocking — all ESMF/NUOPC.
+!> @brief Real-ESMF integration test for diagnostics through the NUOPC cap.
+!> Constitution II: no mocking — all ESMF/NUOPC.
 !>
 !> Hosts the PRODUCTION CECE cap under a minimal NUOPC_Driver (the same
 !> single-model pattern as src/driver/nuopc/standalone), runs Initialize +
@@ -12,19 +12,20 @@
 !> (Kokkos core wiki, is_initialized_or_finalized Notes), each scenario runs
 !> as its own process, selected by argv(1):
 !>
-!>   values  (quickstart US3 #1 + #2, FR-016 + FR-015/SC-006):
+!>   values:
 !>     - exportState carries the selected diagnostic by name;
 !>     - its realized Units/LongName equal the registry (metadata is stamped
 !>       on the field before NUOPC_Realize — Advertise args are not observable
 !>       on the state item in ESMF 8.9.1);
 !>     - the ESMF field buffer equals the registry host view for the same step
-!>       (single rank: band == full grid, element-wise compare), and equals the
-!>       analytic anomaly (0 - 298.15), so an all-zeros buffer cannot pass;
-!>     - the realization-abort guard (US3 #4) fires with the name in the
+!>       (single rank: band == full grid, element-wise compare); because this
+!>       fixture has no required temperature/emissions inputs, the example
+!>       scheme skips computation and does not fabricate a temperature anomaly;
+!>     - the realization-abort guard fires with the name in the
 !>       message: cece_sim_diagnostic_units / cece_sim_bind_diagnostic_field
 !>       return rc<0 for a name no scheme registered.
 !>
-!>   optout  (quickstart US3 #3, FR-010):
+!>   optout:
 !>     - include_diagnostics removed => the path query advertises zero names
 !>       and exportState holds no diagnostic channel.
 !>
@@ -232,7 +233,7 @@ program test_diagnostics_coupled
 
 contains
 
-  !> @brief US3 #1 + #2 + #4 (guard): metadata, values, and the abort guard.
+  !> @brief Values scenario: metadata, values, and the abort guard.
   subroutine check_values()
     type(ESMF_State) :: exportState
     type(ESMF_Field) :: field
@@ -251,16 +252,16 @@ contains
     exportState = CECE_GetExportState()
 
     ! #1: the selected diagnostic is present by its advertised name.
-    call ESMF_StateGet(exportState, 'temperature_anomaly', field, rc=rc)
-    if (rc /= ESMF_SUCCESS) call die('temperature_anomaly absent from exportState', rc)
+    call ESMF_StateGet(exportState, 'native_example_diag', field, rc=rc)
+    if (rc /= ESMF_SUCCESS) call die('native_example_diag absent from exportState', rc)
 
-    ! FR-016: realized Units/LongName equal the registry.
+    ! Realized Units/LongName equal the registry.
     call ESMF_AttributeGet(field, name='Units', value=units, rc=rc)
     if (rc /= ESMF_SUCCESS) call die('Units attribute missing', rc)
-    if (trim(units) /= 'K') call fail('Units != K')
+    if (trim(units) /= '1') call fail('Units != 1')
     call ESMF_AttributeGet(field, name='LongName', value=long_name, rc=rc)
     if (rc /= ESMF_SUCCESS) call die('LongName attribute missing', rc)
-    if (trim(long_name) /= 'Temperature deviation from reference') call fail('LongName mismatch')
+    if (trim(long_name) /= 'Example diagnostic value') call fail('LongName mismatch')
 
     ! #2: ESMF buffer == registry host view, element-wise (single rank).
     nullify(fptr)
@@ -278,8 +279,8 @@ contains
     if (.not. c_associated(sim)) call fail('sim handle null after run')
 
     allocate(reg(n_field))
-    call cece_sim_diagnostic_host_copy(sim, 'temperature_anomaly'//c_null_char, &
-      int(len('temperature_anomaly'), c_int), reg, int(n_field, c_int), count_c, c_rc)
+    call cece_sim_diagnostic_host_copy(sim, 'native_example_diag'//c_null_char, &
+      int(len('native_example_diag'), c_int), reg, int(n_field, c_int), count_c, c_rc)
     if (c_rc /= 0) call die('registry host copy failed', int(c_rc))
     if (int(count_c) /= n_field) call fail('registry size != field size')
 
@@ -294,9 +295,7 @@ contains
       end if
     end do
 
-    ! Pin the analytic value (no temperature input => 0 - 298.15 everywhere),
-    ! so a vacuous all-equal-but-zero comparison cannot pass.
-    if (reg(1) /= -298.15_c_double) call fail('registry value is not -298.15')
+    if (any(reg /= 42.0_c_double)) call fail('expected the computed diagnostic value 42')
 
     ! #4 (guard): a name no scheme registered must fail the metadata read and
     ! the binder, each with rc<0. (The config path structurally prevents an
@@ -319,7 +318,7 @@ contains
     deallocate(reg)
   end subroutine check_values
 
-  !> @brief US3 #3 (FR-010): include_diagnostics removed => no channel.
+  !> @brief Opt-out scenario: include_diagnostics removed => no channel.
   subroutine check_optout()
     type(ESMF_State) :: exportState
     type(ESMF_Field) :: field
@@ -334,7 +333,7 @@ contains
 
     ! And the export state must contain no diagnostic channel.
     exportState = CECE_GetExportState()
-    call ESMF_StateGet(exportState, 'temperature_anomaly', field, rc=rc)
+    call ESMF_StateGet(exportState, 'native_example_diag', field, rc=rc)
     if (rc == ESMF_SUCCESS) call fail('diagnostic present with include_diagnostics off')
     rc = ESMF_SUCCESS
 

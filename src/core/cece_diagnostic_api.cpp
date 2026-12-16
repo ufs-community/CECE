@@ -1,14 +1,14 @@
 /**
  * @file cece_diagnostic_api.cpp
- * @brief C-ABI surface for the diagnostic registry (feature 003, US3).
+ * @brief C-ABI surface for the diagnostic registry.
  *
  * The NUOPC cap consumes these entry points to advertise diagnostics during
  * initialization and to hand ESMF-owned field storage to the core at realize
- * time. Semantics follow contracts/diagnostics-c-api.md:
- *   - Enumeration (§1) walks the registry's stable first-seen order over the
+ * time. The semantics are:
+ *   - Enumeration walks the registry's stable first-seen order over the
  *     union of pending declarations and allocated fields; strings are
  *     NUL-terminated and truncation is an error, never silent.
- *   - Persistent-pointer registration (§2) validates the grid extents and the
+ *   - Persistent-pointer registration validates the grid extents and the
  *     name against the registry before storing the caller-owned buffer; the
  *     core never frees it (ESMF owns the memory), mirroring
  *     cece_core_set_export_field in cece_core_field_helpers.cpp.
@@ -17,12 +17,18 @@
 #include <algorithm>
 #include <conf/conf.hpp>
 #include <cstring>
+#include <filesystem>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "cece/cece_diagnostics.hpp"
 #include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
+#include "cece/cece_physics_factory.hpp"
+
+namespace fs = std::filesystem;
 
 namespace cece {
 namespace {
@@ -30,7 +36,7 @@ namespace {
 /// Copy a string into a caller-owned fixed buffer, NUL-terminating it.
 /// Returns false WITHOUT writing when the buffer cannot hold the string plus
 /// its terminator, so the entry point surfaces an error instead of silently
-/// truncating (contract §1). On success *out_len receives the string length.
+/// truncating. On success *out_len receives the string length.
 bool diag_copy_str(const std::string& value, char* buf, int max_len, int* out_len) {
     if (buf == nullptr || max_len <= 0) {
         return false;
@@ -104,44 +110,61 @@ bool lookup_metadata(const cece::CeceDiagnosticManager& manager, int index, std:
     return true;
 }
 
-/**
- * @brief Names the NUOPC cap should advertise, enumerated from the config.
- *
- * The cap runs Advertise before any simulation exists, so the names cannot
- * come from the registry (it is created inside InitializeRealize). This
- * mirrors the path-based species enumeration (cece_nuopc_export_count/_spec)
- * with the writer's selection rules applied so the file and coupled channels
- * never diverge in which names are offered:
- *   - gate: output.include_diagnostics (absent/false => advertise nothing);
- *   - union of each scheme's options.diagnostics list, in config order,
- *     first-seen and deduped (deterministic across ranks);
- *   - filter: diagnostics:variables when non-empty selects exactly those
- *     names; empty/absent selects all declared names.
- */
-std::vector<std::string> advertise_names(const std::string& yaml_path) {
+/// Discover configured and intrinsic diagnostic declarations before the grid exists.
+std::vector<std::string> advertise_names(const fs::path& yaml_path) {
+    struct CacheEntry {
+        std::filesystem::file_time_type modified;
+        std::uintmax_t size;
+        std::vector<std::string> names;
+    };
+    static std::mutex cache_mutex;
+    static std::unordered_map<fs::path, CacheEntry> cache;
+
+    std::error_code ec;
+    const auto modified = std::filesystem::last_write_time(yaml_path, ec);
+    if (ec) {
+        throw std::runtime_error("cannot inspect diagnostics config '" + yaml_path.string() + "': " + ec.message());
+    }
+    const auto size = std::filesystem::file_size(yaml_path, ec);
+    if (ec) {
+        throw std::runtime_error("cannot inspect diagnostics config '" + yaml_path.string() + "': " + ec.message());
+    }
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        const auto it = cache.find(yaml_path);
+        if (it != cache.end() && it->second.modified == modified && it->second.size == size) {
+            return it->second.names;
+        }
+    }
+
     cece::CeceConfig config = cece::ParseConfig(yaml_path);
     std::vector<std::string> names;
-    if (!config.output_config.include_diagnostics) {
-        return names;
-    }
-    for (const auto& scheme : config.physics_schemes) {
-        conf::Value diags = scheme.options["diagnostics"];
-        if (!diags.is_defined()) {
-            continue;
-        }
-        for (std::size_t i = 0; i < diags.size(); ++i) {
-            std::string candidate = diags[i].as_string();
-            if (std::find(names.begin(), names.end(), candidate) == names.end()) {
-                names.push_back(std::move(candidate));
+    if (config.output_config.include_diagnostics) {
+        const auto& selection = config.diagnostics.variables;
+        const auto add_name = [&](const std::string& name) {
+            if ((selection.empty() || std::find(selection.begin(), selection.end(), name) != selection.end()) &&
+                std::find(names.begin(), names.end(), name) == names.end()) {
+                names.push_back(name);
+            }
+        };
+        for (const auto& scheme_config : config.physics_schemes) {
+            const auto configured = scheme_config.options["diagnostics"];
+            if (configured.is_defined()) {
+                for (std::size_t i = 0; i < configured.size(); ++i) {
+                    add_name(configured[i].as_string());
+                }
+            }
+            auto scheme = PhysicsFactory::CreateScheme(scheme_config);
+            if (scheme) {
+                for (const auto& declaration : scheme->DeclaredDiagnostics(scheme_config.options)) {
+                    add_name(declaration.name);
+                }
             }
         }
     }
-    const auto& selection = config.diagnostics.variables;
-    if (!selection.empty()) {
-        names.erase(
-            std::remove_if(names.begin(), names.end(),
-                           [&selection](const std::string& n) { return std::find(selection.begin(), selection.end(), n) == selection.end(); }),
-            names.end());
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        cache[yaml_path] = CacheEntry{modified, size, names};
     }
     return names;
 }
@@ -251,7 +274,7 @@ void cece_core_set_diagnostic_field(void* data_ptr, const char* name, int name_l
         }
         return;
     }
-    if (field_data == nullptr) {
+    if (field_data == nullptr && ny != 0) {
         CECE_LOG_ERROR("[CECE] cece_core_set_diagnostic_field - field_data is null");
         if (rc != nullptr) {
             *rc = -1;
@@ -275,19 +298,19 @@ void cece_core_set_diagnostic_field(void* data_ptr, const char* name, int name_l
         name_str.resize(nul);
     }
 
-    // Grid check (contract §2): the buffer must span the registry's grid, or
+    // Grid check: the buffer must span the registry's grid, or
     // the per-advance sync would write out of bounds. Name both triples.
-    if (nx != internal_data->nx || ny != internal_data->ny || nz != internal_data->nz) {
+    if (nx != internal_data->nx || ny != internal_data->ny_local || nz != internal_data->nz) {
         CECE_LOG_ERROR("[CECE] cece_core_set_diagnostic_field - grid mismatch for '" + name_str + "': (" + std::to_string(nx) + "," +
-                       std::to_string(ny) + "," + std::to_string(nz) + ") != core grid (" + std::to_string(internal_data->nx) + "," +
-                       std::to_string(internal_data->ny) + "," + std::to_string(internal_data->nz) + ")");
+                       std::to_string(ny) + "," + std::to_string(nz) + ") != core band (" + std::to_string(internal_data->nx) + "," +
+                       std::to_string(internal_data->ny_local) + "," + std::to_string(internal_data->nz) + ")");
         if (rc != nullptr) {
             *rc = -1;
         }
         return;
     }
 
-    // Typo guard (contract §2): the name must be a registered or pending
+    // Typo guard: the name must be a registered or pending
     // diagnostic.
     const bool known = manager->Fields().contains(name_str) || manager->PendingDeclarations().contains(name_str);
     if (!known) {
@@ -330,7 +353,10 @@ void cece_nuopc_diagnostic_count(const char* config_path, int path_len, int* cou
     }
     *count = 0;
     try {
-        std::string yaml_path(config_path, path_len);
+        if (config_path == nullptr || path_len <= 0) {
+            throw std::invalid_argument("invalid config path");
+        }
+        fs::path yaml_path = std::string(config_path, path_len);
         *count = static_cast<int>(cece::advertise_names(yaml_path).size());
     } catch (const std::exception& e) {
         CECE_LOG_ERROR(std::string("[CECE] cece_nuopc_diagnostic_count - failed to parse config: ") + e.what());
@@ -348,7 +374,10 @@ void cece_nuopc_diagnostic_name(const char* config_path, int path_len, int index
         *name_len_out = 0;
     }
     try {
-        std::string yaml_path(config_path, path_len);
+        if (config_path == nullptr || path_len <= 0) {
+            throw std::invalid_argument("invalid config path");
+        }
+        fs::path yaml_path = std::string(config_path, path_len);
         std::vector<std::string> names = cece::advertise_names(yaml_path);
         if (index < 0 || static_cast<size_t>(index) >= names.size()) {
             CECE_LOG_ERROR("[CECE] cece_nuopc_diagnostic_name - index out of range: " + std::to_string(index) +
