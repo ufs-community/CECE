@@ -457,9 +457,6 @@ set(
   src/core/cece_band_decomposition.cpp
   src/core/cece_clock.cpp
   src/core/cece_fire_input.cpp
-  src/core/cece_fire_prepared_runtime.cpp
-  src/core/cece_fire_product_decoder.cpp
-  src/core/cece_fire_product_writer.cpp
   src/core/cece_config_parser.cpp
   src/core/cece_compute.cpp
   src/core/cece_local_time.cpp
@@ -581,6 +578,9 @@ add_library(
   SHARED
   src/driver/cece_helm_graph.cpp
   src/driver/cece_grid_geometry.cpp
+  src/driver/cece_fire_prepared_runtime.cpp
+  src/driver/cece_fire_product_decoder.cpp
+  src/driver/cece_fire_product_writer.cpp
   src/driver/cece_regridder_utils.cpp
   src/driver/cece_standalone_writer.cpp
   src/driver/cece_core_local_time_init.cpp
@@ -779,7 +779,7 @@ target_link_libraries(
 )
 
 add_executable(cece_fire_product_normalize src/driver/cece_fire_product_normalize.cpp)
-target_link_libraries(cece_fire_product_normalize PRIVATE cece_core)
+target_link_libraries(cece_fire_product_normalize PRIVATE cece_driver)
 install(TARGETS cece_fire_product_normalize RUNTIME DESTINATION bin)
 
 if(TARGET test_driver_integration_end_to_end)

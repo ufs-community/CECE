@@ -9,6 +9,7 @@
 
 #include "cece/cece_c_api.h"
 #include "cece/cece_fire_input.hpp"
+#include "cece/cece_fire_io.hpp"
 #include "cece/cece_fire_runtime.hpp"
 #include "cece/cece_internal.hpp"
 #include "cece/cece_physics_factory.hpp"
@@ -292,6 +293,8 @@ MockFireRuntimeAdapter* ConfigureCoreFireRuntime(cece::CeceInternalData& state, 
 }
 
 TEST(test_fire_runtime, PreparedRuntimeAdapterIsRegisteredAndDuplicateRegistrationFails) {
+    cece::RegisterPreparedFireRuntimeAdapter();
+    EXPECT_NO_THROW(cece::RegisterPreparedFireRuntimeAdapter());
     auto adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
     ASSERT_NE(adapter, nullptr);
     EXPECT_THROW(cece::RegisterFireRuntimeAdapter(cece::FireInputProvider::Prepared, []() { return std::make_unique<MockFireRuntimeAdapter>(); }),

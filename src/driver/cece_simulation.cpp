@@ -29,6 +29,7 @@
 #include "cece/cece_config.hpp"
 #include "cece/cece_driver_facade.hpp"
 #include "cece/cece_fatal.hpp"
+#include "cece/cece_fire_io.hpp"
 #include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
 
@@ -146,6 +147,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
     int rc = 0;
 
     // 2. Phase 1: allocate internal structures (StackingEngine, DiagnosticManager).
+    RegisterPreparedFireRuntimeAdapter();
     cece_core_initialize_p1(&sim->core_data_ptr_, &rc);
     if (rc < 0) {
         return fail(rc, "cece_core_initialize_p1 failed with rc=" + std::to_string(rc));

@@ -11,11 +11,13 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 
+#include "cece/cece_fire_io.hpp"
 #include "cece/cece_fire_runtime.hpp"
 #include "conf/config.hpp"
 #include "conf/value.hpp"
@@ -728,11 +730,13 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
     bool pending_ = false;
 };
 
-struct PreparedAdapterRegistration {
-    PreparedAdapterRegistration() {
-        RegisterFireRuntimeAdapter(FireInputProvider::Prepared, [] { return std::make_unique<PreparedProductAdapter>(); });
-    }
-} prepared_adapter_registration;
-
 }  // namespace
+
+void RegisterPreparedFireRuntimeAdapter() {
+    static std::once_flag registered;
+    std::call_once(registered, [] {
+        RegisterFireRuntimeAdapter(FireInputProvider::Prepared, [] { return std::make_unique<PreparedProductAdapter>(); });
+    });
+}
+
 }  // namespace cece

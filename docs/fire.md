@@ -640,6 +640,7 @@ synthetic, non-production chemistry assets. The prepared adapter loads
 normalized product intervals, allocates them to the model interval/grid, and
 hands the resulting component-resolved inventory to `FireScheme::Run`. Coupled
 provider loading and host-field bindings remain unsupported.
+The shared driver registers the prepared adapter before core initialization. Applications using the core lifecycle directly must link `cece_driver` and call `cece::RegisterPreparedFireRuntimeAdapter()` from `cece/cece_fire_io.hpp` before initializing a prepared fire scheme.
 
 Typed target profiles default to `mapping_factor_semantics: partition`, which
 requires explicit unit-sum factors. The nonproduction

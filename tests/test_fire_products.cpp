@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "cece/cece_fire_io.hpp"
 #include "cece/cece_fire_runtime.hpp"
 #include "cece/physics/cece_fire.hpp"
 #include "support/cece_fire_product_samples.hpp"
@@ -294,6 +295,7 @@ TEST(test_fire_products, PreparedRuntimeLoadsProductWithoutBiomeOrCompositionPro
     config.product_time_allocation = cece::FireTimeAllocation::Profile;
     config.product_time_profile = profile_path.string();
     config.requested_species = {cece::FireBulkSpecies::CO};
+    cece::RegisterPreparedFireRuntimeAdapter();
     auto adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
     ASSERT_NE(adapter, nullptr);
     adapter->SetTargetGrid(source_metadata.grid_definition);
