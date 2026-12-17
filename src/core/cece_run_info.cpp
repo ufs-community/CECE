@@ -93,6 +93,10 @@ void cece_run_log_setup(const char* config_path, int path_len) {
         std::cout << RowLabel("Config") << "(could not be parsed for banner details)\n";
     }
 
+    if (!config_ok) {
+        return;
+    }
+
     // Determine optional log file path.
     fs::path log_file_path;
     if (config_ok) {
@@ -153,10 +157,6 @@ void cece_run_log_setup(const char* config_path, int path_len) {
 
     // Only rank 0 renders the banner (others are suppressed anyway).
     if (my_rank != 0) {
-        return;
-    }
-
-    if (!config_ok) {
         return;
     }
 

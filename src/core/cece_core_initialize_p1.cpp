@@ -352,7 +352,7 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
 
         CECE_LOG_INFO("INFO: CeceClock constructed with "s + std::to_string(clock_components.size()) + " components"s);
     } catch (const std::invalid_argument& e) {
-        CECE_LOG_ERROR("ERROR: Failed to construct CeceClock: "s + e.what() + ""s);
+        CECE_LOG_ERROR("ERROR: Failed to construct CeceClock: "s + e.what());
         if (rc != nullptr) {
             *rc = -1;
         }
