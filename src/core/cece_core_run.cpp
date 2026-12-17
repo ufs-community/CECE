@@ -29,9 +29,9 @@
 #include <chrono>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "cece/cece_clock.hpp"
-#include "cece/cece_fire_runtime.hpp"
 #include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_stacking_engine.hpp"
@@ -51,46 +51,15 @@ void IngestEmissions(cece::CeceInternalData& d) {
     d.ingestor.IngestEmissionsInline(d.config.cece_data, d.import_state, d.nx, d.ny_local, d.nz);
 }
 
-void RunPhysicsSchemeByName(cece::CeceInternalData& d, const std::string& scheme_name, const cece::StepResult* step) {
+void RunPhysicsSchemeByName(cece::CeceInternalData& d, const std::string& scheme_name, const cece::PhysicsStepContext& context,
+                            std::vector<cece::PhysicsScheme*>& prepared_schemes) {
     d.export_state.j0 = d.j0;
     d.export_state.ny_local = d.band_geometry_set ? d.ny_local : d.ny;
     for (size_t i = 0; i < d.active_schemes.size(); ++i) {
         if (i < d.config.physics_schemes.size() && d.config.physics_schemes[i].name == scheme_name) {
-            if (d.active_schemes[i] && d.config.physics_schemes[i].fire) {
-                const auto& configured_fire = d.config.physics_schemes[i].fire;
-                if (!configured_fire) throw std::logic_error("Active fire scheme has no fire configuration");
-                const auto& fire_config = configured_fire.value();
-                if (!step || !d.clock) throw std::runtime_error("Fire runtime requires the CECE clock for interval boundaries");
-                if (!d.fire_runtime_adapter || !d.fire_runtime_initialized) {
-                    throw std::runtime_error("Fire runtime adapter is unavailable or not initialized");
-                }
-                auto* fire_scheme = dynamic_cast<cece::FireScheme*>(d.active_schemes[i].get());
-                if (!fire_scheme) throw std::logic_error("Fire configuration is attached to a non-Fire physics scheme");
-                if (step->elapsed_seconds <= d.fire_last_committed_elapsed_seconds) {
-                    throw std::invalid_argument("Fire clock interval must advance beyond the last committed interval");
-                }
-                const auto start_epoch = d.clock->StartEpochSeconds();
-                cece::FireRuntimeIntervalRequest request{
-                    cece::FireUtcTime::FromEpochSeconds(start_epoch + d.fire_last_committed_elapsed_seconds),
-                    cece::FireUtcTime::FromEpochSeconds(start_epoch + step->elapsed_seconds),
-                    fire_config.cutoff_mode == cece::FireCutoffMode::Fixed ? fire_config.availability_cutoff : std::nullopt, step->elapsed_seconds};
-                try {
-                    const auto inventory = d.fire_runtime_adapter->PrepareInterval(request);
-                    if (const auto* bulk = std::get_if<std::reference_wrapper<const cece::FireBulkInventory>>(&inventory)) {
-                        fire_scheme->StageBorrowedBulkInventory(bulk->get());
-                    } else {
-                        fire_scheme->StageBorrowedTargetSpecificInventory(
-                            std::get<std::reference_wrapper<const cece::FireTargetSpecificInventory>>(inventory).get());
-                    }
-                    d.active_schemes[i]->Run(d.import_state, d.export_state);
-                    d.fire_pending_elapsed_seconds = step->elapsed_seconds;
-                    d.fire_interval_pending = true;
-                } catch (...) {
-                    fire_scheme->DiscardStagedInventory();
-                    d.fire_runtime_adapter->AbortInterval();
-                    throw;
-                }
-            } else if (d.active_schemes[i]) {
+            if (d.active_schemes[i]) {
+                prepared_schemes.push_back(d.active_schemes[i].get());
+                d.active_schemes[i]->PrepareStep(context);
                 d.active_schemes[i]->Run(d.import_state, d.export_state);
             }
             break;
@@ -98,26 +67,14 @@ void RunPhysicsSchemeByName(cece::CeceInternalData& d, const std::string& scheme
     }
 }
 
-void CommitPendingFireInterval(cece::CeceInternalData& d) {
-    if (!d.fire_interval_pending) return;
-    try {
-        d.fire_runtime_adapter->CommitInterval();
-        d.fire_last_committed_elapsed_seconds = d.fire_pending_elapsed_seconds;
-        d.fire_interval_pending = false;
-    } catch (...) {
-        d.fire_runtime_adapter->AbortInterval();
-        d.fire_interval_pending = false;
-        throw;
-    }
+void CommitPreparedSchemes(std::vector<cece::PhysicsScheme*>& prepared_schemes) {
+    for (auto* scheme : prepared_schemes) scheme->CommitStep();
+    prepared_schemes.clear();
 }
 
-void AbortPendingFireInterval(cece::CeceInternalData& d) noexcept {
-    if (!d.fire_interval_pending) return;
-    for (auto& scheme : d.active_schemes) {
-        if (auto* fire_scheme = dynamic_cast<cece::FireScheme*>(scheme.get())) fire_scheme->DiscardStagedInventory();
-    }
-    if (d.fire_runtime_adapter) d.fire_runtime_adapter->AbortInterval();
-    d.fire_interval_pending = false;
+void AbortPreparedSchemes(std::vector<cece::PhysicsScheme*>& prepared_schemes) noexcept {
+    for (auto scheme = prepared_schemes.rbegin(); scheme != prepared_schemes.rend(); ++scheme) (*scheme)->AbortStep();
+    prepared_schemes.clear();
 }
 
 void ExecuteStackingEngine(cece::CeceInternalData& d, int hour, int day_of_week, int month = 0, std::int64_t elapsed_seconds = 0) {
@@ -131,7 +88,8 @@ void ExecuteStackingEngine(cece::CeceInternalData& d, int hour, int day_of_week,
     }
 }
 
-void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent* comp, const cece::StepResult& step, bool& ingested) {
+void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent* comp, const cece::StepResult& step, bool& ingested,
+                          std::vector<cece::PhysicsScheme*>& prepared_schemes) {
     switch (comp->type) {
         case cece::ComponentType::kDataStream: {
             if (!ingested) {
@@ -141,7 +99,7 @@ void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent
             break;
         }
         case cece::ComponentType::kPhysicsScheme: {
-            RunPhysicsSchemeByName(d, comp->name, &step);
+            RunPhysicsSchemeByName(d, comp->name, {step.elapsed_seconds, d.clock->StartEpochSeconds()}, prepared_schemes);
             break;
         }
         case cece::ComponentType::kStackingEngine: {
@@ -151,7 +109,7 @@ void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent
     }
 }
 
-void ExecuteStepClockGated(cece::CeceInternalData& d, int* rc) {
+void ExecuteStepClockGated(cece::CeceInternalData& d, int* rc, std::vector<cece::PhysicsScheme*>& prepared_schemes) {
     cece::StepResult step = d.clock->Advance();
 
     if (step.due_components.empty()) {
@@ -166,7 +124,7 @@ void ExecuteStepClockGated(cece::CeceInternalData& d, int* rc) {
 
     bool ingested = false;
     for (const auto* comp : step.due_components) {
-        ExecuteClockComponent(d, comp, step, ingested);
+        ExecuteClockComponent(d, comp, step, ingested, prepared_schemes);
     }
 
     if (step.simulation_complete) {
@@ -182,9 +140,6 @@ void ExecuteStepUnconditional(cece::CeceInternalData& d, int hour, int day_of_we
     for (std::size_t i = 0; i < d.active_schemes.size(); ++i) {
         auto& scheme = d.active_schemes[i];
         if (scheme) {
-            if (i < d.config.physics_schemes.size() && d.config.physics_schemes[i].fire) {
-                throw std::runtime_error("Fire scheme cannot run without CECE clock interval metadata");
-            }
             scheme->Run(d.import_state, d.export_state);
         }
     }
@@ -249,6 +204,7 @@ extern "C" {
  */
 void cece_core_run(void* data_ptr, int hour, int day_of_week, int* rc) {
     *rc = 0;
+    std::vector<cece::PhysicsScheme*> prepared_schemes;
     try {
         auto* d = static_cast<cece::CeceInternalData*>(data_ptr);
         if (!d) {
@@ -258,20 +214,20 @@ void cece_core_run(void* data_ptr, int hour, int day_of_week, int* rc) {
         }
 
         if (d->clock) {
-            ExecuteStepClockGated(*d, rc);
+            ExecuteStepClockGated(*d, rc, prepared_schemes);
         } else {
             ExecuteStepUnconditional(*d, hour, day_of_week);
         }
 
         SyncAndCopyState(*d);
-        CommitPendingFireInterval(*d);
+        CommitPreparedSchemes(prepared_schemes);
 
     } catch (const std::exception& e) {
-        if (data_ptr) AbortPendingFireInterval(*static_cast<cece::CeceInternalData*>(data_ptr));
+        AbortPreparedSchemes(prepared_schemes);
         CECE_LOG_ERROR("CECE_Run: "s + e.what() + "\n");
         *rc = -1;
     } catch (...) {
-        if (data_ptr) AbortPendingFireInterval(*static_cast<cece::CeceInternalData*>(data_ptr));
+        AbortPreparedSchemes(prepared_schemes);
         CECE_LOG_ERROR("CECE_Run: unknown\n");
         *rc = -1;
     }

@@ -287,10 +287,20 @@ MockFireRuntimeAdapter* ConfigureCoreFireRuntime(cece::CeceInternalData& state, 
     adapter->fail_commit = fail_commit;
     auto* mock = adapter.get();
     adapter->Initialize(*config.fire, 1, 1, 1);
+    auto* fire_scheme = static_cast<cece::FireScheme*>(state.active_schemes.back().get());
+    fire_scheme->ConfigureRuntime(*adapter, *config.fire);
     state.fire_runtime_adapter = std::move(adapter);
     state.fire_runtime_initialized = true;
     return mock;
 }
+
+class ThrowingPhysicsScheme final : public cece::PhysicsScheme {
+   public:
+    void Initialize(const conf::Value&, cece::CeceDiagnosticManager*) override {}
+    void Run(cece::CeceImportState&, cece::CeceExportState&) override {
+        throw std::runtime_error("intentional failure after fire scheme");
+    }
+};
 
 TEST(test_fire_runtime, PreparedRuntimeAdapterIsRegisteredAndDuplicateRegistrationFails) {
     cece::RegisterPreparedFireRuntimeAdapter();
@@ -347,8 +357,6 @@ TEST(test_fire_runtime, CoreCommitsPreparedFireOnlyAfterExportSyncSucceeds) {
     EXPECT_TRUE(adapter->prepared);
     EXPECT_TRUE(adapter->committed);
     EXPECT_FALSE(adapter->aborted);
-    EXPECT_FALSE(state.fire_interval_pending);
-    EXPECT_EQ(state.fire_last_committed_elapsed_seconds, 3600);
     EXPECT_NEAR(state.export_state.fields.at("FIRE_CO").view_host()(0, 0, 0), 5.0 / (25.0 * 3600.0), 1e-14);
 }
 
@@ -361,8 +369,6 @@ TEST(test_fire_runtime, CoreAbortsPreparedFireWhenCommitFails) {
     EXPECT_TRUE(adapter->prepared);
     EXPECT_TRUE(adapter->committed);
     EXPECT_TRUE(adapter->aborted);
-    EXPECT_FALSE(state.fire_interval_pending);
-    EXPECT_EQ(state.fire_last_committed_elapsed_seconds, 0);
 }
 
 TEST(test_fire_runtime, CorePropagatesPreparationFailureAndAbortsAdapter) {
@@ -374,7 +380,28 @@ TEST(test_fire_runtime, CorePropagatesPreparationFailureAndAbortsAdapter) {
     EXPECT_TRUE(adapter->prepared);
     EXPECT_FALSE(adapter->committed);
     EXPECT_TRUE(adapter->aborted);
-    EXPECT_FALSE(state.fire_interval_pending);
+}
+
+TEST(test_fire_runtime, CoreAbortsPreparedFireWhenLaterPhysicsSchemeThrows) {
+    cece::CeceInternalData state;
+    auto* adapter = ConfigureCoreFireRuntime(state);
+
+    cece::PhysicsSchemeConfig failing_config;
+    failing_config.name = "failing";
+    failing_config.refresh_interval_seconds = 3600;
+    state.config.physics_schemes.push_back(failing_config);
+    state.active_schemes.push_back(std::make_unique<ThrowingPhysicsScheme>());
+    state.clock = std::make_unique<cece::CeceClock>(
+        "2022-07-01T00:00:00", "2022-07-01T01:00:00", 3600,
+        std::vector<cece::ClockComponent>{{cece::ComponentType::kPhysicsScheme, "fire", 3600},
+                                          {cece::ComponentType::kPhysicsScheme, "failing", 3600}});
+
+    int rc = 0;
+    cece_core_run(&state, 0, 0, &rc);
+    EXPECT_EQ(rc, -1);
+    EXPECT_TRUE(adapter->prepared);
+    EXPECT_FALSE(adapter->committed);
+    EXPECT_TRUE(adapter->aborted);
 }
 
 TEST(test_fire_runtime, CoreRunWithoutFireKeepsLegacyUnconditionalPath) {
@@ -383,6 +410,18 @@ TEST(test_fire_runtime, CoreRunWithoutFireKeepsLegacyUnconditionalPath) {
     cece_core_run(&state, 0, 0, &rc);
     EXPECT_EQ(rc, 0);
     EXPECT_EQ(state.fire_runtime_adapter, nullptr);
+}
+
+TEST(test_fire_runtime, FireRequiresClockedRunStep) {
+    cece::CeceInternalData state;
+    auto* adapter = ConfigureCoreFireRuntime(state);
+    state.clock.reset();
+
+    int rc = 0;
+    cece_core_run(&state, 0, 0, &rc);
+    EXPECT_EQ(rc, -1);
+    EXPECT_FALSE(adapter->prepared);
+    EXPECT_FALSE(adapter->committed);
 }
 
 TEST(test_fire_runtime, CoreFinalizesInitializedFireAdapterAndReportsCleanupFailure) {

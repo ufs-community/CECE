@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -10,6 +11,9 @@
 #include "cece/physics_scheme.hpp"
 
 namespace cece {
+
+class FireRuntimeAdapter;
+struct FireConfig;
 
 /// Quantity basis used by a mapping from a bulk species.
 enum class FireMappingBasis { Mass, Molar, CarbonMolar, Number };
@@ -132,6 +136,10 @@ struct FireTargetSpecificInventory {
 class FireScheme final : public BasePhysicsScheme {
    public:
     void Initialize(const conf::Value& config, CeceDiagnosticManager* diag_manager) override;
+    void ConfigureRuntime(FireRuntimeAdapter& adapter, const FireConfig& config);
+    void PrepareStep(const PhysicsStepContext& context) override;
+    void CommitStep() override;
+    void AbortStep() noexcept override;
     void Run(CeceImportState& import_state, CeceExportState& export_state) override;
 
     /// Return mapped export field names and requested native diagnostics.
@@ -146,9 +154,7 @@ class FireScheme final : public BasePhysicsScheme {
     void StageBorrowedTargetSpecificInventory(const FireTargetSpecificInventory& inventory);
     /// Discard any staged inventory without consuming it.
     void DiscardStagedInventory() noexcept;
-    void Finalize() override {
-        DiscardStagedInventory();
-    }
+    void Finalize() override;
 
    private:
     void ExportMassFlux(const FireInputIdentity& identity, const std::vector<FireMappedField>& fields, const std::vector<double>& mass_kg,
@@ -163,6 +169,12 @@ class FireScheme final : public BasePhysicsScheme {
     std::optional<FireTargetSpecificInventory> staged_target_specific_;
     const FireBulkInventory* staged_bulk_view_ = nullptr;
     const FireTargetSpecificInventory* staged_target_specific_view_ = nullptr;
+    FireRuntimeAdapter* runtime_adapter_ = nullptr;
+    std::optional<FireCutoffMode> cutoff_mode_;
+    std::optional<FireUtcTime> availability_cutoff_;
+    std::int64_t last_committed_elapsed_seconds_ = 0;
+    std::int64_t pending_elapsed_seconds_ = 0;
+    bool interval_pending_ = false;
 };
 
 /**

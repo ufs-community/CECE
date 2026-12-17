@@ -284,6 +284,13 @@ void cece_core_initialize_p1(void** data_ptr_ptr, int* rc) {
             // The manager records declarations until Phase 2 sets the grid.
             CECE_LOG_INFO("INFO: Initializing physics scheme: "s + scheme_config.name);
             scheme->Initialize(scheme_config.options, internal_data->diagnostic_manager.get());
+            if (scheme_config.fire) {
+                auto* fire_scheme = dynamic_cast<cece::FireScheme*>(scheme.get());
+                if (!fire_scheme || !internal_data->fire_runtime_adapter) {
+                    throw std::logic_error("Fire configuration requires a FireScheme and configured runtime adapter");
+                }
+                fire_scheme->ConfigureRuntime(*internal_data->fire_runtime_adapter, *scheme_config.fire);
+            }
             if (auto* fire_scheme = dynamic_cast<cece::FireScheme*>(scheme.get())) {
                 cece::ValidateFireExportDescriptors(config, *fire_scheme);
             }

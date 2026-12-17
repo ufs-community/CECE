@@ -30,8 +30,8 @@ using FireRuntimeInventoryView =
  *
  * Implementations own their bounded provider window and return borrowed
  * inventories that remain valid until CommitInterval() or AbortInterval().
- * PrepareInterval() runs in the core run phase before FireScheme::Run; file,
- * network and host-field access must not be placed in FireScheme::Run.
+ * PrepareInterval() runs from FireScheme's step-preparation hook before Run;
+ * file, network and host-field access must not be placed in FireScheme::Run.
  */
 class FireRuntimeAdapter {
    public:

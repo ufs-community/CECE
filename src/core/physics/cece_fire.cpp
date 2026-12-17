@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "cece/cece_physics_factory.hpp"
+#include "cece/cece_fire_runtime.hpp"
 #include "conf/config.hpp"
 #include "conf/value.hpp"
 
@@ -97,6 +98,12 @@ static PhysicsRegistration<FireScheme> register_fire_scheme("fire");
 
 void FireScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* diag_manager) {
     BasePhysicsScheme::Initialize(config, diag_manager);
+    runtime_adapter_ = nullptr;
+    cutoff_mode_.reset();
+    availability_cutoff_.reset();
+    last_committed_elapsed_seconds_ = 0;
+    pending_elapsed_seconds_ = 0;
+    interval_pending_ = false;
     staged_bulk_.reset();
     staged_target_specific_.reset();
     staged_bulk_view_ = nullptr;
@@ -137,6 +144,67 @@ void FireScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* di
     } else {
         throw std::invalid_argument("Fire chemistry_state must be bulk or target_specific");
     }
+}
+
+void FireScheme::ConfigureRuntime(FireRuntimeAdapter& adapter, const FireConfig& config) {
+    if (runtime_adapter_) throw std::logic_error("Fire runtime adapter is already configured");
+    runtime_adapter_ = &adapter;
+    cutoff_mode_ = config.cutoff_mode;
+    availability_cutoff_ = config.availability_cutoff;
+}
+
+void FireScheme::PrepareStep(const PhysicsStepContext& context) {
+    if (!runtime_adapter_ || !cutoff_mode_) throw std::runtime_error("Fire runtime adapter is unavailable or not initialized");
+    if (interval_pending_) throw std::logic_error("Fire scheme has an uncommitted interval");
+    if (context.elapsed_seconds <= last_committed_elapsed_seconds_) {
+        throw std::invalid_argument("Fire clock interval must advance beyond the last committed interval");
+    }
+
+    const FireRuntimeIntervalRequest request{
+        FireUtcTime::FromEpochSeconds(context.start_epoch_seconds + last_committed_elapsed_seconds_),
+        FireUtcTime::FromEpochSeconds(context.start_epoch_seconds + context.elapsed_seconds),
+        *cutoff_mode_ == FireCutoffMode::Fixed ? availability_cutoff_ : std::nullopt, context.elapsed_seconds};
+    try {
+        const auto inventory = runtime_adapter_->PrepareInterval(request);
+        if (const auto* bulk = std::get_if<std::reference_wrapper<const FireBulkInventory>>(&inventory)) {
+            StageBorrowedBulkInventory(bulk->get());
+        } else {
+            StageBorrowedTargetSpecificInventory(std::get<std::reference_wrapper<const FireTargetSpecificInventory>>(inventory).get());
+        }
+        pending_elapsed_seconds_ = context.elapsed_seconds;
+        interval_pending_ = true;
+    } catch (...) {
+        DiscardStagedInventory();
+        runtime_adapter_->AbortInterval();
+        throw;
+    }
+}
+
+void FireScheme::CommitStep() {
+    if (!interval_pending_) return;
+    try {
+        runtime_adapter_->CommitInterval();
+        last_committed_elapsed_seconds_ = pending_elapsed_seconds_;
+        interval_pending_ = false;
+    } catch (...) {
+        AbortStep();
+        throw;
+    }
+}
+
+void FireScheme::AbortStep() noexcept {
+    if (!interval_pending_) return;
+    DiscardStagedInventory();
+    runtime_adapter_->AbortInterval();
+    interval_pending_ = false;
+}
+
+void FireScheme::Finalize() {
+    AbortStep();
+    DiscardStagedInventory();
+    runtime_adapter_ = nullptr;
+    cutoff_mode_.reset();
+    availability_cutoff_.reset();
 }
 
 std::vector<std::string> FireScheme::ExportFieldNames() const {
@@ -310,7 +378,7 @@ void FireScheme::Run(CeceImportState& import_state, CeceExportState& export_stat
         staged_target_specific_.reset();
         return;
     }
-    throw std::runtime_error("Fire scheme has no staged interval inventory; core provider integration is required");
+    throw std::runtime_error("Fire scheme has no staged interval inventory; a clocked runtime step is required");
 }
 
 FireTargetProfile LoadFireTargetProfile(const std::string& path, const std::string& expected_target_id, const std::string& expected_target_version) {

@@ -69,16 +69,12 @@ void cece_core_finalize(void* data_ptr, int* rc) {
         finalize_error = true;
     }
 
-    if (internal_data->fire_interval_pending && internal_data->fire_runtime_adapter) {
-        internal_data->fire_runtime_adapter->AbortInterval();
-        internal_data->fire_interval_pending = false;
-    }
-
     // 2. Finalize all physics schemes (Req 4.15 - release Kokkos views held by schemes)
     CECE_LOG_INFO("INFO: Finalizing "s + std::to_string(internal_data->active_schemes.size()) + " physics schemes\n");
     for (auto& scheme : internal_data->active_schemes) {
         if (scheme) {
             try {
+                scheme->AbortStep();
                 scheme->Finalize();
             } catch (const std::exception& e) {
                 CECE_LOG_WARNING("WARNING: Physics scheme Finalize threw: "s + e.what() + "\n");
