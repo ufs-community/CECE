@@ -313,22 +313,23 @@ static std::string normalize_time_label(const std::string& time_label) {
 }
 
 // Report once per axis what "auto" made of it: either that nothing could be
-// inferred, so a left-labelled sub-daily file is not silently read as
-// instantaneous, or that a daily axis was assumed to be start-labelled, which
-// is a guess a midnight stamp cannot confirm.
+// inferred, so a left-labeled sub-daily file is not silently read as centered,
+// or that a daily axis was assumed to be start-labeled, which is a guess a
+// midnight stamp cannot confirm.
 static void warn_auto_label_once(const std::string& subject, const std::vector<double>& time_vals, const std::string& units,
                                  const std::string& calendar) {
     if (!report_once("auto-label", subject)) return;
     const AxisLabelInfo info = inspect_axis_labels(time_vals, units, calendar);
     if (!info.interpretable) {
         CECE_LOG_WARNING("[DRIVER] " + subject +
-                         " has no CF bounds and is neither a recognisable monthly nor daily axis, so time_label 'auto' reads its records as "
-                         "instantaneous. Set time_label explicitly (start|center|end) if they label averaging intervals.");
+                         " has no CF bounds and is neither a recognizable monthly nor daily axis, so time_label 'auto' takes each stamp as "
+                         "the center of its record's interval. Set time_label explicitly (start|end) if the stamps open or close the "
+                         "intervals instead.");
     } else if (info.start_labeled && !info.monthly) {
         CECE_LOG_WARNING("[DRIVER] " + subject +
                          " is day-spaced with midnight stamps and has no CF bounds, so time_label 'auto' assumes each stamp opens the day it "
-                         "labels. Set time_label: end if the stamps close their intervals instead, or time_label: center if the records are "
-                         "instantaneous.");
+                         "labels. Set time_label: end if the stamps close their intervals instead, or time_label: center if each stamp is "
+                         "the middle of its interval.");
     }
 }
 
@@ -581,13 +582,26 @@ static T wrap_offset(T value, T origin, T period) {
  *
  * Returns an invalid bracket for an out-of-order @p times, which the binary
  * search cannot answer meaningfully.
+ *
+ * Optional @p lo / @p hi give each record's interval [lo, hi). With them a
+ * non-linear bracket takes the record whose interval contains the target, and
+ * for "limit"/"extend" the file covers [lo.front(), hi.back()) rather than
+ * first to last center. "cycle" keeps the center-based seam. For nearest,
+ * a single record with a known interval honors "limit".
  */
 template <typename T>
-static RecordBracket find_bracket_impl(const std::vector<T>& times, T target, bool linear, const std::string& taxmode, T period) {
+static RecordBracket find_bracket_impl(const std::vector<T>& times, T target, bool linear, const std::string& taxmode, T period,
+                                       const std::vector<T>* lower = nullptr, const std::vector<T>* upper = nullptr) {
     RecordBracket br;
     const size_t n = times.size();
     if (n == 0) return br;
+    const std::string tax = to_lower(taxmode);
+    const bool have_intervals = lower != nullptr && upper != nullptr && lower->size() == n && upper->size() == n;
     if (n == 1) {
+        if (!linear && have_intervals && tax == "limit" && (target < (*lower)[0] || target >= (*upper)[0])) {
+            br.out_of_range = true;
+            return br;
+        }
         br.i0 = br.i1 = 0;
         br.weight = 0.0;
         br.valid = true;
@@ -599,8 +613,19 @@ static RecordBracket find_bracket_impl(const std::vector<T>& times, T target, bo
         if (times[k] < times[k - 1]) return br;
     }
 
-    const std::string tax = to_lower(taxmode);
-
+    const bool by_interval = have_intervals && !linear;
+    const auto covered = [&](T t) { return by_interval && t >= (*lower)[0] && t < (*upper)[n - 1]; };
+    // Ties go to the later record: for a start/end/bounds-labelled axis the
+    // stamps are interval midpoints, so an exact tie is the shared bound
+    // between two intervals, and intervals are half-open [start, end) here
+    // as they are on the arithmetic cadence path.
+    const auto later_is_nearer = [&](size_t a, size_t b) {
+        if constexpr (std::is_integral_v<T>) {
+            return times[b] - target <= target - times[a];
+        } else {
+            return std::abs(times[b] - target) <= std::abs(times[a] - target);
+        }
+    };
     const T file_start = times[0];
     const T file_end = times[n - 1];
     const T file_span = file_end - file_start;
@@ -620,7 +645,10 @@ static RecordBracket find_bracket_impl(const std::vector<T>& times, T target, bo
     }
     bool in_wrap_gap = false;
 
-    if (target < file_start || target > file_end) {
+    // Cycling wraps first, so equivalent phases select the same record; the
+    // mirrored end edges would otherwise claim times the seam decides.
+    const bool cycling = tax != "limit" && tax != "extend";
+    if ((cycling || !covered(target)) && (target < file_start || target > file_end)) {
         if (tax == "limit") {
             br.out_of_range = true;  // decodable axis, deliberate rejection
             return br;
@@ -634,6 +662,17 @@ static RecordBracket find_bracket_impl(const std::vector<T>& times, T target, bo
                 in_wrap_gap = (target > file_end);
             }
         }
+    }
+
+    if (!in_wrap_gap && covered(target)) {
+        // The last interval that starts at or before the target.
+        const auto k = static_cast<size_t>(std::upper_bound(lower->begin(), lower->end(), target) - lower->begin()) - 1;
+        // Between two intervals (CF bounds with a gap), the nearer center.
+        const size_t pick = (target >= (*upper)[k] && k + 1 < n && later_is_nearer(k, k + 1)) ? k + 1 : k;
+        br.i0 = br.i1 = static_cast<int>(pick);
+        br.weight = 0.0;
+        br.valid = true;
+        return br;
     }
 
     if (in_wrap_gap) {
@@ -676,22 +715,9 @@ static RecordBracket find_bracket_impl(const std::vector<T>& times, T target, bo
         br.i1 = hi;
         br.weight = w;
     } else {
-        // Ties go to the later record: for a start/end/bounds-labelled axis the
-        // stamps are interval midpoints, so an exact tie is the shared bound
-        // between two intervals, and intervals are half-open [start, end) here
-        // as they are on the arithmetic cadence path.
-        bool choose_hi;
-        if constexpr (std::is_integral_v<T>) {
-            // Out-of-range targets were clamped or wrapped above, so times[lo] <= target <= times[hi].
-            choose_hi = times[hi] - target <= target - times[lo];
-        } else {
-            choose_hi = std::abs(times[hi] - target) <= std::abs(times[lo] - target);
-        }
-        if (choose_hi) {
-            br.i0 = br.i1 = hi;
-        } else {
-            br.i0 = br.i1 = lo;
-        }
+        // Out-of-range targets were clamped or wrapped above, so times[lo] <= target <= times[hi].
+        const int pick = later_is_nearer(static_cast<size_t>(lo), static_cast<size_t>(hi)) ? hi : lo;
+        br.i0 = br.i1 = pick;
         br.weight = 0.0;
     }
     br.valid = true;
@@ -703,8 +729,9 @@ RecordBracket find_bracket(const std::vector<double>& times, double target, bool
 }
 
 static RecordBracket find_bracket_nanos(const std::vector<std::int64_t>& times, std::int64_t target, bool linear, const std::string& taxmode,
-                                        std::int64_t period_nanos) {
-    return find_bracket_impl(times, target, linear, taxmode, period_nanos);
+                                        std::int64_t period_nanos, const std::vector<std::int64_t>* lower = nullptr,
+                                        const std::vector<std::int64_t>* upper = nullptr) {
+    return find_bracket_impl(times, target, linear, taxmode, period_nanos, lower, upper);
 }
 
 /**
@@ -731,10 +758,17 @@ namespace {
 // onto the same timeline.
 struct DecodedAxis {
     std::vector<std::int64_t> rec_nanos;
+    // Each record's interval [lo, hi), empty when unknown (a single record without bounds).
+    std::vector<std::int64_t> rec_lo;
+    std::vector<std::int64_t> rec_hi;
+    std::int64_t raw_first = 0;  ///< first and last stamps as written
+    std::int64_t raw_last = 0;
     std::int64_t sim_nanos = 0;
     std::int64_t cycle_period = 0;       ///< exact annual cycle length, 0 to let find_bracket infer it
     bool first_center_mirrored = false;  ///< end labels: the first record's center assumed the spacing inside the axis
     bool last_center_mirrored = false;   ///< start labels: the last record's center assumed the spacing inside the axis
+    bool first_lo_mirrored = false;      ///< the first record's lower edge assumed the spacing inside the axis
+    bool last_hi_mirrored = false;       ///< the last record's upper edge assumed the spacing inside the axis
 };
 }  // namespace
 
@@ -845,13 +879,27 @@ static bool decode_axis(const std::vector<double>& time_vals, const std::string&
 
         std::string label = normalize_time_label(time_label);
         const AxisLabelInfo axis_info = inspect_axis_labels(time_vals, units, calendar);
-        if (label == "auto" && bounds.size() == rec_days.size() * 2) {
+        const size_t n = rec_nanos.size();
+        const std::vector<std::int64_t> raw = rec_nanos;
+        constexpr std::int64_t max_nanos = std::numeric_limits<std::int64_t>::max();
+        constexpr std::int64_t min_nanos = std::numeric_limits<std::int64_t>::min();
+        // A mirrored edge saturates rather than failing, since only coverage uses it.
+        const auto plus = [](std::int64_t value, std::int64_t step) { return value > max_nanos - step ? max_nanos : value + step; };
+        const auto minus = [](std::int64_t value, std::int64_t step) { return value < min_nanos + step ? min_nanos : value - step; };
+        std::vector<std::int64_t> lo, hi;
+        if (label == "auto" && bounds.size() == n * 2) {
             // CF bounds state each interval outright, so nothing is inferred.
             // An explicit time_label still wins, as a manual override.
-            for (size_t k = 0; k < rec_days.size(); ++k) {
-                rec_nanos[k] = std::midpoint(cf_value_to_nanos(bounds[2 * k], cf, ref_nanos), cf_value_to_nanos(bounds[2 * k + 1], cf, ref_nanos));
+            lo.resize(n);
+            hi.resize(n);
+            for (size_t k = 0; k < n; ++k) {
+                const std::int64_t a = cf_value_to_nanos(bounds[2 * k], cf, ref_nanos);
+                const std::int64_t b = cf_value_to_nanos(bounds[2 * k + 1], cf, ref_nanos);
+                rec_nanos[k] = std::midpoint(a, b);
+                lo[k] = std::min(a, b);
+                hi[k] = std::max(a, b);
             }
-            label = "center";
+            label = "bounds";
         } else if (label == "auto") {
             label = axis_info.start_labeled ? "start" : (axis_info.end_labeled ? "end" : "center");
         }
@@ -860,41 +908,67 @@ static bool decode_axis(const std::vector<double>& time_vals, const std::string&
         // explicit label applies to any axis: a stamp is a bound of the interval
         // it labels, not the instant the record is valid at.
         if (label == "start" || label == "end") {
-            const std::vector<std::int64_t> raw = rec_nanos;
             if (axis_info.monthly) {
-                for (size_t k = 0; k < raw.size(); ++k) {
+                lo.resize(n);
+                hi.resize(n);
+                for (size_t k = 0; k < n; ++k) {
                     const std::int64_t abs = raw[k];
                     const tick::Date_Time stamp = cal_to_dt(cal, abs);
                     const std::int64_t month_start = cal_to_nanos(cal, tick::Date_Time{stamp.year, stamp.month, 1, 0, 0, 0, 0});
+                    // An end stamp on 1st 00Z closes the previous month; any
+                    // other end stamp (e.g. the month's last day) names its own
+                    // month, which runs to the next month's start.
                     const bool first_of_month = stamp.day == 1 && stamp.hour == 0 && stamp.minute == 0 && stamp.second == 0;
-                    const std::int64_t bound = label == "start" ? cal_add_months(cal, month_start, 1) : abs;
+                    const std::int64_t bound = (label == "start" || !first_of_month) ? cal_add_months(cal, month_start, 1) : abs;
                     const std::int64_t lower = label == "start" ? abs : (first_of_month ? cal_add_months(cal, month_start, -1) : month_start);
                     rec_nanos[k] = lower + (bound - lower) / 2;
+                    lo[k] = lower;
+                    hi[k] = bound;
                 }
-            } else if (raw.size() > 1) {
-                // The opposite bound is the neighbouring stamp, mirrored at the
-                // ends where there is no neighbour.
-                constexpr std::int64_t max_nanos = std::numeric_limits<std::int64_t>::max();
-                constexpr std::int64_t min_nanos = std::numeric_limits<std::int64_t>::min();
-                for (size_t k = 0; k < raw.size(); ++k) {
-                    // A mirrored centre can fall past the end of TICK's range.
+            } else if (n > 1) {
+                // The opposite bound is the neighboring stamp, mirrored at the
+                // ends where there is no neighbor.
+                lo.resize(n);
+                hi.resize(n);
+                for (size_t k = 0; k < n; ++k) {
+                    // A mirrored center can fall past the end of TICK's range.
                     if (label == "start") {
-                        const std::int64_t interval = (k + 1 < raw.size()) ? raw[k + 1] - raw[k] : raw[k] - raw[k - 1];
+                        const std::int64_t interval = (k + 1 < n) ? raw[k + 1] - raw[k] : raw[k] - raw[k - 1];
                         if (raw[k] > max_nanos - interval / 2) return false;
                         rec_nanos[k] = raw[k] + interval / 2;
+                        lo[k] = raw[k];
+                        hi[k] = (k + 1 < n) ? raw[k + 1] : plus(raw[k], interval);
                     } else {
                         const std::int64_t interval = (k > 0) ? raw[k] - raw[k - 1] : raw[k + 1] - raw[k];
                         const std::int64_t half = interval - interval / 2;
                         if (raw[k] < min_nanos + half) return false;
                         rec_nanos[k] = raw[k] - half;
+                        lo[k] = (k > 0) ? raw[k - 1] : minus(raw[k], interval);
+                        hi[k] = raw[k];
                     }
                 }
-                out.last_center_mirrored = label == "start";
-                out.first_center_mirrored = label != "start";
+                out.last_center_mirrored = out.last_hi_mirrored = label == "start";
+                out.first_center_mirrored = out.first_lo_mirrored = label != "start";
             }
+        } else if (label == "center" && n > 1) {
+            // Each stamp is the middle of its interval, which reaches halfway to
+            // the neighboring stamps (rounded up, so a tie goes to the later
+            // record), mirrored at the ends.
+            lo.resize(n);
+            hi.resize(n);
+            for (size_t k = 0; k + 1 < n; ++k) {
+                hi[k] = lo[k + 1] = raw[k] + (raw[k + 1] - raw[k] + 1) / 2;
+            }
+            lo[0] = minus(raw[0], hi[0] - raw[0]);
+            hi[n - 1] = plus(raw[n - 1], raw[n - 1] - lo[n - 1]);
+            out.first_lo_mirrored = out.last_hi_mirrored = true;
         }
 
         out.rec_nanos = std::move(rec_nanos);
+        out.rec_lo = std::move(lo);
+        out.rec_hi = std::move(hi);
+        out.raw_first = raw.front();
+        out.raw_last = raw.back();
         out.sim_nanos = sim_nanos;
         out.cycle_period = annual_cycle ? annual_nanos : 0;
         return true;
@@ -908,24 +982,39 @@ RecordBracket bracket_from_coords(const std::vector<double>& time_vals, const st
     try {
         DecodedAxis axis;
         if (!decode_axis(time_vals, units, calendar, dt, yearAlign, taxmode, time_label, bounds, axis)) return br;
-        return find_bracket_nanos(axis.rec_nanos, axis.sim_nanos, to_lower(tintalgo) == "linear", taxmode, axis.cycle_period);
+        const bool linear = to_lower(tintalgo) == "linear";
+        if (linear && axis.rec_nanos.size() == 1 && to_lower(taxmode) == "limit" && axis.sim_nanos != axis.rec_nanos.front()) {
+            br.out_of_range = true;
+            return br;
+        }
+        const bool intervals = !axis.rec_lo.empty();
+        return find_bracket_nanos(axis.rec_nanos, axis.sim_nanos, linear, taxmode, axis.cycle_period, intervals ? &axis.rec_lo : nullptr,
+                                  intervals ? &axis.rec_hi : nullptr);
     } catch (const std::exception&) {
         return br;  // any calendar/parse error -> degrade
     }
 }
 
 std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
-                                  const std::string& time_label, const std::vector<double>& bounds) {
+                                  const std::string& time_label, const std::vector<double>& bounds, const std::string& tintalgo) {
     try {
         DecodedAxis axis;
         if (!decode_axis(time_vals, units, calendar, dt, 0, "limit", time_label, bounds, axis)) return std::nullopt;
         const auto& rec = axis.rec_nanos;
-        if (axis.sim_nanos < rec.front()) return -1;
-        if (axis.sim_nanos > rec.back()) return 1;
+        const std::int64_t t = axis.sim_nanos;
+        if (to_lower(tintalgo) != "linear" && !axis.rec_lo.empty()) {
+            // A mirrored end edge is a guess that only the neighboring file's
+            // stamp settles; past the stamp the neighbor might claim the time.
+            if (axis.first_lo_mirrored ? t < axis.raw_first : t < axis.rec_lo.front()) return -1;
+            if (axis.last_hi_mirrored ? t > axis.raw_last : t >= axis.rec_hi.back()) return 1;
+            return 0;
+        }
+        if (t < rec.front()) return -1;
+        if (t > rec.back()) return 1;
         // Between the two end records the bracket depends on a mirrored center,
         // which only the neighboring stamp fixes.
-        if (axis.last_center_mirrored && axis.sim_nanos > rec[rec.size() - 2]) return 1;
-        if (axis.first_center_mirrored && axis.sim_nanos < rec[1]) return -1;
+        if (axis.last_center_mirrored && t > rec[rec.size() - 2]) return 1;
+        if (axis.first_center_mirrored && t < rec[1]) return -1;
         return 0;
     } catch (const std::exception&) {
         return std::nullopt;
@@ -1077,7 +1166,8 @@ TimeAxis read_time_axis(amio_dataset_handle dataset, const std::string& time_var
 }
 
 void warn_auto_time_label_once(const TimeAxis& axis, const std::string& time_label, const std::string& context) {
-    if (normalize_time_label(time_label) == "auto" && axis.bounds.empty()) {
+    // A single record has no spacing to judge.
+    if (normalize_time_label(time_label) == "auto" && axis.bounds.empty() && axis.values.size() > 1) {
         const std::string subject = context.empty() ? ("Time axis '" + axis.var + "' (units '" + axis.units + "')") : ("Time axis for " + context);
         warn_auto_label_once(subject, axis.values, axis.units, axis.calendar);
     }

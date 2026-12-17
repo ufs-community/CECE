@@ -157,12 +157,19 @@ bool rebase_time_axis(TimeAxis& axis, const std::string& units);
 
 /// Where the simulation time falls on a decoded axis after time_label is
 /// applied: -1 before the first record, +1 after the last, 0 within (a single
-/// record covers only its own instant). Also -1/+1 when the time lies between
-/// the two end records and the end record's center was mirrored from the
-/// spacing inside the axis (start/end labels), because the neighboring
-/// file's stamp fixes that center. std::nullopt when the axis is not decodable.
+/// record covers only its own instant). std::nullopt when the axis is not decodable.
+///
+/// For @p tintalgo "linear" the records are their centers. Also -1/+1 when the
+/// time lies between the two end records and the end record's center was
+/// mirrored from the spacing inside the axis (start/end labels), because the
+/// neighboring file's stamp fixes that center.
+///
+/// Otherwise each record covers its interval, and -1/+1 mean the time is
+/// outside the intervals or in a part of an end interval whose edge was
+/// mirrored, which the neighboring file's stamp could claim.
 std::optional<int> locate_in_axis(const std::vector<double>& time_vals, const std::string& units, const std::string& calendar, const SimDateTime& dt,
-                                  const std::string& time_label = "auto", const std::vector<double>& bounds = {});
+                                  const std::string& time_label = "auto", const std::vector<double>& bounds = {},
+                                  const std::string& tintalgo = "linear");
 
 }  // namespace detail
 }  // namespace cece

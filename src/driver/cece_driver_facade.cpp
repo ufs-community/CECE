@@ -770,9 +770,9 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         out.message = "stream '" + cfg.stream_name + "': could not open '" + current_path.string() + "': " + failure_detail;
         return out;
     }
-    const auto side = current->valid
-                          ? detail::locate_in_axis(current->values, current->units, current->calendar, sim_dt, cfg.time_label, current->bounds)
-                          : std::nullopt;
+    const auto side = current->valid ? detail::locate_in_axis(current->values, current->units, current->calendar, sim_dt, cfg.time_label,
+                                                              current->bounds, cfg.tintalgo)
+                                     : std::nullopt;
     if (!collective_int_matches(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, side.value_or(2), "templated time-axis position", failure_detail)) {
         out.status = TemplatedBracket::Status::Fatal;
         out.message = "stream '" + cfg.stream_name + "': " + failure_detail;
@@ -858,7 +858,8 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         joined[slot(want)] = true;
 
         // Joining files can change endpoint centers or make auto-label inference possible.
-        const auto merged_side = detail::locate_in_axis(merged.values, merged.units, merged.calendar, sim_dt, cfg.time_label, merged.bounds);
+        const auto merged_side =
+            detail::locate_in_axis(merged.values, merged.units, merged.calendar, sim_dt, cfg.time_label, merged.bounds, cfg.tintalgo);
         if (!collective_int_matches(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, merged_side.value_or(2), "joined time-axis position",
                                     failure_detail)) {
             out.status = TemplatedBracket::Status::Fatal;
@@ -870,31 +871,47 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     if (want == 0) missing.clear();  // The files that exist place the simulation time
 
     // Judge time_label "auto" on the joined files, which show the spacing.
-    // A lone record cannot, and a fixed single-record file is never judged.
-    if (merged.values.size() > 1) {
-        detail::warn_auto_time_label_once(merged, cfg.time_label, "stream '" + cfg.stream_name + "' (file pattern '" + pattern + "')");
+    detail::warn_auto_time_label_once(merged, cfg.time_label, "stream '" + cfg.stream_name + "' (file pattern '" + pattern + "')");
+
+    const std::string taxmode = cfg.taxmode.empty() ? "cycle" : to_lower(cfg.taxmode);
+    const bool linear = to_lower(cfg.tintalgo) == "linear";
+    const auto strict_bracket = [&] {
+        return detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, "limit", cfg.time_label,
+                                           merged.bounds);
+    };
+    // A non-linear bracket takes the record whose interval contains the time,
+    // so a missing neighbor only matters outside the existing files'
+    // intervals; inside them its guessed end edge stands in for the neighbor.
+    // For linear under limit, a lone record can serve its center even if a
+    // neighbor was probed to infer its label.
+    if (!missing.empty() && (!linear || (taxmode == "limit" && merged.values.size() == 1)) && strict_bracket().valid) missing.clear();
+    if (!missing.empty() && taxmode == "limit") {
+        out.status = TemplatedBracket::Status::Fatal;
+        out.message = missing + ", which taxmode 'limit' needs to " + (linear ? "interpolate at" : "cover") +
+                      " this time. Provide the file or set taxmode 'extend' or 'cycle'.";
+        return out;
     }
 
     // Past the end of the joined files, toward a missing one, taxmode applies
     // to the current file alone, exactly as for a fixed file name.
     std::vector<fs::path> keep;
     for (const auto& segment : segments) keep.push_back(segment.path);
-    if (!missing.empty() && segments.size() > 1 &&
-        detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, "linear", 0, "limit", cfg.time_label, merged.bounds)
-            .out_of_range) {
+    if (!missing.empty() && segments.size() > 1 && strict_bracket().out_of_range) {
         merged = *current;
         segments = {{current_path, static_cast<int>(current->values.size())}};
     }
 
-    RecordBracket bracket = detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, cfg.taxmode,
-                                                        cfg.time_label, merged.bounds);
+    // Joined files are not a cycle: where they cover the time, their records
+    // decide, as in the concatenated file. Outside, or with the current file
+    // alone, taxmode applies exactly as for a fixed file name.
+    RecordBracket bracket = segments.size() > 1 ? strict_bracket() : RecordBracket{};
+    if (!bracket.valid) {
+        bracket = detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, cfg.taxmode, cfg.time_label,
+                                              merged.bounds);
+    }
     if (!missing.empty()) {
-        const std::string taxmode = cfg.taxmode.empty() ? "cycle" : to_lower(cfg.taxmode);
         const std::string available = segments.size() == 1 ? "'" + current_path.string() + "'" : "the joined files";
-        // find_bracket returns a lone record whatever the taxmode, but a single
-        // record covers only its own instant, so limit judges it by position.
-        const bool single_record_outside = merged.values.size() == 1 && *side != 0;
-        if (bracket.out_of_range || (taxmode == "limit" && single_record_outside)) {
+        if (bracket.out_of_range) {
             out.status = TemplatedBracket::Status::Fatal;
             out.message = missing + ", and taxmode '" + taxmode + "' rejects times outside " + available +
                           ". Provide the file or set taxmode 'extend' or 'cycle'.";
@@ -1825,7 +1842,9 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                             upper_file = resolved.upper_file;
                         }
                     }
-                    if (!templated_resolved && file_nt > 1) {
+                    // A single record is decoded only under limit, where its known interval
+                    // (nearest) or its own instant (linear, which never extrapolates) bounds the time.
+                    if (!templated_resolved && (file_nt > 1 || (file_nt == 1 && to_lower(taxmode) == "limit"))) {
                         bracket = bracket_from_dataset(read_dataset, time_var, sim_dt, file_nt, tintalgo, yearAlign, taxmode, time_units, calendar,
                                                        cfg.time_label, "field '" + var_name + "' (file '" + input_file_path.string() + "')");
                     }
@@ -1864,10 +1883,12 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
                         LogFatal("[DRIVER FATAL] Unparseable simulation time '" + time_iso8601 + "' for field '" + var_name +
                                  "'; the simulation-time input, not the time axis of '" + input_file_path.string() + "', is invalid.");
                     } else if (bracket.out_of_range) {
+                        const bool lone_linear = file_nt == 1 && to_lower(tintalgo) == "linear";
                         LogFatal("[DRIVER FATAL] Simulation time " + time_iso8601 + " is outside the coverage of '" + input_file_path.string() +
-                                 "' for field '" + var_name + "' (cadence='" + cadence_note +
-                                 "', taxmode='limit'). Use taxmode 'extend' to hold the nearest end or 'cycle' to clamp to the closest "
-                                 "available year.");
+                                 "' for field '" + var_name + "' (cadence='" + cadence_note + "', taxmode='limit'). " +
+                                 (lone_linear ? "A single record cannot be interpolated; use tintalgo 'nearest' to hold it over its interval, or "
+                                              : "Use ") +
+                                 "taxmode 'extend' to hold the nearest end or 'cycle' to clamp to the closest available year.");
                     } else {
                         LogFatal("[DRIVER FATAL] Could not resolve a time record for field '" + var_name + "' in '" + input_file_path.string() +
                                  "' (cadence='" + cadence_note +

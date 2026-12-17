@@ -822,6 +822,23 @@ TEST(CeceAxisDecode, MonthlyTimeLabelAutoDetectsMonthEndStamps) {
     const RecordBracket auto_end = bracket_from_coords(raw, kEpochDays, "gregorian", jan20, "nearest", 0, "limit", "auto");
     EXPECT_TRUE(auto_end.valid);
     EXPECT_EQ(auto_end.i0, 0);
+
+    // A stamp on the month's last day labels the whole month, that day included.
+    const auto nearest = [&](const char* when) {
+        return bracket_from_coords(raw, kEpochDays, "gregorian", parse_sim_datetime(when), "nearest", 0, "limit", "auto");
+    };
+    EXPECT_EQ(nearest("2020-01-31T12:00:00").i0, 0);
+    EXPECT_EQ(nearest("2020-02-01T00:00:00").i0, 1);
+    const RecordBracket last_day = nearest("2020-12-31T12:00:00");
+    EXPECT_TRUE(last_day.valid);
+    EXPECT_EQ(last_day.i0, 11);
+    EXPECT_TRUE(nearest("2021-01-01T00:00:00").out_of_range);
+    // Its center is the middle of the calendar month: Jan 16 12:00.
+    const RecordBracket mid_jan =
+        bracket_from_coords(raw, kEpochDays, "gregorian", parse_sim_datetime("2020-01-16T12:00:00"), "linear", 0, "limit", "auto");
+    ASSERT_TRUE(mid_jan.valid);
+    EXPECT_EQ(mid_jan.i0, 0);
+    EXPECT_EQ(mid_jan.weight, 0.0);
 }
 
 TEST(CeceAxisDecode, MonthlyTimeLabelCenterPreservesTimestampBehavior) {
@@ -1492,10 +1509,11 @@ TEST(CeceAxisDecode, CycleRejectsAPeriodBeyondAnInt64Duration) {
     using namespace cece::detail;
 
     // Two records 200 years apart infer a 400-year cycle, which no int64
-    // duration holds. Only "cycle" needs the period.
+    // duration holds. Only "cycle" needs the period. The last record covers
+    // up to 2100-04-10 (half the spacing past its stamp), so 2150 is outside.
     const char* units = "days since 1800-01-01 00:00:00";
     const std::vector<double> raw = {0.0, 73148.0};  // 1800-01-01 and 2000-04-10
-    const SimDateTime dt = parse_sim_datetime("2100-01-01T00:00:00");
+    const SimDateTime dt = parse_sim_datetime("2150-01-01T00:00:00");
 
     const RecordBracket cyc = bracket_from_coords(raw, units, "gregorian", dt, "nearest", 0, "cycle", "center");
     EXPECT_FALSE(cyc.valid);
@@ -1991,6 +2009,155 @@ TEST(CeceMergedAxis, MergedDailyFilesBracketLikeOneConcatenatedFile) {
         EXPECT_EQ(a.i1, b.i1) << when;
         EXPECT_EQ(a.weight, b.weight) << when;
     }
+}
+
+TEST(CeceIntervalCoverage, LimitNearestReachesTheEndRecordsIntervals) {
+    using namespace cece::detail;
+    const auto nearest = [](const std::vector<double>& raw, const char* units, const char* when, const std::string& label,
+                            const std::vector<double>& bounds = {}) {
+        return bracket_from_coords(raw, units, "gregorian", parse_sim_datetime(when), "nearest", 0, "limit", label, bounds);
+    };
+    const auto expect_record = [](const RecordBracket& br, int record, const char* what) {
+        EXPECT_TRUE(br.valid) << what;
+        EXPECT_FALSE(br.out_of_range) << what;
+        EXPECT_EQ(br.i0, record) << what;
+    };
+
+    // Daily midnight stamps read as start: the records cover Jan 1-3.
+    const std::vector<double> midnights = {0.0, 1.0, 2.0};
+    expect_record(nearest(midnights, kEpochDays, "2000-01-01T06:00:00", "auto"), 0, "start: first morning");
+    expect_record(nearest(midnights, kEpochDays, "2000-01-03T18:00:00", "auto"), 2, "start: last evening");
+    EXPECT_TRUE(nearest(midnights, kEpochDays, "2000-01-04T00:00:00", "auto").out_of_range);
+    EXPECT_TRUE(nearest(midnights, kEpochDays, "1999-12-31T23:00:00", "auto").out_of_range);
+    // Linear has no record before the first center to interpolate with.
+    EXPECT_TRUE(bracket_from_coords(midnights, kEpochDays, "gregorian", parse_sim_datetime("2000-01-01T06:00:00"), "linear", 0, "limit", "auto")
+                    .out_of_range);
+
+    // The same days stamped at their ends.
+    const std::vector<double> ends = {1.0, 2.0, 3.0};
+    expect_record(nearest(ends, kEpochDays, "2000-01-01T06:00:00", "end"), 0, "end: first morning");
+    EXPECT_TRUE(nearest(ends, kEpochDays, "1999-12-31T23:00:00", "end").out_of_range);
+    EXPECT_TRUE(nearest(ends, kEpochDays, "2000-01-04T00:00:00", "end").out_of_range);
+
+    // Noon stamps are day centers.
+    const std::vector<double> noons = {0.5, 1.5, 2.5};
+    expect_record(nearest(noons, kEpochDays, "2000-01-01T06:00:00", "auto"), 0, "noon: first morning");
+    expect_record(nearest(noons, kEpochDays, "2000-01-03T23:00:00", "auto"), 2, "noon: last night");
+    EXPECT_TRUE(nearest(noons, kEpochDays, "2000-01-04T00:00:00", "auto").out_of_range);
+
+    // An explicit center reaches half the spacing past each end stamp.
+    const std::vector<double> hourly = two_day_hourly_axis();
+    expect_record(nearest(hourly, kTwoDayHourlyUnits, "2000-01-02T23:20:00", "center"), 47, "center: last half hour");
+    EXPECT_TRUE(nearest(hourly, kTwoDayHourlyUnits, "2000-01-02T23:30:00", "center").out_of_range);
+
+    // Monthly start stamps cover whole calendar months.
+    const std::vector<double> months = monthly_start_axis(2020, 2020);
+    expect_record(nearest(months, kEpochDays, "2020-01-01T06:00:00", "auto"), 0, "monthly: first day");
+    expect_record(nearest(months, kEpochDays, "2020-12-31T12:00:00", "auto"), 11, "monthly: last day");
+    EXPECT_TRUE(nearest(months, kEpochDays, "2021-01-01T00:00:00", "auto").out_of_range);
+
+    // CF bounds state the intervals.
+    const std::vector<double> centers = {0.5, 1.5};
+    const std::vector<double> bounds = {0.0, 1.0, 1.0, 2.0};
+    expect_record(nearest(centers, kEpochDays, "2000-01-01T03:00:00", "auto", bounds), 0, "bounds: first morning");
+    EXPECT_TRUE(nearest(centers, kEpochDays, "2000-01-03T00:00:00", "auto", bounds).out_of_range);
+}
+
+TEST(CeceIntervalCoverage, NearestTakesTheContainingInterval) {
+    using namespace cece::detail;
+    const auto nearest = [](const std::vector<double>& raw, const char* when, const std::string& tax, const std::string& label,
+                            const std::vector<double>& bounds = {}) {
+        return bracket_from_coords(raw, kTwoDayHourlyUnits, "gregorian", parse_sim_datetime(when), "nearest", 0, tax, label, bounds);
+    };
+
+    // Uneven start stamps: 01:06 lies in the interval opened at 01:00, although
+    // the first record's center (00:30) is nearer than the second's (02:00).
+    const RecordBracket uneven = nearest({0.0, 1.0, 3.0}, "2000-01-01T01:06:00", "extend", "start");
+    ASSERT_TRUE(uneven.valid);
+    EXPECT_EQ(uneven.i0, 1);
+
+    // CF bounds with a gap between the records: the nearer center wins there,
+    // and limit still covers the outer edges.
+    const std::vector<double> centers = {0.5, 3.5};
+    const std::vector<double> bounds = {0.0, 1.0, 3.0, 4.0};
+    EXPECT_EQ(nearest(centers, "2000-01-01T01:30:00", "limit", "auto", bounds).i0, 0);
+    EXPECT_EQ(nearest(centers, "2000-01-01T02:45:00", "limit", "auto", bounds).i0, 1);
+    EXPECT_TRUE(nearest(centers, "2000-01-01T02:00:00", "limit", "auto", bounds).valid);
+    EXPECT_TRUE(nearest(centers, "2000-01-01T04:00:00", "limit", "auto", bounds).out_of_range);
+}
+
+TEST(CeceIntervalCoverage, CycleSelectsTheSameRecordAtEquivalentPhases) {
+    using namespace cece::detail;
+    // Uneven centers at 0h, 4h and 5h cycle every 6h; the mirrored first edge
+    // (-2h) must not claim times the seam after the last record decides.
+    const std::vector<double> raw = {0.0, 4.0, 5.0};
+    const auto record = [&](const char* when) {
+        const RecordBracket br = bracket_from_coords(raw, kTwoDayHourlyUnits, "gregorian", parse_sim_datetime(when), "nearest", 0, "cycle", "center");
+        EXPECT_TRUE(br.valid) << when;
+        return br.i0;
+    };
+    EXPECT_EQ(record("1999-12-31T22:30:00"), record("2000-01-01T04:30:00"));
+    EXPECT_EQ(record("2000-01-01T04:30:00"), 2);
+    EXPECT_EQ(record("1999-12-31T23:30:00"), record("2000-01-01T05:30:00"));
+    EXPECT_EQ(record("2000-01-01T05:30:00"), 0);
+}
+
+TEST(CeceIntervalCoverage, CycleSeamUsesCentersEvenInsideBounds) {
+    using namespace cece::detail;
+    // Centers at 01Z and 07Z cycle every 12h. At 11Z the next 01Z center
+    // is nearer, even though the last record's bounds reach to 12Z.
+    const RecordBracket br = bracket_from_coords({1.0, 7.0}, kTwoDayHourlyUnits, "gregorian", parse_sim_datetime("2000-01-01T11:00:00"), "nearest", 0,
+                                                 "cycle", "auto", {0.0, 2.0, 2.0, 12.0});
+    ASSERT_TRUE(br.valid);
+    EXPECT_EQ(br.i0, 0);
+}
+
+TEST(CeceIntervalCoverage, SingleRecordUnderLimit) {
+    using namespace cece::detail;
+    const std::vector<double> noon = {12.0};
+    const std::vector<double> day = {0.0, 24.0};
+    const auto at = [&](const char* tintalgo, const char* when, const std::vector<double>& bounds) {
+        return bracket_from_coords(noon, kTwoDayHourlyUnits, "gregorian", parse_sim_datetime(when), tintalgo, 0, "limit", "auto", bounds);
+    };
+    // Nearest holds the record over its bounds, half-open at the end.
+    EXPECT_TRUE(at("nearest", "2000-01-01T06:00:00", day).valid);
+    EXPECT_TRUE(at("nearest", "2000-01-02T00:00:00", day).out_of_range);
+    // Without bounds the record's interval is unknown, so nearest always resolves.
+    const RecordBracket unknown = at("nearest", "2000-01-05T00:00:00", {});
+    EXPECT_TRUE(unknown.valid);
+    EXPECT_EQ(unknown.i0, 0);
+    // Linear cannot extrapolate from one record, bounds or not: only its center resolves.
+    for (const auto& bounds : {day, std::vector<double>{}}) {
+        EXPECT_TRUE(at("linear", "2000-01-01T06:00:00", bounds).out_of_range) << bounds.size();
+        EXPECT_TRUE(at("linear", "2000-01-01T12:00:00", bounds).valid) << bounds.size();
+    }
+    // Other taxmodes still hold the record.
+    EXPECT_TRUE(
+        bracket_from_coords(noon, kTwoDayHourlyUnits, "gregorian", parse_sim_datetime("2000-01-01T06:00:00"), "linear", 0, "extend", "auto", day)
+            .valid);
+}
+
+TEST(CeceMergedAxis, LocateForNearestUsesIntervals) {
+    using namespace cece::detail;
+    const std::string units = "hours since 2019-03-21 00:00:00";
+    const auto locate = [&](const std::vector<double>& raw, const char* when, const std::vector<double>& bounds = {}) {
+        return locate_in_axis(raw, units, "", parse_sim_datetime(when), "auto", bounds, "nearest");
+    };
+    // Start-labeled days: the first morning is in the first record, which linear would place before the first center.
+    EXPECT_EQ(locate({0.0, 24.0}, "2019-03-21T06:00:00"), 0);
+    EXPECT_EQ(locate_in_axis({0.0, 24.0}, units, "", parse_sim_datetime("2019-03-21T06:00:00"), "auto", {}, "linear"), -1);
+    // The last record's end is mirrored, so past its stamp the next file decides.
+    EXPECT_EQ(locate({0.0, 24.0}, "2019-03-22T00:00:00"), 0);
+    EXPECT_EQ(locate({0.0, 24.0}, "2019-03-22T06:00:00"), 1);
+    // Noon centers mirror both ends.
+    EXPECT_EQ(locate({12.0, 36.0}, "2019-03-21T06:00:00"), -1);
+    EXPECT_EQ(locate({12.0, 36.0}, "2019-03-21T12:00:00"), 0);
+    EXPECT_EQ(locate({12.0, 36.0}, "2019-03-22T13:00:00"), 1);
+    // Bounds are exact.
+    EXPECT_EQ(locate({12.0}, "2019-03-21T06:00:00", {0.0, 24.0}), 0);
+    EXPECT_EQ(locate({12.0}, "2019-03-22T00:00:00", {0.0, 24.0}), 1);
+    // A lone record without bounds covers only its stamp.
+    EXPECT_EQ(locate({0.0}, "2019-03-21T06:00:00"), 1);
 }
 
 }  // namespace cece
