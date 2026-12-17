@@ -9,6 +9,7 @@
 #include <axis/topology/structured_grid.hpp>
 #include <cmath>
 #include <filesystem>
+#include <list>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -187,6 +188,14 @@ struct CachedFireMatrix {
     axis::solver::InterpolationMatrix<Kokkos::HostSpace> matrix;
 };
 
+struct CachedLoadedInterval {
+    const PreparedInterval* interval;
+    LoadedInterval loaded;
+};
+
+// Keep the active interval and one adjacent interval without retaining an unbounded grid set.
+constexpr std::size_t kMaxCachedIntervals = 2;
+
 bool SameGridGeometry(const FireGridDefinition& lhs, const FireGridDefinition& rhs) {
     return lhs.nx == rhs.nx && lhs.ny == rhs.ny && lhs.longitude_deg == rhs.longitude_deg && lhs.latitude_deg == rhs.latitude_deg &&
            lhs.longitude_bounds_deg == rhs.longitude_bounds_deg && lhs.latitude_bounds_deg == rhs.latitude_bounds_deg &&
@@ -222,6 +231,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             temporal_profile_ = LoadFireTemporalAllocationProfile(config.product_time_profile);
         }
         manifest_path_ = std::filesystem::canonical(config.input_manifest);
+        manifest_sha256_ = FireFileSha256(manifest_path_.string());
         manifest_config_.emplace(conf::Config::from_file(manifest_path_.string()));
         manifest_ = manifest_config_->root();
         ValidateManifest();
@@ -254,6 +264,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
 
     void Finalize() override {
         AbortInterval();
+        loaded_intervals_.clear();
         intervals_.clear();
         source_records_.clear();
         interpolation_matrices_.clear();
@@ -261,6 +272,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         temporal_profile_.reset();
         manifest_ = conf::Value(nullptr);
         manifest_config_.reset();
+        manifest_sha256_.clear();
         initialized_ = false;
     }
 
@@ -316,7 +328,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         FireUtcTime latest_available = selected.front()->available_at;
 
         for (const auto* interval : selected) {
-            auto loaded = LoadInterval(*interval);
+            auto& loaded = GetLoadedInterval(*interval);
             const auto source_grid = loaded.inventory.Data().identity.Metadata().grid_definition;
             const auto& source_definition = source_grid->Definition();
             auto matrix_it = interpolation_matrices_.find(source_definition.grid_sha256);
@@ -395,13 +407,12 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         }
         std::sort(accepted_hashes.begin(), accepted_hashes.end());
         accepted_hashes.erase(std::unique(accepted_hashes.begin(), accepted_hashes.end()), accepted_hashes.end());
-        const auto manifest_sha256 = FireFileSha256(manifest_path_.string());
         FireIdentityMetadata metadata{1,
                                       "prepared-product-runtime",
                                       "normalized-v1",
                                       "cece-fire-product-decoder-v1",
-                                      "prepared-" + manifest_sha256.substr(0, 12),
-                                      manifest_sha256,
+                                      "prepared-" + manifest_sha256_.substr(0, 12),
+                                      manifest_sha256_,
                                       request.interval_start,
                                       request.interval_end,
                                       latest_acquired,
@@ -692,6 +703,19 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         }
     }
 
+    LoadedInterval& GetLoadedInterval(const PreparedInterval& interval) {
+        const auto cached = std::find_if(loaded_intervals_.begin(), loaded_intervals_.end(),
+                                         [&](const auto& entry) { return entry.interval == &interval; });
+        if (cached != loaded_intervals_.end()) {
+            loaded_intervals_.splice(loaded_intervals_.begin(), loaded_intervals_, cached);
+            return loaded_intervals_.front().loaded;
+        }
+
+        loaded_intervals_.push_front({&interval, LoadInterval(interval)});
+        if (loaded_intervals_.size() > kMaxCachedIntervals) loaded_intervals_.pop_back();
+        return loaded_intervals_.front().loaded;
+    }
+
     LoadedInterval LoadInterval(const PreparedInterval& interval) const {
         const auto path = ManifestPath(manifest_path_, interval.record["path"]);
         const auto normalized_sha256 = Text(interval.record["content_sha256"], "manifest.interval.content_sha256");
@@ -772,6 +796,8 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
     std::optional<FireTemporalAllocationProfile> temporal_profile_;
     std::optional<FireBulkInventory> pending_inventory_;
     std::map<std::string, CachedFireMatrix> interpolation_matrices_;
+    std::list<CachedLoadedInterval> loaded_intervals_;
+    std::string manifest_sha256_;
     bool initialized_ = false;
     bool pending_ = false;
 };

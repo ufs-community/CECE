@@ -207,7 +207,7 @@ TEST(test_fire_products, WritesNormalizedRaveGridMassAndIntervalMetadata) {
     EXPECT_DOUBLE_EQ(time_bounds[1], static_cast<double>(metadata.interval_end.EpochSeconds()));
 }
 
-TEST(test_fire_products, PreparedRuntimeLoadsProductWithoutBiomeOrCompositionProfiles) {
+TEST(test_fire_products, PreparedRuntimeCachesValidatedIntervalsAcrossSubsteps) {
     Kokkos::ScopeGuard kokkos;
     TemporaryProductDirectory temporary;
     const auto profile_path = temporary.path / "temporal_profile.yaml";
@@ -235,7 +235,9 @@ TEST(test_fire_products, PreparedRuntimeLoadsProductWithoutBiomeOrCompositionPro
         std::ofstream schedule(cutoff_schedule_path);
         schedule << "schema_version: 1\n"
                     "intervals:\n"
-                    "  - {interval_start: 2022-07-01T00:00:00Z, interval_end: 2022-07-01T06:00:00Z, "
+                    "  - {interval_start: 2022-07-01T00:00:00Z, interval_end: 2022-07-01T03:00:00Z, "
+                    "availability_cutoff: 2022-07-03T00:00:00Z}\n"
+                    "  - {interval_start: 2022-07-01T03:00:00Z, interval_end: 2022-07-01T06:00:00Z, "
                     "availability_cutoff: 2022-07-03T00:00:00Z}\n";
         ASSERT_TRUE(schedule.good());
     }
@@ -300,32 +302,32 @@ TEST(test_fire_products, PreparedRuntimeLoadsProductWithoutBiomeOrCompositionPro
     ASSERT_NE(adapter, nullptr);
     adapter->SetTargetGrid(source_metadata.grid_definition);
     adapter->Initialize(config, 1, 1, 1);
-    EXPECT_THROW(adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"),
-                                           cece::FireUtcTime("2022-07-03T00:00:01Z"), 21600}),
+    EXPECT_THROW(adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"),
+                                           cece::FireUtcTime("2022-07-03T00:00:01Z"), 10800}),
                  std::invalid_argument);
     EXPECT_THROW(
-        adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T05:59:59Z"), std::nullopt, 21599}),
+        adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T02:59:59Z"), std::nullopt, 10799}),
         std::invalid_argument);
     const auto inventory_view =
-        adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"), std::nullopt, 21600});
+        adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"), std::nullopt, 10800});
     ASSERT_TRUE(std::holds_alternative<std::reference_wrapper<const cece::FireBulkInventory>>(inventory_view));
     const auto& inventory = std::get<std::reference_wrapper<const cece::FireBulkInventory>>(inventory_view).get();
     ASSERT_EQ(inventory.Data().mass_kg.size(), 1);
-    EXPECT_NEAR(inventory.Data().mass_kg.front(), 2.5, 1e-12);
+    EXPECT_NEAR(inventory.Data().mass_kg.front(), 1.25, 1e-12);
     EXPECT_EQ(inventory.Data().component_ids, std::vector<std::string>{"component-a"});
     EXPECT_TRUE(inventory.Data().component_profiles.empty());
     EXPECT_EQ(inventory.Data().unprofiled_component_ids, std::vector<std::string>{"component-a"});
     ASSERT_TRUE(inventory.Data().identity.AppliedTemporalProfile());
     EXPECT_EQ(*inventory.Data().identity.AppliedTemporalProfile(), temporal_identity);
+    const auto expected_subinterval_mass = inventory.Data().mass_kg.front();
     adapter->CommitInterval();
-    adapter->Finalize();
 
     config.native_diagnostic_species = {cece::FireBulkSpecies::NOX};
     auto missing_adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
     missing_adapter->SetTargetGrid(source_metadata.grid_definition);
     missing_adapter->Initialize(config, 1, 1, 1);
     EXPECT_THROW(
-        missing_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"), std::nullopt, 21600}),
+        missing_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"), std::nullopt, 10800}),
         std::invalid_argument);
     missing_adapter->Finalize();
 
@@ -354,9 +356,19 @@ TEST(test_fire_products, PreparedRuntimeLoadsProductWithoutBiomeOrCompositionPro
     invalid_adapter->SetTargetGrid(source_metadata.grid_definition);
     invalid_adapter->Initialize(config, 1, 1, 1);
     EXPECT_THROW(
-        invalid_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"), std::nullopt, 21600}),
+        invalid_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"), std::nullopt, 10800}),
         std::invalid_argument);
     invalid_adapter->Finalize();
+
+    ASSERT_TRUE(std::filesystem::remove(normalized_path));
+    ASSERT_TRUE(std::filesystem::remove(manifest_path));
+    const auto second_inventory_view =
+        adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T03:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"), std::nullopt, 21600});
+    const auto& second_inventory = std::get<std::reference_wrapper<const cece::FireBulkInventory>>(second_inventory_view).get();
+    ASSERT_EQ(second_inventory.Data().mass_kg.size(), 1);
+    EXPECT_DOUBLE_EQ(second_inventory.Data().mass_kg.front(), expected_subinterval_mass);
+    adapter->CommitInterval();
+    adapter->Finalize();
 }
 
 TEST(test_fire_products, DecodesRaveV2r0SampleCropAndPreservesItsIntervalMasses) {
