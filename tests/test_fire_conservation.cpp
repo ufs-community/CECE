@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "cece/cece_fire_input.hpp"
+#include "support/cece_fire_product_samples.hpp"
 
 namespace {
 using Matrix = axis::solver::InterpolationMatrix<Kokkos::HostSpace>;
@@ -323,6 +324,28 @@ TEST(test_fire_conservation, LocalSolarProfileShiftsAllocationByCellLongitude) {
     EXPECT_DOUBLE_EQ(result.species_budgets[0].output_kg, 100);
 }
 
+TEST(test_fire_conservation, LocalSolarProfileZeroWeightAcrossMidnight) {
+    const auto source = std::make_shared<const cece::FireGrid>(
+        cece::FireGridDefinition{"local-solar-midnight", std::string(64, 'b'), 1, 1, {180}, {0},
+                                 {{{179, 180, 180, 179}}}, {{{-1, -1, 1, 1}}}, {25}, "EPSG:4326",
+                                 cece::FireLongitudeConvention::Minus180To180});
+    auto data = Inventory(source, {100, 100}, {1}).Data();
+    auto metadata = data.identity.Metadata();
+    metadata.interval_start = cece::FireUtcTime("2022-07-01T00:00:00Z");
+    metadata.interval_end = cece::FireUtcTime("2022-07-02T00:00:00Z");
+    metadata.acquired_at = metadata.interval_start;
+    metadata.available_at = metadata.interval_start;
+    data.identity = cece::FireInputIdentity(std::move(metadata));
+    const cece::FireBulkInventory inventory(std::move(data));
+    const cece::FireTemporalAllocationProfile profile{{"midnight", "1", std::string(64, 'f')},
+                                                      cece::FireTemporalProfileTimeBasis::LocalSolar, 86400,
+                                                      {{0, 21600, 0}, {21600, 64800, 1.0000005 / 43200}, {64800, 86400, 0}}};
+    const auto result = cece::FireAllocateConservativeMass(
+        inventory, source, MakeMatrix({1}, {0}, {0}, {1}, {1}, {25}, {25}), Norm::DstArea,
+        cece::FireUtcTime("2022-07-01T11:30:00Z"), cece::FireUtcTime("2022-07-01T12:30:00Z"), cece::FireTimeAllocation::Profile, profile);
+    for (double mass : result.mass_kg) EXPECT_DOUBLE_EQ(mass, 0);
+}
+
 TEST(test_fire_conservation, RectilinearTargetGridUnwrapsLongitudesAcrossDateline) {
     const auto grid = cece::MakeRectilinearFireGrid(4, 2, {0, 90, -180, -90}, {-45, 45});
     const auto& definition = grid->Definition();
@@ -511,10 +534,11 @@ TEST(test_fire_conservation, AxisGeneratedSphericalWeightsConserveAcrossDateline
 }
 
 TEST(test_fire_conservation, ActualRaveDayConservesAcrossTwoSubstepsAndChangingTargetGeometry) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("rave-24h/hour-00.nc");
     constexpr std::array<cece::FireBulkSpecies, 2> species{cece::FireBulkSpecies::CO, cece::FireBulkSpecies::PM25};
     constexpr std::array<double, 2> expected_total_kg{71184.0390625, 4368.746002197266};
     std::array<double, 2> actual_total_kg{};
-    const auto fixture_root = std::filesystem::path(__FILE__).parent_path() / "data/fire/product_samples/rave-24h/";
+    const auto fixture_root = cece::test::fire::ProductSample("rave-24h");
 
     for (std::size_t hour = 0; hour < 24; ++hour) {
         const auto filename = fixture_root / ("hour-" + (hour < 10 ? std::string("0") : std::string()) + std::to_string(hour) + ".nc");
@@ -551,10 +575,11 @@ TEST(test_fire_conservation, ActualRaveDayConservesAcrossTwoSubstepsAndChangingT
 }
 
 TEST(test_fire_conservation, RaveRectilinearTargetUsesGreatCircleCellAreas) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     cece::FireProductDecodeOptions options;
     options.availability_cutoff = cece::FireUtcTime("2026-07-03T00:00:00Z");
     options.cutoff_mode = cece::FireCutoffMode::Fixed;
-    const auto filename = std::filesystem::path(__FILE__).parent_path() / "data/fire/product_samples/RAVE-v2r0-crop.nc";
+    const auto filename = cece::test::fire::ProductSample("RAVE-v2r0-crop.nc");
     const auto inventory = ProductInventory(cece::DecodeRaveProductFile(filename.string(), options));
     const auto source_grid = inventory.Data().identity.Metadata().grid_definition;
     const auto& source = source_grid->Definition();
@@ -586,7 +611,8 @@ TEST(test_fire_conservation, RaveRectilinearTargetUsesGreatCircleCellAreas) {
 }
 
 TEST(test_fire_conservation, RaveScaledAndUnscaledSelectionsConserveTheirSelectedMasses) {
-    const auto filename = std::filesystem::path(__FILE__).parent_path() / "data/fire/product_samples/RAVE-v2r0-crop.nc";
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
+    const auto filename = cece::test::fire::ProductSample("RAVE-v2r0-crop.nc");
     cece::FireProductDecodeOptions scaled_options;
     scaled_options.availability_cutoff = cece::FireUtcTime("2026-07-03T00:00:00Z");
     scaled_options.cutoff_mode = cece::FireCutoffMode::Fixed;
@@ -619,10 +645,11 @@ TEST(test_fire_conservation, RaveScaledAndUnscaledSelectionsConserveTheirSelecte
 }
 
 TEST(test_fire_conservation, ActualGbbepxDayConservesAcrossTwoSubstepsAndRejectsMissingSpecies) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
     cece::FireProductDecodeOptions options;
     options.availability_cutoff = cece::FireUtcTime("2023-02-26T00:00:00Z");
     options.cutoff_mode = cece::FireCutoffMode::Fixed;
-    const auto filename = std::filesystem::path(__FILE__).parent_path() / "data/fire/product_samples/GBBEPx-v4r0-crop.nc";
+    const auto filename = cece::test::fire::ProductSample("GBBEPx-v4r0-crop.nc");
     const auto product = cece::DecodeGbbepxProductFile(filename.string(), options);
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::CO, cece::FireBulkSpecies::CH4, cece::FireBulkSpecies::VOC}), std::invalid_argument);
 

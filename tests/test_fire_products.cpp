@@ -7,6 +7,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -15,9 +16,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "cece/cece_fire_runtime.hpp"
 #include "cece/physics/cece_fire.hpp"
+#include "support/cece_fire_product_samples.hpp"
 
 namespace {
 
@@ -70,7 +73,7 @@ cece::FireProductEmissionsInterval ProductInterval(const std::string& start, con
 }
 
 std::string ProductFixturePath(std::string_view name) {
-    return std::string(CECE_SOURCE_DIR) + "/tests/data/fire/product_samples/" + std::string(name);
+    return cece::test::fire::ProductSample(name).string();
 }
 
 cece::FireProductDecodeOptions ProductDecodeOptions(std::string_view cutoff) {
@@ -138,9 +141,12 @@ struct TemporaryProductFile {
 struct TemporaryProductDirectory {
     std::filesystem::path path;
     TemporaryProductDirectory() {
-        path = std::filesystem::temp_directory_path() /
-               ("cece-prepared-fire-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::create_directory(path);
+        const auto pattern = (std::filesystem::temp_directory_path() / "cece-prepared-fire-XXXXXX").string();
+        std::vector<char> buffer(pattern.begin(), pattern.end());
+        buffer.push_back('\0');
+        const auto* created = mkdtemp(buffer.data());
+        if (!created) throw std::runtime_error("cannot create temporary fire product directory");
+        path = created;
     }
     ~TemporaryProductDirectory() {
         std::error_code error;
@@ -149,6 +155,7 @@ struct TemporaryProductDirectory {
 };
 
 TEST(test_fire_products, WritesNormalizedRaveGridMassAndIntervalMetadata) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     const auto product = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), ProductDecodeOptions("2026-07-03T00:00:00Z"));
     const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto path = std::filesystem::temp_directory_path() / ("cece-normalized-fire-" + suffix + ".nc");
@@ -319,9 +326,39 @@ TEST(test_fire_products, PreparedRuntimeLoadsProductWithoutBiomeOrCompositionPro
         missing_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"), std::nullopt, 21600}),
         std::invalid_argument);
     missing_adapter->Finalize();
+
+    int file = -1;
+    ASSERT_EQ(nc_open(normalized_path.c_str(), NC_WRITE, &file), NC_NOERR);
+    int mass_id = -1, time_id = -1, y_id = -1, oversized_id = -1, bad_mass_id = -1;
+    ASSERT_EQ(nc_inq_varid(file, "fire_mass_CO", &mass_id), NC_NOERR);
+    ASSERT_EQ(nc_inq_dimid(file, "time", &time_id), NC_NOERR);
+    ASSERT_EQ(nc_inq_dimid(file, "y", &y_id), NC_NOERR);
+    ASSERT_EQ(nc_redef(file), NC_NOERR);
+    ASSERT_EQ(nc_rename_var(file, mass_id, "old_mass_CO"), NC_NOERR);
+    ASSERT_EQ(nc_def_dim(file, "oversized_x", 2, &oversized_id), NC_NOERR);
+    const std::array<int, 3> bad_dims{time_id, y_id, oversized_id};
+    ASSERT_EQ(nc_def_var(file, "fire_mass_CO", NC_DOUBLE, 3, bad_dims.data(), &bad_mass_id), NC_NOERR);
+    ASSERT_EQ(nc_enddef(file), NC_NOERR);
+    ASSERT_EQ(nc_close(file), NC_NOERR);
+    std::ifstream manifest_input(manifest_path);
+    std::string manifest((std::istreambuf_iterator<char>(manifest_input)), std::istreambuf_iterator<char>());
+    const auto hash_position = manifest.find(normalized_hash);
+    ASSERT_NE(hash_position, std::string::npos);
+    manifest.replace(hash_position, normalized_hash.size(), cece::FireFileSha256(normalized_path.string()));
+    std::ofstream(manifest_path) << manifest;
+
+    config.native_diagnostic_species.clear();
+    auto invalid_adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
+    invalid_adapter->SetTargetGrid(source_metadata.grid_definition);
+    invalid_adapter->Initialize(config, 1, 1, 1);
+    EXPECT_THROW(
+        invalid_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T06:00:00Z"), std::nullopt, 21600}),
+        std::invalid_argument);
+    invalid_adapter->Finalize();
 }
 
 TEST(test_fire_products, DecodesRaveV2r0SampleCropAndPreservesItsIntervalMasses) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     const auto product = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), ProductDecodeOptions("2026-07-03T00:00:00Z"));
     const auto& data = product.Data();
     const auto& metadata = data.product_identity.common_identity.Metadata();
@@ -354,6 +391,7 @@ TEST(test_fire_products, DecodesRaveV2r0SampleCropAndPreservesItsIntervalMasses)
 }
 
 TEST(test_fire_products, DecodesTwentyFourConsecutiveRaveHoursWithStableGridAndReferenceMasses) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("rave-24h/hour-00.nc");
     constexpr std::array<cece::FireBulkSpecies, 11> species{cece::FireBulkSpecies::CO2,  cece::FireBulkSpecies::CO,  cece::FireBulkSpecies::CH4,
                                                             cece::FireBulkSpecies::PM25, cece::FireBulkSpecies::OC,  cece::FireBulkSpecies::BC,
                                                             cece::FireBulkSpecies::SO2,  cece::FireBulkSpecies::TPM, cece::FireBulkSpecies::NH3,
@@ -410,6 +448,7 @@ TEST(test_fire_products, DecodesTwentyFourConsecutiveRaveHoursWithStableGridAndR
 }
 
 TEST(test_fire_products, DecodesRaveEmbeddedScaledVariantExactlyOnce) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     auto options = ProductDecodeOptions("2026-07-03T00:00:00Z");
     options.scaling = cece::FireProductScalingKind::Applied;
     const auto scaled = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), options);
@@ -427,6 +466,7 @@ TEST(test_fire_products, DecodesRaveEmbeddedScaledVariantExactlyOnce) {
 }
 
 TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
     const auto product = cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-crop.nc"), ProductDecodeOptions("2023-02-26T00:00:00Z"));
     const auto& data = product.Data();
     const auto& metadata = data.product_identity.common_identity.Metadata();
@@ -472,6 +512,7 @@ TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
 }
 
 TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
     const auto path = std::filesystem::temp_directory_path() /
                       ("cece-gbbepx-v5r0-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
     std::filesystem::copy_file(ProductFixturePath("GBBEPx-v4r0-crop.nc"), path);
@@ -496,7 +537,24 @@ TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {
     EXPECT_DOUBLE_EQ(data.source_values[SpeciesIndex(product, cece::FireBulkSpecies::CO) * 4], 1.463242327304215e-08);
 }
 
+TEST(test_fire_products, GbbepxRejectsInconsistentFillAcrossSpecies) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
+    TemporaryProductDirectory temporary;
+    const auto path = temporary.path / "inconsistent.nc";
+    std::filesystem::copy_file(ProductFixturePath("GBBEPx-v4r0-crop.nc"), path);
+    int file = -1, variable = -1;
+    ASSERT_EQ(nc_open(path.c_str(), NC_WRITE, &file), NC_NOERR);
+    ASSERT_EQ(nc_inq_varid(file, "CO", &variable), NC_NOERR);
+    double fill = 0;
+    ASSERT_EQ(nc_get_att_double(file, variable, "_FillValue", &fill), NC_NOERR);
+    const std::array<std::size_t, 3> index{0, 0, 0};
+    ASSERT_EQ(nc_put_var1_double(file, variable, index.data(), &fill), NC_NOERR);
+    ASSERT_EQ(nc_close(file), NC_NOERR);
+    EXPECT_THROW(cece::DecodeGbbepxProductFile(path.string(), ProductDecodeOptions("2023-02-26T00:00:00Z")), std::invalid_argument);
+}
+
 TEST(test_fire_products, GbbepxDatelineCropKeepsNormalizedCentersAndFiniteCellAreas) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-dateline-crop.nc");
     const auto product =
         cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-dateline-crop.nc"), ProductDecodeOptions("2023-02-26T00:00:00Z"));
     const auto& grid = product.Data().product_identity.common_identity.Metadata().grid_definition->Definition();
@@ -511,6 +569,8 @@ TEST(test_fire_products, GbbepxDatelineCropKeepsNormalizedCentersAndFiniteCellAr
 }
 
 TEST(test_fire_products, ProductDecodersRejectUnsupportedScalingAndWindows) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     cece::FireProductDecodeOptions scaled;
     scaled.availability_cutoff = cece::FireUtcTime("2023-02-26T00:00:00Z");
     scaled.scaling = cece::FireProductScalingKind::Applied;
@@ -523,6 +583,8 @@ TEST(test_fire_products, ProductDecodersRejectUnsupportedScalingAndWindows) {
 }
 
 TEST(test_fire_products, ProductDecodersRequireExplicitAvailabilityCutoff) {
+    REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
+    REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     EXPECT_THROW(cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc")), std::invalid_argument);
     EXPECT_THROW(cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-crop.nc")), std::invalid_argument);
 }

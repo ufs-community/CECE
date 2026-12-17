@@ -115,11 +115,14 @@ void FireScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* di
         const auto mapping_file = config["fire_mapping_file"].string_or("");
         if (mapping_file.empty()) throw std::invalid_argument("Fire bulk chemistry requires fire_mapping_file");
         const auto requested = config["requested_species"];
-        if (requested.kind() != conf::Node_Kind::Sequence || requested.size() == 0) {
+        if (!requested) {
+            requested_species_.assign(kFireBulkSpecies.begin(), kFireBulkSpecies.end());
+        } else if (requested.kind() != conf::Node_Kind::Sequence || requested.size() == 0) {
             throw std::invalid_argument("Fire bulk chemistry requires a nonempty requested_species list");
-        }
-        for (const auto& species_name : requested.as_string_list()) {
-            requested_species_.push_back(FireSpeciesFromName(species_name));
+        } else {
+            for (const auto& species_name : requested.as_string_list()) {
+                requested_species_.push_back(FireSpeciesFromName(species_name));
+            }
         }
         if (config["native_diagnostic_species"]) {
             for (const auto& species_name : config["native_diagnostic_species"].as_string_list()) {
@@ -237,7 +240,7 @@ void FireScheme::ExportMassFlux(const FireInputIdentity& identity, const std::ve
         if (!output_names.insert(mapped_name).second) throw std::invalid_argument("Fire target fields map to duplicate output '" + mapped_name + "'");
         const auto output = export_state.fields.find(mapped_name);
         if (output == export_state.fields.end()) throw std::runtime_error("Fire export state is missing required field '" + mapped_name + "'");
-        const auto ny_local = export_state.ny_local > 0 ? static_cast<std::size_t>(export_state.ny_local) : output->second.extent(1);
+        const auto ny_local = export_state.ny_local >= 0 ? static_cast<std::size_t>(export_state.ny_local) : output->second.extent(1);
         if (output->second.extent(0) != grid.nx || output->second.extent(1) != ny_local || output->second.extent(2) < 1) {
             throw std::invalid_argument("Fire export field '" + mapped_name + "' dimensions do not match the surface fire grid");
         }
@@ -262,6 +265,7 @@ void FireScheme::ExportMassFlux(const FireInputIdentity& identity, const std::ve
             }
             const auto j_local = j - static_cast<std::size_t>(export_state.j0);
             host(i, j_local, 0) = mass / (area * static_cast<double>(duration_seconds));
+            for (std::size_t k = 1; k < host.extent(2); ++k) host(i, j_local, k) = 0.0;
         }
         output.modify_host();
         output.sync_device();
@@ -546,11 +550,11 @@ FireTargetProfile LoadFireTargetProfile(const std::string& path, const std::stri
         if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition && !Close(total, 1)) {
             Invalid("typed_mappings", "composition-specific mapping factors must form a unit-sum partition for each composition profile");
         }
-        for (const auto& [species, targets] : component_targets) {
-            for (const auto& target : targets) {
-                if (invariant_targets[species].contains(target)) {
-                    Invalid("typed_mappings", "invariant and composition-specific mappings for a source must use distinct targets");
-                }
+    }
+    for (const auto& [species, targets] : component_targets) {
+        for (const auto& target : targets) {
+            if (invariant_targets[species].contains(target)) {
+                Invalid("typed_mappings", "invariant and composition-specific mappings for a source must use distinct targets");
             }
         }
     }
@@ -705,6 +709,8 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
     std::map<std::pair<std::string, std::string>, double> budgets;
     const auto& conversions = profile.conversion_factors;
     for (std::size_t component = 0; component < component_count; ++component) {
+        std::map<FireBulkSpecies, double> partition_output;
+        std::set<FireBulkSpecies> non_mass_partition;
         for (const auto& mapping : profile.mappings) {
             if (!required.contains(mapping.source_species)) continue;
             if (mapping.composition_profile) {
@@ -740,6 +746,29 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
                 }
                 result.values[(component * result.fields.size() + target_index) * cells + cell] += quantity;
                 budgets[{mapping.target_species, mapping.output_unit}] += quantity;
+                if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition && mapping.basis == FireMappingBasis::Mass) {
+                    double equivalent = quantity;
+                    if (mapping.source_species == FireBulkSpecies::NOX && profile.nox_partition &&
+                        profile.nox_partition->partition_basis == FireNoxPartitionBasis::MolarEquivalent) {
+                        equivalent *= conversions.source_molecular_weights_g_mol.at(FireBulkSpecies::NOX) /
+                                      conversions.target_molecular_weights_g_mol.at(mapping.target_species);
+                    }
+                    partition_output[mapping.source_species] += equivalent;
+                } else if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition) {
+                    non_mass_partition.insert(mapping.source_species);
+                }
+            }
+        }
+        for (const auto& [species, output] : partition_output) {
+            if (non_mass_partition.contains(species)) continue;
+            double input = 0;
+            for (std::size_t cell = 0; cell < cells; ++cell) input += inventory.ComponentMassKg(component, species, cell);
+            if (species == FireBulkSpecies::OC && profile.oc_om_policy.kind == FireOcOmPolicyKind::ConvertWithFactor) {
+                input *= profile.oc_om_policy.om_per_oc;
+            }
+            if (!std::isfinite(input) || !std::isfinite(output) ||
+                std::abs(output - input) > profile.budget_tolerances.absolute + profile.budget_tolerances.relative * std::abs(input)) {
+                throw std::runtime_error("Fire mass partition fails budget tolerance for '" + std::string(FireSpeciesName(species)) + "'");
             }
         }
     }

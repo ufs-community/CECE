@@ -164,10 +164,14 @@ class NetcdfFile {
         if (type == NC_CHAR || type == NC_STRING) {
             throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must be numeric");
         }
+        std::size_t length = 0;
+        const int length_status = nc_inq_attlen(id_, variable, "_FillValue", &length);
+        if (length_status != NC_NOERR) NetcdfError(length_status, "cannot inspect _FillValue length", path_);
+        if (length != 1) throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must contain exactly one value");
         double value = 0;
         const int read_status = nc_get_att_double(id_, variable, "_FillValue", &value);
         if (read_status != NC_NOERR) NetcdfError(read_status, "cannot read _FillValue", path_);
-        if (!std::isfinite(value)) throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must be finite");
+        if (std::isinf(value)) throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must not be infinite");
         return value;
     }
 
@@ -175,6 +179,10 @@ class NetcdfFile {
     std::string path_;
     int id_ = -1;
 };
+
+bool IsFillValue(double value, double fill) {
+    return std::isnan(fill) ? std::isnan(value) : value == fill;
+}
 
 struct GridWindow {
     std::size_t x_start;
@@ -418,7 +426,7 @@ void ValidateWindowValues(const std::vector<double>& values, double fill_value, 
     }
     for (std::size_t cell = 0; cell < values.size(); ++cell) {
         const double value = values[cell];
-        if (value == fill_value) {
+        if (IsFillValue(value, fill_value)) {
             output[cell] = 0;
             missing[cell] = true;
         } else if (!std::isfinite(value) || value < 0) {
@@ -433,7 +441,7 @@ std::vector<double> ReadRaveDiagnostic(const NetcdfFile& file, const std::string
     auto values = ReadRaveField(file, name, units, window);
     const double fill = file.FillValue(file.Variable(name));
     for (auto& value : values) {
-        if (value == fill) {
+        if (IsFillValue(value, fill)) {
             value = 0;
         } else if (!std::isfinite(value) || value < 0) {
             throw std::invalid_argument("RAVE diagnostic '" + name + "' contains a negative or nonfinite value");
@@ -451,7 +459,7 @@ std::vector<double> ReadGbbepxFrp(const NetcdfFile& file, const GridWindow& wind
     auto values = file.ReadSpecies("MeanFRP", window.y_start, window.x_start, window.width, window.height, "Time", "Latitude", "Longitude");
     const double fill = file.FillValue(variable);
     for (auto& value : values) {
-        if (value == fill) value = 0;
+        if (IsFillValue(value, fill)) value = 0;
         if (!std::isfinite(value) || value < 0) throw std::invalid_argument("GBBEPx MeanFRP contains a negative or nonfinite value");
     }
     return values;
@@ -571,13 +579,18 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     data.coverage_fraction.assign(cells, 1.0);
     data.source_values.assign(species.size() * cells, 0);
     data.species.reserve(species.size());
+    std::vector<bool> missing_union(cells, false);
+    std::vector<bool> missing_intersection(cells, true);
     for (std::size_t index = 0; index < species.size(); ++index) {
         const std::string variable(species[index].first);
         const auto values = ReadGbbepxField(file, variable, window);
         const double fill = file.FillValue(file.Variable(variable));
         for (std::size_t cell = 0; cell < cells; ++cell) {
             const double source_value = values[cell];
-            if (source_value == fill) {
+            const bool missing = IsFillValue(source_value, fill);
+            missing_union[cell] = missing_union[cell] || missing;
+            missing_intersection[cell] = missing_intersection[cell] && missing;
+            if (missing) {
                 data.source_values[index * cells + cell] = 0;
             } else if (!std::isfinite(source_value) || source_value < 0) {
                 throw std::invalid_argument("GBBEPx variable '" + variable + "' contains a negative or nonfinite emission flux");
@@ -588,6 +601,11 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
         }
         data.species.push_back(species[index].second);
         data.quantity_semantics.emplace(species[index].second, FireProductQuantitySemantics{FireProductQuantityKind::Flux, "kg m-2 s-1"});
+    }
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+        if (missing_union[cell] != missing_intersection[cell]) {
+            throw std::invalid_argument("GBBEPx mass species have inconsistent fill coverage; cannot normalize this interval safely");
+        }
     }
     data.optional_diagnostics.frp_mw = ReadGbbepxFrp(file, window);
     SetAvailability(data);

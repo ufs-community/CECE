@@ -1650,6 +1650,7 @@ class NuopcConfig:
         species_keys: set[str],
         input_keys: set[str],
         where: str = "nuopc",
+        fire_enabled: bool = False,
     ) -> NuopcConfig:
         values = _require_mapping(data, where)
         _reject_unknown_keys(values, {"export_fields", "import_fields"}, where)
@@ -1684,7 +1685,7 @@ class NuopcConfig:
                 "export_fields",
                 species_keys,
                 "emission species",
-                allow_fire_exports=True,
+                allow_fire_exports=fire_enabled,
             ),
             import_fields=parse_map(
                 values.get("import_fields"),
@@ -2829,10 +2830,14 @@ class CeceConfig:
             input_keys = (
                 set(self._meteorology) | set(self._scale_factors) | set(self._masks)
             )
+            fire_schemes = [s for s in self._physics_schemes if s.name == "fire"]
+            species_keys = set(self._species)
+            for scheme in fire_schemes:
+                species_keys.update(scheme.options.get("output_mapping", {}).values())
             nuopc = capture(
                 "nuopc",
                 lambda: NuopcConfig.from_value(
-                    values["nuopc"], set(self._species), input_keys
+                    values["nuopc"], species_keys, input_keys, fire_enabled=bool(fire_schemes)
                 ),
             )
             if nuopc is not None:

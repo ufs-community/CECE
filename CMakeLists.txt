@@ -778,8 +778,9 @@ target_link_libraries(
     MPI::MPI_CXX
 )
 
-add_executable(cece_fire_product_normalize src/core/cece_fire_product_normalize.cpp)
+add_executable(cece_fire_product_normalize src/driver/cece_fire_product_normalize.cpp)
 target_link_libraries(cece_fire_product_normalize PRIVATE cece_core)
+install(TARGETS cece_fire_product_normalize RUNTIME DESTINATION bin)
 
 if(TARGET test_driver_integration_end_to_end)
   string(JOIN " " _cece_diagnostics_mpi_preflags ${MPIEXEC_PREFLAGS})

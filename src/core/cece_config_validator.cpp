@@ -154,9 +154,7 @@ FireConfig ParseFireConfig(const conf::Value& options) {
             result.requested_species.push_back(id);
         }
     } else {
-        for (const auto* name : {"CO2", "CO", "CH4", "PM25", "TPM", "SO2", "OC", "BC", "NOX", "NH3", "VOC"}) {
-            result.requested_species.push_back(FireSpeciesFromName(name));
-        }
+        result.requested_species.assign(kFireBulkSpecies.begin(), kFireBulkSpecies.end());
     }
     if (options["native_diagnostic_species"]) {
         if (result.mode != FireInputMode::Product || result.input_provider != FireInputProvider::Prepared ||
@@ -416,6 +414,8 @@ void ConfigValidator::ValidatePhysicsSchemes(const conf::Value& config, Validati
                 (void)ParseFireConfig(scheme["options"]);
             } catch (const std::invalid_argument& error) {
                 result.errors.push_back({field, error.what(), "Check fire mode, provider, assets and time/cutoff policy options"});
+            } catch (const std::filesystem::filesystem_error& error) {
+                result.errors.push_back({field, error.what(), "Check fire asset paths and filesystem access"});
             }
         }
     }

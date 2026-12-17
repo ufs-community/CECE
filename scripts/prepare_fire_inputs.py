@@ -62,6 +62,7 @@ _DRIVER_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\Z")
 
 
 def _load_yaml(path: Path) -> Any:
+    """Load YAML while rejecting duplicate keys and reporting file errors."""
     try:
         with path.open(encoding="utf-8") as stream:
             return yaml.load(stream, Loader=_UniqueKeyLoader)
@@ -86,7 +87,7 @@ def _text(value: Any, context: str) -> str:
 def _utc(value: Any, context: str) -> datetime:
     text = _text(value, context)
     if not _UTC_RE.fullmatch(text):
-        raise PreparationError(f"{context} must use YYYY-MM-DDTHH:MM:SSZ format")
+        raise PreparationError(f"{context} must use ISO 8601 YYYY-MM-DDTHH:MM:SSZ format")
     try:
         parsed = datetime.strptime(text, _UTC_FORMAT).replace(tzinfo=timezone.utc)
     except ValueError as error:
@@ -140,28 +141,21 @@ def _load_fire_config(config_path: Path) -> tuple[dict[str, Any], dict[str, Any]
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     try:
-        validation = module.CeceConfig.from_dict(config).validate()
+        parsed_config = module.CeceConfig.from_dict(config)
+        validation = parsed_config.validate()
     except (TypeError, ValueError) as error:
         raise PreparationError(f"invalid CECE configuration: {error}") from error
     if not validation.is_valid:
         raise PreparationError(f"invalid CECE configuration: {validation}")
-    schemes = config.get("physics_schemes")
-    if not isinstance(schemes, list):
-        raise PreparationError("CECE config physics_schemes must be a list")
-    fire_schemes = [
-        _mapping(item, f"physics_schemes[{index}]")
-        for index, item in enumerate(schemes)
-        if isinstance(item, dict) and item.get("name") == "fire"
-    ]
+    fire_schemes = [scheme for scheme in parsed_config.physics_schemes if scheme.name == "fire"]
     if len(fire_schemes) != 1:
         raise PreparationError(
             "CECE config must contain exactly one fire physics scheme"
         )
-    scheme = fire_schemes[0]
-    options = _mapping(scheme.get("options"), "fire scheme options")
+    options = fire_schemes[0].options
     mode = options.get("mode")
     if mode not in {"product", "derive_frp"}:
-        raise PreparationError("fire.options.mode must be product or derive_frp")
+        raise PreparationError('fire.options.mode must be "product" or "derive_frp"')
     if mode == "derive_frp":
         raise PreparationError(
             "FRP preparation is not supported; sensor normalization requires a verified sensor adapter"
@@ -308,7 +302,7 @@ def _validate_source_entry(  # noqa: C901, PLR0915
         provider_checksum = source.get("provider_checksum")
         if not (
             isinstance(digest, str) and _SHA256_RE.fullmatch(digest)
-        ) and not _text_optional(provider_checksum):
+        ) and not _is_nonempty_text(provider_checksum):
             raise PreparationError(
                 f"source {source['source_id']!r}: remote sources require content_sha256 or provider_checksum"
             )
@@ -324,7 +318,7 @@ def _validate_source_entry(  # noqa: C901, PLR0915
     return source
 
 
-def _text_optional(value: Any) -> bool:
+def _is_nonempty_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 

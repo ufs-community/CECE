@@ -103,6 +103,17 @@ def test_hourly_explicit_times(tmp_path):
     assert first["interval_end"] == second["interval_start"] == "2026-07-01T01:00:00Z"
 
 
+def test_nonzero_tenth_in_creation_time(tmp_path):
+    _file(
+        tmp_path, "RAVE-HrlyEmiss-13km", "v2r0",
+        "202607010000000", "202607010059590", "202607010202027",
+    )
+    output = tmp_path / "sources.yaml"
+    result = _run(tmp_path, output, "rave-v2r0", "--time_range", "202607010000")
+    assert result.returncode == 0, result.stderr
+    assert yaml.safe_load(output.read_text())["sources"][0]["available_at"] == "2026-07-01T02:02:02Z"
+
+
 @pytest.mark.parametrize(
     "times, message",
     [

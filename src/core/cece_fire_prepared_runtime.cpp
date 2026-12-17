@@ -53,9 +53,24 @@ FireProfileIdentity ProfileIdentity(const conf::Value& node, std::string_view fi
     return result;
 }
 
-std::vector<double> ReadDoubles(int file, const std::string& path, std::string_view variable, std::size_t count) {
+void RequireVariableDimensions(int file, int id, const std::string& path, std::string_view variable, std::initializer_list<int> expected) {
+    int rank = 0;
+    NetcdfCheck(nc_inq_varndims(file, id, &rank), "cannot read dimensions for variable '" + std::string(variable) + "'", path);
+    if (rank != static_cast<int>(expected.size())) {
+        throw std::invalid_argument("invalid dimension rank for '" + std::string(variable) + "' in '" + path + "'");
+    }
+    std::array<int, NC_MAX_VAR_DIMS> dimids{};
+    NetcdfCheck(nc_inq_vardimid(file, id, dimids.data()), "cannot read dimension IDs for variable '" + std::string(variable) + "'", path);
+    if (!std::equal(expected.begin(), expected.end(), dimids.begin())) {
+        throw std::invalid_argument("incorrect dimension order for '" + std::string(variable) + "' in '" + path + "'");
+    }
+}
+
+std::vector<double> ReadDoubles(int file, const std::string& path, std::string_view variable, std::size_t count,
+                                std::initializer_list<int> expected) {
     int id = -1;
     NetcdfCheck(nc_inq_varid(file, std::string(variable).c_str(), &id), "missing variable '" + std::string(variable) + "'", path);
+    RequireVariableDimensions(file, id, path, variable, expected);
     int rank = 0;
     NetcdfCheck(nc_inq_varndims(file, id, &rank), "cannot read dimensions for variable '" + std::string(variable) + "'", path);
     if (rank < 1 || rank > NC_MAX_VAR_DIMS) {
@@ -155,10 +170,22 @@ struct LoadedInterval {
     std::string normalized_sha256;
 };
 
+struct CachedFireMatrix {
+    std::shared_ptr<const FireGrid> source_grid;
+    axis::solver::InterpolationMatrix<Kokkos::HostSpace> matrix;
+};
+
+bool SameGridGeometry(const FireGridDefinition& lhs, const FireGridDefinition& rhs) {
+    return lhs.nx == rhs.nx && lhs.ny == rhs.ny && lhs.longitude_deg == rhs.longitude_deg && lhs.latitude_deg == rhs.latitude_deg &&
+           lhs.longitude_bounds_deg == rhs.longitude_bounds_deg && lhs.latitude_bounds_deg == rhs.latitude_bounds_deg &&
+           lhs.area_m2 == rhs.area_m2 && lhs.crs == rhs.crs && lhs.longitude_convention == rhs.longitude_convention;
+}
+
 class PreparedProductAdapter final : public FireRuntimeAdapter {
    public:
     void SetTargetGrid(std::shared_ptr<const FireGrid> target_grid) override {
         if (!target_grid) throw std::invalid_argument("prepared fire adapter requires a nonnull target grid");
+        if (initialized_) throw std::logic_error("prepared fire adapter target grid cannot change after initialization");
         target_grid_ = std::move(target_grid);
     }
 
@@ -247,10 +274,12 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             if (matrix_it == interpolation_matrices_.end()) {
                 matrix_it = interpolation_matrices_
                                 .emplace(source_definition.grid_sha256,
-                                         ConservativeMatrix(*loaded.inventory.Data().identity.Metadata().grid_definition, *target_grid_))
+                                         CachedFireMatrix{source_grid, ConservativeMatrix(*source_grid, *target_grid_)})
                                 .first;
+            } else if (!SameGridGeometry(matrix_it->second.source_grid->Definition(), source_definition)) {
+                throw std::invalid_argument("prepared fire grids with the same grid_sha256 have different geometry");
             }
-            const auto& matrix = matrix_it->second;
+            const auto& matrix = matrix_it->second.matrix;
             const auto allocated =
                 FireAllocateConservativeMass(loaded.inventory, target_grid_, matrix, axis::solver::NormType::DstArea, request.interval_start,
                                              request.interval_end, product_time_allocation, temporal_profile_);
@@ -368,6 +397,9 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         AbortInterval();
         intervals_.clear();
         source_records_.clear();
+        interpolation_matrices_.clear();
+        schedule_cutoffs_.clear();
+        temporal_profile_.reset();
         manifest_ = conf::Value(nullptr);
         manifest_config_.reset();
         initialized_ = false;
@@ -527,24 +559,31 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
                 if (*file >= 0) nc_close(*file);
             }
         } close{&file};
-        int nx_id = -1, ny_id = -1;
+        int nx_id = -1, ny_id = -1, vertex_id = -1, time_id = -1;
         NetcdfCheck(nc_inq_dimid(file, "x", &nx_id), "missing x dimension", path.string());
         NetcdfCheck(nc_inq_dimid(file, "y", &ny_id), "missing y dimension", path.string());
+        NetcdfCheck(nc_inq_dimid(file, "vertex", &vertex_id), "missing vertex dimension", path.string());
+        NetcdfCheck(nc_inq_dimid(file, "time", &time_id), "missing time dimension", path.string());
         std::size_t nx = 0, ny = 0;
+        std::size_t vertices = 0, times = 0;
         NetcdfCheck(nc_inq_dimlen(file, nx_id, &nx), "cannot read x dimension", path.string());
         NetcdfCheck(nc_inq_dimlen(file, ny_id, &ny), "cannot read y dimension", path.string());
-        if (nx == 0 || ny == 0 || nx > std::numeric_limits<std::size_t>::max() / ny) {
+        NetcdfCheck(nc_inq_dimlen(file, vertex_id, &vertices), "cannot read vertex dimension", path.string());
+        NetcdfCheck(nc_inq_dimlen(file, time_id, &times), "cannot read time dimension", path.string());
+        if (nx == 0 || ny == 0 || nx > std::numeric_limits<std::size_t>::max() / ny ||
+            nx * ny > std::numeric_limits<std::size_t>::max() / 4 || vertices != 4 || times != 1) {
             throw std::invalid_argument("prepared fire interval has invalid grid dimensions");
         }
         const auto cells = nx * ny;
-        const auto lon = ReadDoubles(file, path.string(), "longitude", cells);
-        const auto lat = ReadDoubles(file, path.string(), "latitude", cells);
-        const auto lon_bounds = ReadDoubles(file, path.string(), "longitude_bounds", cells * 4);
-        const auto lat_bounds = ReadDoubles(file, path.string(), "latitude_bounds", cells * 4);
-        const auto area = ReadDoubles(file, path.string(), "cell_area", cells);
-        const auto coverage = ReadDoubles(file, path.string(), "coverage_fraction", cells);
+        const auto lon = ReadDoubles(file, path.string(), "longitude", cells, {ny_id, nx_id});
+        const auto lat = ReadDoubles(file, path.string(), "latitude", cells, {ny_id, nx_id});
+        const auto lon_bounds = ReadDoubles(file, path.string(), "longitude_bounds", cells * 4, {ny_id, nx_id, vertex_id});
+        const auto lat_bounds = ReadDoubles(file, path.string(), "latitude_bounds", cells * 4, {ny_id, nx_id, vertex_id});
+        const auto area = ReadDoubles(file, path.string(), "cell_area", cells, {ny_id, nx_id});
+        const auto coverage = ReadDoubles(file, path.string(), "coverage_fraction", cells, {ny_id, nx_id});
         int quality_id = -1;
         NetcdfCheck(nc_inq_varid(file, "quality_state", &quality_id), "missing quality_state variable", path.string());
+        RequireVariableDimensions(file, quality_id, path.string(), "quality_state", {ny_id, nx_id});
         int quality_rank = 0;
         NetcdfCheck(nc_inq_varndims(file, quality_id, &quality_rank), "cannot read quality_state dimensions", path.string());
         std::vector<int> quality_dimids(static_cast<std::size_t>(quality_rank));
@@ -616,7 +655,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             if (nc_inq_varid(file, variable.c_str(), &variable_id) != NC_NOERR) {
                 throw std::invalid_argument("prepared fire interval is missing requested species '" + std::string(FireSpeciesName(species)) + "'");
             }
-            const auto species_mass = ReadDoubles(file, path.string(), variable, cells);
+            const auto species_mass = ReadDoubles(file, path.string(), variable, cells, {time_id, ny_id, nx_id});
             if (!std::all_of(species_mass.begin(), species_mass.end(), [](double value) { return std::isfinite(value) && value >= 0; })) {
                 throw std::invalid_argument("prepared fire species contains nonfinite or negative mass");
             }
@@ -684,7 +723,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
     std::map<std::pair<std::string, std::string>, FireUtcTime> schedule_cutoffs_;
     std::optional<FireTemporalAllocationProfile> temporal_profile_;
     std::optional<FireBulkInventory> pending_inventory_;
-    std::map<std::string, axis::solver::InterpolationMatrix<Kokkos::HostSpace>> interpolation_matrices_;
+    std::map<std::string, CachedFireMatrix> interpolation_matrices_;
     bool initialized_ = false;
     bool pending_ = false;
 };

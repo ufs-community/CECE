@@ -50,6 +50,22 @@ def test_fire_manifest_aliases_are_rejected(tmp_path):
         config.PhysicsSchemeConfig(name="fire", options=options).validate()
 
 
+def test_nuopc_fire_exports_require_fire_and_allow_output_mapping():
+    nuopc = {
+        "export_fields": {
+            "FIRE_CO": {"standard_name": "fire_co_flux"},
+            "mapped_fire": {"standard_name": "mapped_fire_flux"},
+        }
+    }
+    options = dict(FIXTURES["base_options"], output_mapping={"FIRE_CO": "mapped_fire"})
+    parsed = config.CeceConfig.from_dict(
+        {"physics_schemes": [{"name": "fire", "options": options}], "nuopc": nuopc}
+    )
+    assert set(parsed.nuopc.export_fields) == {"FIRE_CO", "mapped_fire"}
+    with pytest.raises(ValueError, match="not a configured"):
+        config.CeceConfig.from_dict({"nuopc": nuopc})
+
+
 def test_cb6_factor_manifest_matches_pinned_excerpt_without_enabling_production():
     factor_manifest = yaml.safe_load(
         (ROOT / "data/fire/cb6_fire_factors_manifest.yaml").read_text()

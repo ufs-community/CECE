@@ -100,9 +100,7 @@ raw satellite observations.
 
 ### 1. Build CECE
 
-In an environment with CECE's build dependencies configured, use an existing
-build directory or configure one as described in the [README](../README.md).
-Python 3.10 or later and PyYAML are also required.
+Configure CECE as described in the [developer quick start](developer_guide.md#quick-start). Python 3.10 or later and PyYAML are also required.
 
 ```bash
 cmake --build build --target cece_fire_product_normalize cece_standalone_driver
@@ -471,8 +469,7 @@ recorded in
 [`data/fire/product_samples_manifest.yaml`](../data/fire/product_samples_manifest.yaml)
 and [`tests/data/fire/product_samples/manifest.yaml`](../tests/data/fire/product_samples/manifest.yaml).
 Requesting a missing GBBEPx species is an error, not an implicit zero.
-The V5 decoder recognizes its `-9999` emission fill sentinel as zero; V4's
-zero-fill behavior is unchanged.
+The decoder currently treats cells whose species are all fill as zero emissions; cells with inconsistent species fill masks are rejected. This is not a representation of missing spatial coverage and remains a limitation for products where fill means unavailable data.
 
 [`data/fire/cb6_fire_factors_manifest.yaml`](../data/fire/cb6_fire_factors_manifest.yaml)
 records 17 PM2.5-referenced and 26 CO-referenced CB6r5-AE7-AQ rows and their
@@ -651,6 +648,7 @@ the CB6 CO rows; it does not certify target budgets or permit production
 activation. It permits invariant and composition-specific mappings for the
 same source only when their target names are distinct. Required composition
 identities must still match for every component.
+For partition profiles, mass-basis mappings are checked against the configured absolute and relative tolerances per component and source species, after any OC-to-OM conversion. Molar-equivalent NOx output is converted to the input reference mass for this check. Independent coefficients and sources with non-mass mappings are not subject to this mass-partition check.
 
 ## Bounded provider foundation
 
@@ -778,6 +776,7 @@ hours. Conservation tests include actual RAVE and GBBEPx sample mass allocated
 over multiple model substeps and changing target geometry, alongside interval
 subdivision, extensive/density equivalence, partial support, mixed components
 and generated AXIS weights across global longitude conventions and polar rows.
+The product crops and 24-hour series are not distributed in the repository. Stage the files listed in the [fixture manifest](../tests/data/fire/product_samples/manifest.yaml), including the `rave-24h` subdirectory, and set `CECE_FIRE_TEST_DATA` to that directory to run the real-product tests. Without staged files those tests report skips; when the variable is set, missing fixtures are errors. No public staging location is currently configured.
 The [shared option cases](../tests/data/fire/config_cases.yaml) exercise native
 and Python acceptance; neither suite loads production scientific assets.
 Passing these checks does

@@ -7,6 +7,7 @@
 #include <limits>
 #include <vector>
 
+#include "cece/cece_c_api.h"
 #include "cece/cece_fire_input.hpp"
 #include "cece/cece_fire_runtime.hpp"
 #include "cece/cece_internal.hpp"
@@ -14,9 +15,6 @@
 #include "cece/physics/cece_fire.hpp"
 #include "conf/config.hpp"
 #include "support/cece_fire_test_fixtures.hpp"
-
-extern "C" void cece_core_run(void* data_ptr, int hour, int day_of_week, int* rc);
-extern "C" void cece_core_finalize(void* data_ptr, int* rc);
 
 namespace {
 using namespace cece::test::fire;
@@ -127,6 +125,41 @@ TEST(test_fire_runtime, RegisteredFireSchemeMapsBulkMassAndExportsSurfaceFlux) {
     auto output = exports.fields.at("FIRE_CO").view_host();
     EXPECT_NEAR(output(0, 0, 0), 5.0 / (25.0 * 3600.0), 1e-14);
     EXPECT_THROW(fire_scheme->Run(imports, exports), std::runtime_error);
+}
+
+TEST(test_fire_runtime, OmittedRequestedSpeciesUsesCanonicalDefault) {
+    cece::FireScheme scheme;
+    const auto path = std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_target_profile.yaml";
+    auto defaults = conf::Config::from_string("target_id: SYNTHETIC\ntarget_version: test-v1\nfire_mapping_file: " + path + "\n");
+    EXPECT_NO_THROW(scheme.Initialize(defaults.root(), nullptr));
+    auto empty = conf::Config::from_string("target_id: SYNTHETIC\ntarget_version: test-v1\nfire_mapping_file: " + path +
+                                           "\nrequested_species: []\n");
+    EXPECT_THROW(scheme.Initialize(empty.root(), nullptr), std::invalid_argument);
+}
+
+TEST(test_fire_runtime, TargetSpecificExportsOnlyLocalBandAndClearsUpperLevels) {
+    auto grid = std::make_shared<const cece::FireGrid>(
+        cece::FireGridDefinition{"band-grid", std::string(64, 'b'), 1, 2, {0, 0}, {-1, 1},
+                                 {{{-1, 1, 1, -1}, {-1, 1, 1, -1}}}, {{{-2, -2, 0, 0}, {0, 0, 2, 2}}},
+                                 {25, 50}, "EPSG:4326", cece::FireLongitudeConvention::Minus180To180});
+    auto metadata = ProviderInventory().Data().identity.Metadata();
+    metadata.grid_definition = grid;
+    cece::FireScheme scheme;
+    auto options = conf::Config::from_string("chemistry_state: target_specific\ntarget_id: mechanism-a\ntarget_version: 3\n");
+    scheme.Initialize(options.root(), nullptr);
+    scheme.StageTargetSpecificInventory({cece::FireInputIdentity(metadata), "mechanism-a", "3", {{"CO", "kg"}}, {5, 20}});
+    cece::CeceImportState imports;
+    cece::CeceExportState exports;
+    exports.j0 = 1;
+    exports.ny_local = 1;
+    exports.fields.emplace("FIRE_CO", cece::DualView3D("FIRE_CO", 1, 1, 4));
+    auto& output = exports.fields.at("FIRE_CO");
+    auto host = output.view_host();
+    for (int k = 0; k < 4; ++k) host(0, 0, k) = 9;
+    output.modify_host();
+    scheme.Run(imports, exports);
+    EXPECT_NEAR(host(0, 0, 0), 20.0 / (50.0 * 3600.0), 1e-14);
+    for (int k = 1; k < 4; ++k) EXPECT_DOUBLE_EQ(host(0, 0, k), 0);
 }
 
 TEST(test_fire_runtime, NativeDiagnosticsRemainSeparateFromMappedEmissions) {

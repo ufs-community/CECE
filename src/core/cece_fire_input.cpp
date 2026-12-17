@@ -74,18 +74,21 @@ double TemporalProfileIntegral(const FireTemporalAllocationProfile& profile, dou
     if (!(period > 0.0) || !std::isfinite(period)) {
         throw std::invalid_argument("Fire temporal profile cadence must be finite and positive");
     }
-    const auto integral_to = [&](double seconds) {
-        const double cycles = std::floor(seconds / period);
-        const double offset = std::clamp(seconds - cycles * period, 0.0, period);
-        double partial = 0.0;
+    const auto integrate = [&](double start, double end) {
+        double result = 0.0;
         for (const auto& segment : profile.segments) {
-            const double covered = std::clamp(offset - static_cast<double>(segment.start_offset_seconds), 0.0,
-                                              static_cast<double>(segment.end_offset_seconds - segment.start_offset_seconds));
-            partial += covered * segment.weight_per_second;
+            const double covered = std::max(0.0, std::min(end, static_cast<double>(segment.end_offset_seconds)) -
+                                                     std::max(start, static_cast<double>(segment.start_offset_seconds)));
+            result += covered * segment.weight_per_second;
         }
-        return cycles * 1.0 + partial;
+        return result;
     };
-    return integral_to(end_seconds) - integral_to(start_seconds);
+    const double offset = start_seconds - std::floor(start_seconds / period) * period;
+    const double first_duration = std::min(end_seconds - start_seconds, period - offset);
+    const double remaining = end_seconds - start_seconds - first_duration;
+    const double cycles = std::floor(remaining / period);
+    return integrate(offset, offset + first_duration) + cycles * integrate(0, period) +
+           integrate(0, remaining - cycles * period);
 }
 
 bool IsParticulate(FireBulkSpecies species) {

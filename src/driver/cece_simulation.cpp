@@ -186,14 +186,21 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
     //    only the rank's band via SyncAndCopyState, and the writer assembles
     //    the global field at output time. On a single rank ny_local == ny,
     //    byte-identical to the replicated allocation.
-    for (const cece::CeceOutputField& field : parsed_config.output_config.fields.GetDataFields()) {
-        std::vector<double>& buffer = sim->export_buffers_[field.name] =
+    const auto register_export = [&](const std::string& name) {
+        if (sim->export_buffers_.contains(name)) return true;
+        std::vector<double>& buffer = sim->export_buffers_[name] =
             std::vector<double>(static_cast<std::size_t>(nx) * sim->band_.ny_local * nz, 0.0);
-        cece_core_set_export_field(sim->core_data_ptr_, field.name.c_str(), static_cast<int>(field.name.length()), buffer.data(), nx,
+        cece_core_set_export_field(sim->core_data_ptr_, name.c_str(), static_cast<int>(name.length()), buffer.data(), nx,
                                    sim->band_.ny_local, nz, &rc);
-        if (rc < 0) {
+        return rc >= 0;
+    };
+    for (const cece::CeceOutputField& field : parsed_config.output_config.fields.GetDataFields()) {
+        if (!register_export(field.name))
             return fail(rc, "cece_core_set_export_field failed for '" + field.name + "' with rc=" + std::to_string(rc));
-        }
+    }
+    for (const auto& [name, spec] : parsed_config.nuopc.export_fields) {
+        if (!register_export(name))
+            return fail(rc, "cece_core_set_export_field failed for '" + name + "' with rc=" + std::to_string(rc));
     }
 
     // 5b. Publish the destination grid coordinates as band-local LAT/LON import

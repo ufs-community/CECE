@@ -111,6 +111,14 @@ TEST(test_fire_speciation, ProposedGocart2gMapsBulkWithoutParticulateDoubleCount
             EXPECT_EQ(output.fields[i].target_species, names[i]);
             EXPECT_DOUBLE_EQ(output.values[i], expected[i]);
         }
+        auto converted = profile;
+        converted.oc_om_policy = {cece::FireOcOmPolicyKind::ConvertWithFactor, 1.4};
+        const auto converted_output =
+            cece::MapFireBulkInventory(inventory, converted, {cece::FireBulkSpecies::BC, cece::FireBulkSpecies::OC,
+                                                               cece::FireBulkSpecies::SO2, cece::FireBulkSpecies::NH3});
+        EXPECT_NEAR(converted_output.values[2], 4.2, 1e-12);
+        EXPECT_NEAR(converted_output.values[3], 4.2, 1e-12);
+        EXPECT_NEAR(converted_output.budgets[2].output_quantity, 4.2, 1e-12);
         EXPECT_THROW(cece::MapFireBulkInventory(inventory, profile, {cece::FireBulkSpecies::PM25}), std::invalid_argument);
     }
 }
@@ -509,6 +517,11 @@ TEST(test_fire_speciation, SyntheticMapperPreservesComponentsAndTypedMassBudgets
         cece::LoadFireTargetProfile(std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_target_profile.yaml", "SYNTHETIC", "test-v1");
     const auto mapped =
         cece::MapFireBulkInventory(inventory, profile, {cece::FireBulkSpecies::CO, cece::FireBulkSpecies::NOX, cece::FireBulkSpecies::VOC});
+    auto incorrect_partition = profile;
+    for (auto& mapping : incorrect_partition.mappings) {
+        if (mapping.source_species == cece::FireBulkSpecies::CO) mapping.factor *= 0.9;
+    }
+    EXPECT_THROW(cece::MapFireBulkInventory(inventory, incorrect_partition, {cece::FireBulkSpecies::CO}), std::runtime_error);
     EXPECT_EQ(mapped.component_ids, (std::vector<std::string>{"a", "b"}));
     EXPECT_EQ(mapped.component_profiles.at("b").composition.id, "composition-b");
     ASSERT_EQ(mapped.fields.size(), 4);

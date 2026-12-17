@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,17 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "prepare_fire_inputs.py"
+
+
+def _product_sample(filename):
+    configured = os.environ.get("CECE_FIRE_TEST_DATA")
+    root = Path(configured) if configured is not None else ROOT / "tests/data/fire/product_samples"
+    sample = root / filename
+    if not sample.is_file():
+        if configured is not None:
+            pytest.fail(f"Missing configured fire product fixture: {sample}")
+        pytest.skip(f"External fire product fixture not staged: {sample}; set CECE_FIRE_TEST_DATA")
+    return sample
 
 
 def _sha256(path):
@@ -198,7 +210,7 @@ def test_generated_source_manifest_normalizes_real_product(
     start_arg,
     end_arg,
 ):
-    sample = ROOT / "tests" / "data" / "fire" / "product_samples" / filename
+    sample = _product_sample(filename)
     product = tmp_path / product_name
     shutil.copyfile(sample, product)
     config = _write_actual_product_inputs(
@@ -512,7 +524,7 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
     expected_species,
     variant,
 ):
-    sample_path = ROOT / "tests" / "data" / "fire" / "product_samples" / filename
+    sample_path = _product_sample(filename)
     config_path = _write_actual_product_inputs(
         tmp_path,
         sample_path,
@@ -552,9 +564,7 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
 def test_live_preparation_cleans_committed_intervals_after_later_decode_failure(
     tmp_path,
 ):
-    sample_path = (
-        ROOT / "tests" / "data" / "fire" / "product_samples" / "RAVE-v2r0-crop.nc"
-    )
+    sample_path = _product_sample("RAVE-v2r0-crop.nc")
     config_path = _write_actual_product_inputs(
         tmp_path,
         sample_path,
@@ -591,9 +601,7 @@ def test_live_preparation_cleans_committed_intervals_after_later_decode_failure(
 
 
 def test_live_preparation_failure_preserves_existing_manifest_and_files(tmp_path):
-    sample_path = (
-        ROOT / "tests" / "data" / "fire" / "product_samples" / "RAVE-v2r0-crop.nc"
-    )
+    sample_path = _product_sample("RAVE-v2r0-crop.nc")
     config_path = _write_actual_product_inputs(
         tmp_path,
         sample_path,

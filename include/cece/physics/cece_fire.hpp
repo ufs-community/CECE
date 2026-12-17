@@ -11,17 +11,24 @@
 
 namespace cece {
 
+/// Quantity basis used by a mapping from a bulk species.
 enum class FireMappingBasis { Mass, Molar, CarbonMolar, Number };
+/// Whether mapping factors form a partition or independent coefficients.
 enum class FireMappingFactorSemantics { Partition, IndependentCoefficients };
+/// Treatment of a source species by a target profile.
 enum class FireSourceDispositionKind { Mapped, DiagnosticOnly, Excluded };
+/// Policy for converting organic carbon to organic matter.
 enum class FireOcOmPolicyKind { PreserveOc, ConvertWithFactor };
+/// Basis on which the NOx partition is specified.
 enum class FireNoxPartitionBasis { Mass, MolarEquivalent };
 
+/// Target mechanism species and optional molecular weight.
 struct FireTargetSpecies {
     std::string name;
     std::optional<double> molecular_weight_g_mol;
 };
 
+/// Mapping of one bulk source to a target, optionally composition-specific.
 struct FireTypedMapping {
     FireBulkSpecies source_species;
     std::string target_species;
@@ -31,6 +38,7 @@ struct FireTypedMapping {
     std::optional<FireProfileIdentity> composition_profile;
 };
 
+/// Factors required for non-mass quantity conversions.
 struct FireConversionFactors {
     std::map<FireBulkSpecies, double> source_molecular_weights_g_mol;
     std::map<std::string, double> target_molecular_weights_g_mol;
@@ -39,6 +47,7 @@ struct FireConversionFactors {
     std::map<std::string, double> aerosol_factors;
 };
 
+/// Declared NOx reference basis and NO/NO2 partition.
 struct FireNoxPartition {
     FireNoxReferenceBasis reference_basis;
     double no_mass_fraction;
@@ -48,21 +57,25 @@ struct FireNoxPartition {
     FireNoxPartitionBasis partition_basis = FireNoxPartitionBasis::Mass;
 };
 
+/// Organic-carbon conversion policy and organic-matter multiplier.
 struct FireOcOmPolicy {
     FireOcOmPolicyKind kind;
     double om_per_oc;
 };
 
+/// Disposition and explanation for a bulk source species.
 struct FireSourceDisposition {
     FireSourceDispositionKind kind;
     std::string reason;
 };
 
+/// Relative and absolute budget tolerances declared by a target profile.
 struct FireBudgetTolerances {
     double relative;
     double absolute;
 };
 
+/// Hash-pinned chemistry mappings and metadata for a target mechanism.
 struct FireTargetProfile {
     FireProfileIdentity identity;
     std::string target_id;
@@ -79,17 +92,20 @@ struct FireTargetProfile {
     FireBudgetTolerances budget_tolerances;
 };
 
+/// Target species name and its mapped quantity unit.
 struct FireMappedField {
     std::string target_species;
     std::string unit;
 };
 
+/// Aggregate mapped output quantity for one target and unit.
 struct FireMappedQuantityBudget {
     std::string target_species;
     std::string unit;
     double output_quantity;
 };
 
+/// Component-resolved mapped quantities and their target budgets.
 struct FireMappedInventory {
     FireInputIdentity source_identity;
     FireProfileIdentity target_profile_identity;
@@ -102,6 +118,7 @@ struct FireMappedInventory {
     std::vector<std::string> unprofiled_component_ids;
 };
 
+/// Already-speciated product mass for a particular target mechanism.
 struct FireTargetSpecificInventory {
     FireInputIdentity source_identity;
     std::string target_id;
@@ -111,16 +128,23 @@ struct FireTargetSpecificInventory {
     std::vector<double> mass_kg;
 };
 
+/// Fire physics scheme consuming staged inventories and exporting surface flux.
 class FireScheme final : public BasePhysicsScheme {
    public:
     void Initialize(const conf::Value& config, CeceDiagnosticManager* diag_manager) override;
     void Run(CeceImportState& import_state, CeceExportState& export_state) override;
 
+    /// Return mapped export field names and requested native diagnostics.
     std::vector<std::string> ExportFieldNames() const;
+    /// Stage an owned bulk inventory for the next run.
     void StageBulkInventory(FireBulkInventory inventory);
+    /// Stage an owned target-specific inventory for the next run.
     void StageTargetSpecificInventory(FireTargetSpecificInventory inventory);
+    /// Borrow a bulk inventory until it is consumed or discarded.
     void StageBorrowedBulkInventory(const FireBulkInventory& inventory);
+    /// Borrow a target-specific inventory until it is consumed or discarded.
     void StageBorrowedTargetSpecificInventory(const FireTargetSpecificInventory& inventory);
+    /// Discard any staged inventory without consuming it.
     void DiscardStagedInventory() noexcept;
     void Finalize() override {
         DiscardStagedInventory();
@@ -150,6 +174,7 @@ class FireScheme final : public BasePhysicsScheme {
  */
 FireTargetProfile LoadFireTargetProfile(const std::string& path, const std::string& expected_target_id, const std::string& expected_target_version);
 
+/// Map required bulk species to target quantities while retaining provenance.
 FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, const FireTargetProfile& profile,
                                          const std::vector<FireBulkSpecies>& required_species);
 

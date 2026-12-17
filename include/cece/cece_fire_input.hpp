@@ -141,6 +141,9 @@ class FireInputIdentity {
 };
 
 enum class FireBulkSpecies { CO2, CO, CH4, PM25, TPM, SO2, OC, BC, NOX, NH3, VOC };
+inline constexpr std::array kFireBulkSpecies = {FireBulkSpecies::CO2, FireBulkSpecies::CO,  FireBulkSpecies::CH4, FireBulkSpecies::PM25,
+                                                FireBulkSpecies::TPM, FireBulkSpecies::SO2, FireBulkSpecies::OC,  FireBulkSpecies::BC,
+                                                FireBulkSpecies::NOX, FireBulkSpecies::NH3, FireBulkSpecies::VOC};
 enum class FireQualityState { Unknown, Observed, Reconstructed, ValidZero, Unavailable };
 enum class FireNoxReferenceBasis { Unspecified, NO, NO2 };
 

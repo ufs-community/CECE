@@ -89,7 +89,7 @@ repos:
         language: pygrep
         types_or: [c, c++]
         # The fire normalizer is a CLI whose stdout is a machine-readable protocol.
-        exclude: ^(tests/|include/cece/cece_(logger|fatal)\.hpp|src/core/cece_run_info\.cpp|src/core/cece_fire_product_normalize\.cpp$)
+        exclude: ^(tests/|include/cece/cece_(logger|fatal)\.hpp|src/core/cece_run_info\.cpp|src/driver/cece_fire_product_normalize\.cpp$)
         entry: '\bstd::(cout|cerr|clog)\b|\b(v?printf|puts|putchar)\s*\(|\bfprintf\s*\(\s*(stdout|stderr)\b'
 
       - id: no-weird-cpp-stdout
