@@ -176,6 +176,67 @@ def _select_time(data_array: Any, timestamp: np.datetime64) -> Any:
     return data_array
 
 
+def _cartesian_points(lons: np.ndarray, lats: np.ndarray) -> np.ndarray:
+    lon_radians = np.deg2rad(_normalize_longitudes(lons))
+    lat_radians = np.deg2rad(lats)
+    return np.column_stack((
+        np.cos(lat_radians) * np.cos(lon_radians),
+        np.cos(lat_radians) * np.sin(lon_radians),
+        np.sin(lat_radians),
+    ))
+
+
+def _nearest_cartesian_indices(points: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    nearest = np.zeros(targets.shape[0], dtype=np.int64)
+    target_batch_size = 64
+    point_batch_size = 4096
+    for target_start in range(0, targets.shape[0], target_batch_size):
+        target_stop = min(target_start + target_batch_size, targets.shape[0])
+        target_batch = targets[target_start:target_stop]
+        batch_best = np.full(target_batch.shape[0], -np.inf, dtype=np.float64)
+        batch_nearest = np.zeros(target_batch.shape[0], dtype=np.int64)
+        for point_start in range(0, points.shape[0], point_batch_size):
+            point_stop = min(point_start + point_batch_size, points.shape[0])
+            similarities = target_batch @ points[point_start:point_stop].T
+            batch_indices = np.argmax(similarities, axis=1)
+            batch_scores = similarities[np.arange(similarities.shape[0]), batch_indices]
+            improve = batch_scores > batch_best
+            batch_best[improve] = batch_scores[improve]
+            batch_nearest[improve] = point_start + batch_indices[improve]
+        nearest[target_start:target_stop] = batch_nearest
+    return nearest
+
+
+def _interp_swath(
+    values: np.ndarray,
+    lons: np.ndarray,
+    lats: np.ndarray,
+    target_lons: np.ndarray,
+    target_lats: np.ndarray,
+    data_name: str,
+) -> np.ndarray:
+    valid = np.isfinite(lons) & np.isfinite(lats) & np.isfinite(values)
+    if not valid.any():
+        raise ValueError(
+            f"Cannot interpolate {data_name!r}: no finite swath coordinates"
+        )
+    valid_lons = lons[valid]
+    valid_lats = lats[valid]
+    valid_values = values[valid]
+    points = _cartesian_points(valid_lons, valid_lats)
+    target_lon_radians, target_lat_radians = np.meshgrid(
+        np.deg2rad(_normalize_longitudes(target_lons)),
+        np.deg2rad(target_lats),
+    )
+    targets = np.column_stack((
+        (np.cos(target_lat_radians) * np.cos(target_lon_radians)).ravel(),
+        (np.cos(target_lat_radians) * np.sin(target_lon_radians)).ravel(),
+        np.sin(target_lat_radians).ravel(),
+    ))
+    nearest = _nearest_cartesian_indices(points, targets)
+    return valid_values[nearest].reshape(target_lats.size, target_lons.size)
+
+
 def _interp_to_target(
     data_array: Any, target_lons: np.ndarray, target_lats: np.ndarray
 ) -> np.ndarray:
@@ -205,54 +266,14 @@ def _interp_to_target(
             lons = np.asarray(lon_coord.values, dtype=np.float64).reshape(-1)
             lats = np.asarray(lat_coord.values, dtype=np.float64).reshape(-1)
             if values.ndim == 1 and values.size == lons.size == lats.size:
-                valid = (
-                    np.isfinite(lons)
-                    & np.isfinite(lats)
-                    & np.isfinite(values)
+                return _interp_swath(
+                    values,
+                    lons,
+                    lats,
+                    target_lons,
+                    target_lats,
+                    data_array.name,
                 )
-                if not valid.any():
-                    raise ValueError(
-                        f"Cannot interpolate {data_array.name!r}: no finite swath coordinates"
-                    )
-                valid_lons = lons[valid]
-                valid_lats = lats[valid]
-                valid_values = values[valid]
-                lon_radians = np.deg2rad(_normalize_longitudes(valid_lons))
-                lat_radians = np.deg2rad(valid_lats)
-                points = np.column_stack((
-                    np.cos(lat_radians) * np.cos(lon_radians),
-                    np.cos(lat_radians) * np.sin(lon_radians),
-                    np.sin(lat_radians),
-                ))
-                target_lon_radians, target_lat_radians = np.meshgrid(
-                    np.deg2rad(_normalize_longitudes(target_lons)),
-                    np.deg2rad(target_lats),
-                )
-                targets = np.column_stack((
-                    (np.cos(target_lat_radians) * np.cos(target_lon_radians)).ravel(),
-                    (np.cos(target_lat_radians) * np.sin(target_lon_radians)).ravel(),
-                    np.sin(target_lat_radians).ravel(),
-                ))
-                nearest = np.zeros(targets.shape[0], dtype=np.int64)
-                target_batch_size = 64
-                point_batch_size = 4096
-                for target_start in range(0, targets.shape[0], target_batch_size):
-                    target_stop = min(target_start + target_batch_size, targets.shape[0])
-                    target_batch = targets[target_start:target_stop]
-                    batch_best = np.full(target_batch.shape[0], -np.inf, dtype=np.float64)
-                    batch_nearest = np.zeros(target_batch.shape[0], dtype=np.int64)
-                    for point_start in range(0, points.shape[0], point_batch_size):
-                        point_stop = min(point_start + point_batch_size, points.shape[0])
-                        similarities = target_batch @ points[point_start:point_stop].T
-                        batch_indices = np.argmax(similarities, axis=1)
-                        batch_scores = similarities[
-                            np.arange(similarities.shape[0]), batch_indices
-                        ]
-                        improve = batch_scores > batch_best
-                        batch_best[improve] = batch_scores[improve]
-                        batch_nearest[improve] = point_start + batch_indices[improve]
-                    nearest[target_start:target_stop] = batch_nearest
-                return valid_values[nearest].reshape(target_lats.size, target_lons.size)
 
     if lon_name in data_array.coords:
         lon_values = np.asarray(data_array[lon_name].values, dtype=np.float64)

@@ -830,6 +830,7 @@ if(Python3_Interpreter_FOUND)
     xarray
     h5netcdf
     h5py
+    dask
   )
 
   # Prefetch the venv + packages at configure time: configure typically runs

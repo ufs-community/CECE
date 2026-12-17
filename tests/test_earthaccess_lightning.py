@@ -91,7 +91,7 @@ def test_swath_interpolation_excludes_nan_values():
     )
 
     assert np.isfinite(values).all()
-    assert values.item() == 300.0
+    np.testing.assert_allclose(values, [[300.0]])
 
 
 def test_swath_interpolation_handles_large_synthetic_swath():
@@ -211,13 +211,18 @@ def test_lightning_earthaccess_configs_have_required_inputs():
         satellite_streams[0]["variables"]["cloud_top_height"]["model"]
         == "CLOUD_TOP_HEIGHT"
     )
-    satellite_input_mapping = satellite["physics_schemes"][0]["options"]["input_mapping"]
+    satellite_input_mapping = satellite["physics_schemes"][0]["options"][
+        "input_mapping"
+    ]
     satellite_stream_fields = set()
-    for key, specification in satellite_streams[0]["variables"].items():
-        satellite_stream_fields.add(
-            specification["model"] if isinstance(specification, dict) else key
-        )
-    satellite_stream_fields.update(satellite_streams[1]["variables"][key]["model"] for key in satellite_streams[1]["variables"])
+    satellite_stream_fields.update(
+        specification["model"] if isinstance(specification, dict) else key
+        for key, specification in satellite_streams[0]["variables"].items()
+    )
+    satellite_stream_fields.update(
+        satellite_streams[1]["variables"][key]["model"]
+        for key in satellite_streams[1]["variables"]
+    )
     satellite_stream_fields.update(satellite_streams[1]["derived_variables"])
     assert set(satellite_input_mapping.values()) <= satellite_stream_fields
     assert satellite_streams[1]["variables"]["FRLAND"]["model"] == "LAND_MASK"
