@@ -701,12 +701,16 @@ FireProductEmissionsInterval::FireProductEmissionsInterval(FireProductEmissionsI
         invalid("quality_state and coverage_fraction must describe every grid cell");
     }
     for (std::size_t cell = 0; cell < cells; ++cell) {
-        if (!std::isfinite(data_.coverage_fraction[cell]) || data_.coverage_fraction[cell] <= 0.0 || data_.coverage_fraction[cell] > 1.0) {
-            invalid("coverage_fraction must be finite and in (0,1]");
-        }
         const auto state = data_.quality_state[cell];
-        if (state != FireQualityState::Observed && state != FireQualityState::Reconstructed && state != FireQualityState::ValidZero) {
-            invalid("quality_state must be observed, reconstructed or valid_zero");
+        if (!std::isfinite(data_.coverage_fraction[cell]) || data_.coverage_fraction[cell] < 0.0 || data_.coverage_fraction[cell] > 1.0) {
+            invalid("coverage_fraction must be finite and in [0,1]");
+        }
+        if (state != FireQualityState::Observed && state != FireQualityState::Reconstructed && state != FireQualityState::ValidZero &&
+            state != FireQualityState::Unavailable) {
+            invalid("quality_state must be observed, reconstructed, valid_zero or unavailable");
+        }
+        if ((data_.coverage_fraction[cell] == 0.0) != (state == FireQualityState::Unavailable)) {
+            invalid("unavailable quality_state must have zero coverage, and supported cells must have positive coverage");
         }
     }
     const auto validate_diagnostic = [&](const std::optional<std::vector<double>>& values, std::string_view name) {
@@ -797,8 +801,10 @@ FireProductEmissionsInterval::FireProductEmissionsInterval(FireProductEmissionsI
                 if (semantics->second.kind == FireProductQuantityKind::Flux) {
                     mass *= areas[cell] * static_cast<double>(identity.common_identity.DurationSeconds());
                 }
-                if (!std::isfinite(mass) || (data_.quality_state[cell] == FireQualityState::ValidZero && mass != 0.0)) {
-                    invalid("normalized mass must be finite and valid_zero cells must contain only zero mass");
+                if (!std::isfinite(mass) ||
+                    ((data_.quality_state[cell] == FireQualityState::ValidZero || data_.quality_state[cell] == FireQualityState::Unavailable) &&
+                     mass != 0.0)) {
+                    invalid("normalized mass must be finite; valid_zero and unavailable cells must contain only zero mass");
                 }
                 if (!data_.mass_kg.empty() &&
                     (!std::isfinite(data_.mass_kg[offset]) ||
@@ -842,8 +848,10 @@ FireProductEmissionsInterval::FireProductEmissionsInterval(FireProductEmissionsI
         for (std::size_t offset = 0; offset < data_.target_mass_kg.size(); ++offset) {
             const double mass = data_.target_mass_kg[offset];
             const auto cell = offset % cells;
-            if (!std::isfinite(mass) || mass < 0.0 || (data_.quality_state[cell] == FireQualityState::ValidZero && mass != 0.0)) {
-                invalid("target-specific mass_kg must be finite and nonnegative, with valid_zero cells containing only zero mass");
+            if (!std::isfinite(mass) || mass < 0.0 ||
+                ((data_.quality_state[cell] == FireQualityState::ValidZero || data_.quality_state[cell] == FireQualityState::Unavailable) &&
+                 mass != 0.0)) {
+                invalid("target-specific mass_kg must be finite and nonnegative; valid_zero and unavailable cells must contain only zero mass");
             }
         }
     } else {

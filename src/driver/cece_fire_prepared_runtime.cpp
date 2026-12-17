@@ -653,6 +653,8 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
                 quality.push_back(FireQualityState::Reconstructed);
             else if (value == 2)
                 quality.push_back(FireQualityState::ValidZero);
+            else if (value == 3)
+                quality.push_back(FireQualityState::Unavailable);
             else
                 throw std::invalid_argument("prepared fire interval contains an unknown quality_state code");
         }

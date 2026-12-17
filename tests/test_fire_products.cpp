@@ -525,6 +525,80 @@ TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::VOC}), std::invalid_argument);
 }
 
+TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("cece-gbbepx-fill-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
+    TemporaryProductFile temporary{path};
+    ASSERT_EQ(nc_create(path.c_str(), NC_NETCDF4 | NC_CLOBBER, &temporary.file), NC_NOERR);
+
+    int time_dim = -1, latitude_dim = -1, longitude_dim = -1;
+    ASSERT_EQ(nc_def_dim(temporary.file, "Time", 1, &time_dim), NC_NOERR);
+    ASSERT_EQ(nc_def_dim(temporary.file, "Latitude", 1, &latitude_dim), NC_NOERR);
+    ASSERT_EQ(nc_def_dim(temporary.file, "Longitude", 2, &longitude_dim), NC_NOERR);
+    const std::array<int, 3> mass_dimensions{time_dim, latitude_dim, longitude_dim};
+    const std::array<int, 1> latitude_dimensions{latitude_dim};
+    const std::array<int, 1> longitude_dimensions{longitude_dim};
+    int latitude_variable = -1, longitude_variable = -1;
+    ASSERT_EQ(nc_def_var(temporary.file, "Latitude", NC_DOUBLE, 1, latitude_dimensions.data(), &latitude_variable), NC_NOERR);
+    ASSERT_EQ(nc_def_var(temporary.file, "Longitude", NC_DOUBLE, 1, longitude_dimensions.data(), &longitude_variable), NC_NOERR);
+    const auto put_text = [&](int variable, const char* name, std::string_view value) {
+        return nc_put_att_text(temporary.file, variable, name, value.size(), value.data());
+    };
+    ASSERT_EQ(put_text(NC_GLOBAL, "PRODUCT_ALGORITHM_VERSION", "v4r0"), NC_NOERR);
+    ASSERT_EQ(put_text(NC_GLOBAL, "TIME_RANGE", "day"), NC_NOERR);
+    ASSERT_EQ(put_text(NC_GLOBAL, "time_coverage_start", "2022-07-01T00:00:00Z"), NC_NOERR);
+    ASSERT_EQ(put_text(NC_GLOBAL, "time_coverage_end", "2022-07-01T23:59:59Z"), NC_NOERR);
+    ASSERT_EQ(put_text(NC_GLOBAL, "date_created", "2022-07-02T00:00:00Z"), NC_NOERR);
+
+    constexpr float fill = -9999.9F;
+    std::vector<int> emission_variables;
+    for (const std::string_view name : {"CO2", "CO", "SO2", "OC", "BC", "PM2.5", "NOx", "NH3", "MeanFRP"}) {
+        const std::string variable_name(name);
+        int variable = -1;
+        ASSERT_EQ(nc_def_var(temporary.file, variable_name.c_str(), NC_FLOAT, 3, mass_dimensions.data(), &variable), NC_NOERR);
+        ASSERT_EQ(nc_put_att_float(temporary.file, variable, "_FillValue", NC_FLOAT, 1, &fill), NC_NOERR);
+        ASSERT_EQ(put_text(variable, "units", name == "MeanFRP" ? "MW" : "kg s-1 m-2"), NC_NOERR);
+        emission_variables.push_back(variable);
+    }
+    ASSERT_EQ(nc_enddef(temporary.file), NC_NOERR);
+
+    const std::array<double, 1> latitude{0.0};
+    const std::array<double, 2> longitude{0.0, 0.1};
+    ASSERT_EQ(nc_put_var_double(temporary.file, latitude_variable, latitude.data()), NC_NOERR);
+    ASSERT_EQ(nc_put_var_double(temporary.file, longitude_variable, longitude.data()), NC_NOERR);
+    const std::array<float, 2> values{fill, 0.0F};
+    for (const int variable : emission_variables) ASSERT_EQ(nc_put_var_float(temporary.file, variable, values.data()), NC_NOERR);
+    ASSERT_EQ(nc_close(temporary.file), NC_NOERR);
+    temporary.file = -1;
+
+    const auto product = cece::DecodeGbbepxProductFile(path.string(), ProductDecodeOptions("2022-07-04T00:00:00Z"));
+    EXPECT_EQ(product.Data().quality_state[0], cece::FireQualityState::Unavailable);
+    EXPECT_DOUBLE_EQ(product.Data().coverage_fraction[0], 0.0);
+    EXPECT_EQ(product.Data().quality_state[1], cece::FireQualityState::ValidZero);
+    EXPECT_DOUBLE_EQ(product.Data().coverage_fraction[1], 1.0);
+    for (const double value : product.Data().source_values) {
+        EXPECT_DOUBLE_EQ(value, 0.0);
+    }
+
+    const auto normalized_path = std::filesystem::temp_directory_path() /
+                                 ("cece-gbbepx-normalized-fill-" +
+                                  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
+    TemporaryProductFile normalized{normalized_path};
+    cece::WriteNormalizedFireProductFile(product, {"synthetic-fill", "uniform", std::nullopt}, normalized_path.string());
+    ASSERT_EQ(nc_open(normalized_path.c_str(), NC_NOWRITE, &normalized.file), NC_NOERR);
+    int coverage_variable = -1, quality_variable = -1;
+    ASSERT_EQ(nc_inq_varid(normalized.file, "coverage_fraction", &coverage_variable), NC_NOERR);
+    ASSERT_EQ(nc_inq_varid(normalized.file, "quality_state", &quality_variable), NC_NOERR);
+    std::array<double, 2> normalized_coverage{};
+    std::array<signed char, 2> normalized_quality{};
+    ASSERT_EQ(nc_get_var_double(normalized.file, coverage_variable, normalized_coverage.data()), NC_NOERR);
+    ASSERT_EQ(nc_get_var_schar(normalized.file, quality_variable, normalized_quality.data()), NC_NOERR);
+    EXPECT_DOUBLE_EQ(normalized_coverage[0], 0.0);
+    EXPECT_EQ(normalized_quality[0], 3);
+    EXPECT_DOUBLE_EQ(normalized_coverage[1], 1.0);
+    EXPECT_EQ(normalized_quality[1], 2);
+}
+
 TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {
     REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
     const auto path = std::filesystem::temp_directory_path() /

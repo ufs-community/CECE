@@ -175,13 +175,26 @@ class NetcdfFile {
         return value;
     }
 
+    nc_type VariableType(int variable) const {
+        nc_type type = NC_NAT;
+        const int status = nc_inq_vartype(id_, variable, &type);
+        if (status != NC_NOERR) NetcdfError(status, "cannot inspect variable type", path_);
+        return type;
+    }
+
    private:
     std::string path_;
     int id_ = -1;
 };
 
-bool IsFillValue(double value, double fill) {
-    return std::isnan(fill) ? std::isnan(value) : value == fill;
+bool IsFillValue(double value, double fill, nc_type variable_type) {
+    if (std::isnan(fill)) return std::isnan(value);
+    if (variable_type == NC_FLOAT) {
+        const float float_value = static_cast<float>(value);
+        const float float_fill = static_cast<float>(fill);
+        return std::isfinite(value) && std::isfinite(float_fill) && float_value == float_fill;
+    }
+    return value == fill;
 }
 
 struct GridWindow {
@@ -419,14 +432,14 @@ std::vector<double> ReadGbbepxField(const NetcdfFile& file, const std::string& n
     return file.ReadSpecies(name, window.y_start, window.x_start, window.width, window.height, "Time", "Latitude", "Longitude");
 }
 
-void ValidateWindowValues(const std::vector<double>& values, double fill_value, std::string_view source, std::vector<double>& output,
-                          std::vector<bool>& missing) {
+void ValidateWindowValues(const std::vector<double>& values, double fill_value, nc_type variable_type, std::string_view source,
+                          std::vector<double>& output, std::vector<bool>& missing) {
     if (values.size() != output.size() || values.size() != missing.size()) {
         throw std::logic_error("Fire product field size does not match the selected grid window");
     }
     for (std::size_t cell = 0; cell < values.size(); ++cell) {
         const double value = values[cell];
-        if (IsFillValue(value, fill_value)) {
+        if (IsFillValue(value, fill_value, variable_type)) {
             output[cell] = 0;
             missing[cell] = true;
         } else if (!std::isfinite(value) || value < 0) {
@@ -439,9 +452,11 @@ void ValidateWindowValues(const std::vector<double>& values, double fill_value, 
 
 std::vector<double> ReadRaveDiagnostic(const NetcdfFile& file, const std::string& name, const std::string& units, const GridWindow& window) {
     auto values = ReadRaveField(file, name, units, window);
-    const double fill = file.FillValue(file.Variable(name));
+    const int variable = file.Variable(name);
+    const double fill = file.FillValue(variable);
+    const auto variable_type = file.VariableType(variable);
     for (auto& value : values) {
-        if (IsFillValue(value, fill)) {
+        if (IsFillValue(value, fill, variable_type)) {
             value = 0;
         } else if (!std::isfinite(value) || value < 0) {
             throw std::invalid_argument("RAVE diagnostic '" + name + "' contains a negative or nonfinite value");
@@ -458,8 +473,9 @@ std::vector<double> ReadGbbepxFrp(const NetcdfFile& file, const GridWindow& wind
     }
     auto values = file.ReadSpecies("MeanFRP", window.y_start, window.x_start, window.width, window.height, "Time", "Latitude", "Longitude");
     const double fill = file.FillValue(variable);
+    const auto variable_type = file.VariableType(variable);
     for (auto& value : values) {
-        if (IsFillValue(value, fill)) value = 0;
+        if (IsFillValue(value, fill, variable_type)) value = 0;
         if (!std::isfinite(value) || value < 0) throw std::invalid_argument("GBBEPx MeanFRP contains a negative or nonfinite value");
     }
     return values;
@@ -514,10 +530,12 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
         const std::string base(species[index].first);
         const std::string variable = options.scaling == FireProductScalingKind::Applied ? base + "_scaled" : base;
         const auto values = ReadRaveField(file, variable, "kg", window);
-        const double fill = file.FillValue(file.Variable(variable));
+        const int variable_id = file.Variable(variable);
+        const double fill = file.FillValue(variable_id);
+        const auto variable_type = file.VariableType(variable_id);
         std::vector<bool> missing(cells, false);
         std::vector<double> output(cells, 0);
-        ValidateWindowValues(values, fill, variable, output, missing);
+        ValidateWindowValues(values, fill, variable_type, variable, output, missing);
         for (std::size_t cell = 0; cell < cells; ++cell) {
             missing_union[cell] = missing_union[cell] || missing[cell];
             missing_intersection[cell] = missing_intersection[cell] && missing[cell];
@@ -534,6 +552,10 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
         }
         if (missing_intersection[cell] && data.quality_state[cell] == FireQualityState::Observed) {
             throw std::invalid_argument("RAVE marks an active emission cell as missing for another mass species");
+        }
+        if (missing_intersection[cell]) {
+            data.quality_state[cell] = FireQualityState::Unavailable;
+            data.coverage_fraction[cell] = 0.0;
         }
     }
     data.optional_diagnostics.frp_mw = ReadRaveDiagnostic(file, "FRP_MEAN", "MW", window);
@@ -584,10 +606,12 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     for (std::size_t index = 0; index < species.size(); ++index) {
         const std::string variable(species[index].first);
         const auto values = ReadGbbepxField(file, variable, window);
-        const double fill = file.FillValue(file.Variable(variable));
+        const int variable_id = file.Variable(variable);
+        const double fill = file.FillValue(variable_id);
+        const auto variable_type = file.VariableType(variable_id);
         for (std::size_t cell = 0; cell < cells; ++cell) {
             const double source_value = values[cell];
-            const bool missing = IsFillValue(source_value, fill);
+            const bool missing = IsFillValue(source_value, fill, variable_type);
             missing_union[cell] = missing_union[cell] || missing;
             missing_intersection[cell] = missing_intersection[cell] && missing;
             if (missing) {
@@ -605,6 +629,10 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     for (std::size_t cell = 0; cell < cells; ++cell) {
         if (missing_union[cell] != missing_intersection[cell]) {
             throw std::invalid_argument("GBBEPx mass species have inconsistent fill coverage; cannot normalize this interval safely");
+        }
+        if (missing_intersection[cell]) {
+            data.quality_state[cell] = FireQualityState::Unavailable;
+            data.coverage_fraction[cell] = 0.0;
         }
     }
     data.optional_diagnostics.frp_mw = ReadGbbepxFrp(file, window);

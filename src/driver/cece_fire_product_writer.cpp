@@ -53,6 +53,8 @@ std::string QualityName(FireQualityState state) {
             return "reconstructed";
         case FireQualityState::ValidZero:
             return "valid_zero";
+        case FireQualityState::Unavailable:
+            return "unavailable";
         default:
             throw std::invalid_argument("fire product contains a non-normalizable quality state");
     }
@@ -203,10 +205,10 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
     TextAttribute(file, coverage_var, "long_name", "fraction of valid product coverage");
     TextAttribute(file, coverage_var, "units", "1");
     TextAttribute(file, quality_var, "long_name", "normalized fire product quality state");
-    const std::array<signed char, 3> quality_values{0, 1, 2};
+    const std::array<signed char, 4> quality_values{0, 1, 2, 3};
     NetcdfCheck(nc_put_att_schar(file, quality_var, "flag_values", NC_BYTE, quality_values.size(), quality_values.data()),
                 "cannot write quality flag values");
-    TextAttribute(file, quality_var, "flag_meanings", "observed reconstructed valid_zero");
+    TextAttribute(file, quality_var, "flag_meanings", "observed reconstructed valid_zero unavailable");
     NetcdfCheck(nc_put_att_int(file, crs_var, "epsg_code", NC_INT, 1, std::array<int, 1>{4326}.data()), "cannot write CRS code");
     TextAttribute(file, crs_var, "grid_mapping_name", "latitude_longitude");
     TextAttribute(file, crs_var, "spatial_ref", grid.crs);
@@ -278,6 +280,9 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
                 break;
             case FireQualityState::ValidZero:
                 quality[cell] = 2;
+                break;
+            case FireQualityState::Unavailable:
+                quality[cell] = 3;
                 break;
             default:
                 throw std::invalid_argument("fire product contains an unsupported quality state");
