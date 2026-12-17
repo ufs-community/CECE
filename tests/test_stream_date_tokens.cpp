@@ -348,6 +348,8 @@ TEST_F(StreamDateTokens, SingleRecordDailyFilesMatchConcatenatedAutoLabels) {
     Run("auto_alone", "daily_%y4%m2%d2.nc", "2019-03-23T13:00:00", "2019-03-23T13:30:00", "", "auto");
     ASSERT_EQ(exit_status_, 0) << Log("auto_alone");
     EXPECT_NE(Log("auto_alone").find("no file for 2019-03-24T00:00"), std::string::npos) << Log("auto_alone");
+    // The joined files show the daily spacing, so the lone file is not reported as instantaneous.
+    EXPECT_EQ(Log("auto_alone").find("reads its records as instantaneous"), std::string::npos) << Log("auto_alone");
     const auto fixed = Run("fixed_auto", "daily_20190323.nc", "2019-03-23T13:00:00", "2019-03-23T13:30:00", "", "auto");
     ASSERT_EQ(exit_status_, 0) << Log("fixed_auto");
     EXPECT_EQ(ReadValues(OutputFiles(scratch_ / "out_auto_alone").front(), "flux"), ReadValues(OutputFiles(fixed).front(), "flux"));

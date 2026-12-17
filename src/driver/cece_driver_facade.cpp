@@ -869,6 +869,12 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     }
     if (want == 0) missing.clear();  // The files that exist place the simulation time
 
+    // Judge time_label "auto" on the joined files, which show the spacing.
+    // A lone record cannot, and a fixed single-record file is never judged.
+    if (merged.values.size() > 1) {
+        detail::warn_auto_time_label_once(merged, cfg.time_label, "stream '" + cfg.stream_name + "' (file pattern '" + pattern + "')");
+    }
+
     // Past the end of the joined files, toward a missing one, taxmode applies
     // to the current file alone, exactly as for a fixed file name.
     std::vector<fs::path> keep;
@@ -880,7 +886,6 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         segments = {{current_path, static_cast<int>(current->values.size())}};
     }
 
-    detail::warn_auto_time_label_once(merged, cfg.time_label, "stream '" + cfg.stream_name + "' (file pattern '" + pattern + "')");
     RecordBracket bracket = detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, cfg.taxmode,
                                                         cfg.time_label, merged.bounds);
     if (!missing.empty()) {
