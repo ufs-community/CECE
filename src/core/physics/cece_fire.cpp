@@ -237,8 +237,12 @@ void FireScheme::ExportMassFlux(const FireInputIdentity& identity, const std::ve
         if (!output_names.insert(mapped_name).second) throw std::invalid_argument("Fire target fields map to duplicate output '" + mapped_name + "'");
         const auto output = export_state.fields.find(mapped_name);
         if (output == export_state.fields.end()) throw std::runtime_error("Fire export state is missing required field '" + mapped_name + "'");
-        if (output->second.extent(0) != grid.nx || output->second.extent(1) != grid.ny || output->second.extent(2) != 1) {
+        const auto ny_local = export_state.ny_local > 0 ? static_cast<std::size_t>(export_state.ny_local) : output->second.extent(1);
+        if (output->second.extent(0) != grid.nx || output->second.extent(1) != ny_local || output->second.extent(2) < 1) {
             throw std::invalid_argument("Fire export field '" + mapped_name + "' dimensions do not match the surface fire grid");
+        }
+        if (export_state.j0 < 0 || static_cast<std::size_t>(export_state.j0) + ny_local > grid.ny) {
+            throw std::invalid_argument("Fire export band geometry exceeds the global fire grid");
         }
         outputs.emplace_back(mapped_name, output);
     }
@@ -252,7 +256,12 @@ void FireScheme::ExportMassFlux(const FireInputIdentity& identity, const std::ve
             const auto area = grid.area_m2[cell];
             const auto i = cell % grid.nx;
             const auto j = cell / grid.nx;
-            host(i, j, 0) = mass / (area * static_cast<double>(duration_seconds));
+            if (j < static_cast<std::size_t>(export_state.j0) ||
+                j >= static_cast<std::size_t>(export_state.j0) + host.extent(1)) {
+                continue;
+            }
+            const auto j_local = j - static_cast<std::size_t>(export_state.j0);
+            host(i, j_local, 0) = mass / (area * static_cast<double>(duration_seconds));
         }
         output.modify_host();
         output.sync_device();
@@ -705,7 +714,11 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
             }
             const auto target_index = target_indexes.at(mapping.target_species);
             for (std::size_t cell = 0; cell < cells; ++cell) {
-                const double source_mass = inventory.ComponentMassKg(component, mapping.source_species, cell);
+                double source_mass = inventory.ComponentMassKg(component, mapping.source_species, cell);
+                if (mapping.source_species == FireBulkSpecies::OC &&
+                    profile.oc_om_policy.kind == FireOcOmPolicyKind::ConvertWithFactor) {
+                    source_mass *= profile.oc_om_policy.om_per_oc;
+                }
                 double quantity = 0;
                 switch (mapping.basis) {
                     case FireMappingBasis::Mass:

@@ -145,7 +145,7 @@ cece_add_gtest(test_fire_reconstruction)
 cece_add_gtest(test_fire_speciation LINK yaml-cpp::yaml-cpp SOURCE_DIR_DEFINE)
 cece_add_gtest(test_fire_products SOURCE_DIR_DEFINE)
 cece_add_gtest(test_fire_runtime MAIN KOKKOS SOURCE_DIR_DEFINE)
-cece_add_gtest(test_fire_conservation MAIN KOKKOS)
+cece_add_gtest(test_fire_conservation MAIN KOKKOS SOURCE_DIR_DEFINE)
 
 # Support utilities
 add_executable(nccmp_var ${CMAKE_CURRENT_SOURCE_DIR}/nccmp_var.c)

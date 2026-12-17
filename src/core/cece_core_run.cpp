@@ -52,6 +52,9 @@ void IngestEmissions(cece::CeceInternalData& d) {
 }
 
 void RunPhysicsSchemeByName(cece::CeceInternalData& d, const std::string& scheme_name, const cece::StepResult* step) {
+    d.export_state.j0 = d.j0;
+    d.export_state.ny_local = d.ny_local > 0 ? d.ny_local : d.ny;
+    d.export_state.nz = d.nz > 0 ? d.nz : 1;
     for (size_t i = 0; i < d.active_schemes.size(); ++i) {
         if (i < d.config.physics_schemes.size() && d.config.physics_schemes[i].name == scheme_name) {
             if (d.active_schemes[i] && d.config.physics_schemes[i].fire) {

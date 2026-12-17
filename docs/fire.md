@@ -759,8 +759,6 @@ This is not a certified VIIRS footprint or conservative cell-overlap method,
 and is not connected to a raw-input adapter or a runtime derivation profile.
 Cloud-covered land still requires a separately validated land/water mask.
 
-[The fixture schema](../tests/data/fire/fixture_schema.yaml) requires provenance,
-redistribution information and independent expected values/tolerances.
 [The constant-power fixture](../tests/data/fire/synthetic_interval.yaml) contains
 deliberately artificial coefficients and hand-derived expectations. Its content
 digest is recorded in the registry. It must not be used in production.

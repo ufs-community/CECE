@@ -1654,14 +1654,22 @@ class NuopcConfig:
         values = _require_mapping(data, where)
         _reject_unknown_keys(values, {"export_fields", "import_fields"}, where)
 
-        def parse_map(node: Any, section: str, valid_keys: set[str], key_kind: str):
+        def parse_map(
+            node: Any,
+            section: str,
+            valid_keys: set[str],
+            key_kind: str,
+            allow_fire_exports: bool = False,
+        ):
             result: dict[str, NuopcFieldSpec] = {}
             if node is None:
                 return result
             mapping = _require_mapping(node, f"{where}.{section}")
             for key, item in mapping.items():
                 _validate_string(key, f"{where}.{section} key")
-                if key not in valid_keys:
+                if key not in valid_keys and not (
+                    allow_fire_exports and key.startswith("FIRE_")
+                ):
                     raise ValueError(
                         f"{where}.{section}: {key!r} is not a configured {key_kind}."
                     )
@@ -1676,6 +1684,7 @@ class NuopcConfig:
                 "export_fields",
                 species_keys,
                 "emission species",
+                allow_fire_exports=True,
             ),
             import_fields=parse_map(
                 values.get("import_fields"),

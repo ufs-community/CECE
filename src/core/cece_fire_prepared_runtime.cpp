@@ -56,6 +56,26 @@ FireProfileIdentity ProfileIdentity(const conf::Value& node, std::string_view fi
 std::vector<double> ReadDoubles(int file, const std::string& path, std::string_view variable, std::size_t count) {
     int id = -1;
     NetcdfCheck(nc_inq_varid(file, std::string(variable).c_str(), &id), "missing variable '" + std::string(variable) + "'", path);
+    int rank = 0;
+    NetcdfCheck(nc_inq_varndims(file, id, &rank), "cannot read dimensions for variable '" + std::string(variable) + "'", path);
+    if (rank < 1 || rank > NC_MAX_VAR_DIMS) {
+        throw std::invalid_argument("invalid dimension rank for '" + std::string(variable) + "' in '" + path + "'");
+    }
+    std::array<int, NC_MAX_VAR_DIMS> dimids{};
+    NetcdfCheck(nc_inq_vardimid(file, id, dimids.data()), "cannot read dimension IDs for variable '" + std::string(variable) + "'", path);
+    std::size_t variable_count = 1;
+    for (int dimension = 0; dimension < rank; ++dimension) {
+        std::size_t length = 0;
+        NetcdfCheck(nc_inq_dimlen(file, dimids[dimension], &length),
+                    "cannot read dimension for variable '" + std::string(variable) + "'", path);
+        if (length != 0 && variable_count > std::numeric_limits<std::size_t>::max() / length) {
+            throw std::invalid_argument("variable dimension overflow for '" + std::string(variable) + "' in '" + path + "'");
+        }
+        variable_count *= length;
+    }
+    if (variable_count != count) {
+        throw std::invalid_argument("variable '" + std::string(variable) + "' size disagrees with its grid dimensions in '" + path + "'");
+    }
     std::vector<double> values(count);
     NetcdfCheck(nc_get_var_double(file, id, values.data()), "cannot read variable '" + std::string(variable) + "'", path);
     if (!std::all_of(values.begin(), values.end(), [](double value) { return std::isfinite(value); })) {
@@ -221,7 +241,16 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
 
         for (const auto* interval : selected) {
             auto loaded = LoadInterval(*interval);
-            const auto matrix = ConservativeMatrix(*loaded.inventory.Data().identity.Metadata().grid_definition, *target_grid_);
+            const auto source_grid = loaded.inventory.Data().identity.Metadata().grid_definition;
+            const auto& source_definition = source_grid->Definition();
+            auto matrix_it = interpolation_matrices_.find(source_definition.grid_sha256);
+            if (matrix_it == interpolation_matrices_.end()) {
+                matrix_it = interpolation_matrices_
+                                .emplace(source_definition.grid_sha256,
+                                         ConservativeMatrix(*loaded.inventory.Data().identity.Metadata().grid_definition, *target_grid_))
+                                .first;
+            }
+            const auto& matrix = matrix_it->second;
             const auto allocated =
                 FireAllocateConservativeMass(loaded.inventory, target_grid_, matrix, axis::solver::NormType::DstArea, request.interval_start,
                                              request.interval_end, product_time_allocation, temporal_profile_);
@@ -516,6 +545,22 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         const auto coverage = ReadDoubles(file, path.string(), "coverage_fraction", cells);
         int quality_id = -1;
         NetcdfCheck(nc_inq_varid(file, "quality_state", &quality_id), "missing quality_state variable", path.string());
+        int quality_rank = 0;
+        NetcdfCheck(nc_inq_varndims(file, quality_id, &quality_rank), "cannot read quality_state dimensions", path.string());
+        std::vector<int> quality_dimids(static_cast<std::size_t>(quality_rank));
+        NetcdfCheck(nc_inq_vardimid(file, quality_id, quality_dimids.data()), "cannot read quality_state dimensions", path.string());
+        std::size_t quality_count = 1;
+        for (const int dimid : quality_dimids) {
+            std::size_t length = 0;
+            NetcdfCheck(nc_inq_dimlen(file, dimid, &length), "cannot read quality_state dimension", path.string());
+            if (length != 0 && quality_count > std::numeric_limits<std::size_t>::max() / length) {
+                throw std::invalid_argument("quality_state dimension overflow");
+            }
+            quality_count *= length;
+        }
+        if (quality_rank < 1 || quality_count != cells) {
+            throw std::invalid_argument("quality_state dimensions disagree with the prepared grid");
+        }
         std::vector<signed char> quality_values(cells);
         NetcdfCheck(nc_get_var_schar(file, quality_id, quality_values.data()), "cannot read quality_state variable", path.string());
         const auto grid_hash = GlobalText(file, path.string(), "grid_sha256");
@@ -571,8 +616,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             if (nc_inq_varid(file, variable.c_str(), &variable_id) != NC_NOERR) {
                 throw std::invalid_argument("prepared fire interval is missing requested species '" + std::string(FireSpeciesName(species)) + "'");
             }
-            std::vector<double> species_mass(cells);
-            NetcdfCheck(nc_get_var_double(file, variable_id, species_mass.data()), "cannot read requested fire species", path.string());
+            const auto species_mass = ReadDoubles(file, path.string(), variable, cells);
             if (!std::all_of(species_mass.begin(), species_mass.end(), [](double value) { return std::isfinite(value) && value >= 0; })) {
                 throw std::invalid_argument("prepared fire species contains nonfinite or negative mass");
             }
@@ -640,6 +684,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
     std::map<std::pair<std::string, std::string>, FireUtcTime> schedule_cutoffs_;
     std::optional<FireTemporalAllocationProfile> temporal_profile_;
     std::optional<FireBulkInventory> pending_inventory_;
+    std::map<std::string, axis::solver::InterpolationMatrix<Kokkos::HostSpace>> interpolation_matrices_;
     bool initialized_ = false;
     bool pending_ = false;
 };

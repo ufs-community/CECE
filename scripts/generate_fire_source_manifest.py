@@ -53,9 +53,9 @@ def make_source(directory, adapter, timestamp):
     if match is None:
         raise ValueError(f"invalid product filename: {path.name}")
     try:
-        start = datetime.strptime(match[1], "%Y%m%d%H%M%S0")
-        end = datetime.strptime(match[2], "%Y%m%d%H%M%S0")
-        created = datetime.strptime(match[3], "%Y%m%d%H%M%S0")
+        start = datetime.strptime(match[1][:14], "%Y%m%d%H%M%S")
+        end = datetime.strptime(match[2][:14], "%Y%m%d%H%M%S")
+        created = datetime.strptime(match[3][:14], "%Y%m%d%H%M%S")
     except ValueError as error:
         raise ValueError(
             f"invalid timestamp in product filename: {path.name}"

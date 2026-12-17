@@ -67,17 +67,23 @@ void ValidateProfile(const FireProfileIdentity& profile, const std::string& cont
 }
 
 double TemporalProfileIntegral(const FireTemporalAllocationProfile& profile, double start_seconds, double end_seconds) {
+    if (!std::isfinite(start_seconds) || !std::isfinite(end_seconds) || end_seconds < start_seconds) {
+        throw std::invalid_argument("Fire temporal profile integral bounds must be finite and ordered");
+    }
     const double period = static_cast<double>(profile.source_cadence_seconds);
+    if (!(period > 0.0) || !std::isfinite(period)) {
+        throw std::invalid_argument("Fire temporal profile cadence must be finite and positive");
+    }
     const auto integral_to = [&](double seconds) {
         const double cycles = std::floor(seconds / period);
-        const double offset = seconds - cycles * period;
-        double result = cycles;
+        const double offset = std::clamp(seconds - cycles * period, 0.0, period);
+        double partial = 0.0;
         for (const auto& segment : profile.segments) {
             const double covered = std::clamp(offset - static_cast<double>(segment.start_offset_seconds), 0.0,
                                               static_cast<double>(segment.end_offset_seconds - segment.start_offset_seconds));
-            result += covered * segment.weight_per_second;
+            partial += covered * segment.weight_per_second;
         }
-        return result;
+        return cycles * 1.0 + partial;
     };
     return integral_to(end_seconds) - integral_to(start_seconds);
 }
@@ -1443,16 +1449,16 @@ FireAllocatedMass FireAllocateConservativeMass(const FireBulkInventory& inventor
         if (!std::isfinite(budget.input_kg) || !close(budget.supported_input_kg, budget.output_kg)) {
             throw std::runtime_error("Fire species kg budget is nonfinite or fails conservation tolerance");
         }
-        if (data.fre_mj) {
-            result.fre_mj.emplace(nt, 0);
-            const auto [input, supported, output] = allocate(data.fre_mj->data(), result.fre_mj->data());
-            result.fre_budget = FireEnergyBudgetMj{input, supported, output};
-        }
-        if (data.dry_matter_kg) {
-            result.dry_matter_kg.emplace(nt, 0);
-            const auto [input, supported, output] = allocate(data.dry_matter_kg->data(), result.dry_matter_kg->data());
-            result.dry_matter_budget = FireDryMatterBudgetKg{input, supported, output};
-        }
+    }
+    if (data.fre_mj) {
+        result.fre_mj.emplace(nt, 0);
+        const auto [input, supported, output] = allocate(data.fre_mj->data(), result.fre_mj->data());
+        result.fre_budget = FireEnergyBudgetMj{input, supported, output};
+    }
+    if (data.dry_matter_kg) {
+        result.dry_matter_kg.emplace(nt, 0);
+        const auto [input, supported, output] = allocate(data.dry_matter_kg->data(), result.dry_matter_kg->data());
+        result.dry_matter_budget = FireDryMatterBudgetKg{input, supported, output};
     }
     // Coverage is diagnostic support, not another multiplier on supported mass.
     const auto* source_coverage = data.coverage_fraction.data();
