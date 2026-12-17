@@ -169,7 +169,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
         return fail(rc, "cece_core_initialize_p2 failed with rc=" + std::to_string(rc));
     }
 
-    const cece::CeceConfig parsed_config = static_cast<CeceInternalData*>(sim->core_data_ptr_)->config;
+    const cece::CeceConfig& parsed_config = static_cast<CeceInternalData*>(sim->core_data_ptr_)->config;
 
     // 5. Register the export fields configured for output with persistent
     //    memory buffers, via the parsed config — the single authoritative
@@ -663,11 +663,11 @@ void CeceSimulation::validate_nz_against_streams(const fs::path& config_path, in
     if (config.cece_data.streams.size() == 0) {
         return;
     }
-    const std::vector<CeceDataStreamConfig> streams = config.cece_data.streams;
+    const std::vector<CeceDataStreamConfig>& streams = config.cece_data.streams;
     for (std::size_t s = 0; s < streams.size(); ++s) {
-        const std::vector<cece::CeceDataVariableConfig> vars = streams[s].variables;
+        const std::vector<cece::CeceDataVariableConfig>& vars = streams[s].variables;
         for (std::size_t v = 0; v < vars.size(); ++v) {
-            const CeceDataVariableConfig var = vars[v];
+            const CeceDataVariableConfig& var = vars[v];
             const int levels_val = var.field_levels;
             if (levels_val <= 0) {
                 continue;  // inherits the grid nz (the data model's default)

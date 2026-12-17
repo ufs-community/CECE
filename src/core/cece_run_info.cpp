@@ -199,7 +199,7 @@ void cece_run_log_setup(const char* config_path, int path_len) {
 
     // Grid.
     if (true) {
-        std::string grid_name = config.driver_config.grid.grid_name;
+        const std::string& grid_name = config.driver_config.grid.grid_name;
         std::cout << RowLabel("Grid");
         if (!grid_name.empty()) {
             std::cout << grid_name;
@@ -214,8 +214,8 @@ void cece_run_log_setup(const char* config_path, int path_len) {
 
     // Simulation window.
     if (true) {
-        std::string start = config.driver_config.start_time;
-        std::string end = config.driver_config.end_time;
+        const std::string& start = config.driver_config.start_time;
+        const std::string& end = config.driver_config.end_time;
         int ts = config.driver_config.timestep_seconds;
         if (!start.empty() && !end.empty()) {
             std::cout << RowLabel("Simulation window") << start << "  ->  " << end << "\n";
@@ -228,7 +228,7 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     // Species.
     if (config.species_layers.size() > 0) {
         std::cout << RowLabel("Species");
-        auto species = config.species_layers;
+        const auto& species = config.species_layers;
         bool first = true;
         for (const auto& [sp, layer] : species) {
             if (!first) std::cout << ", ";
@@ -242,7 +242,7 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     // with "name" (and optional "attributes").
     if (config.output_config.fields.size() > 0) {
         std::cout << RowLabel("Output fields");
-        auto fields = config.output_config.fields;
+        const auto& fields = config.output_config.fields;
         bool first = true;
         for (const auto& f : fields) {
             if (!first) std::cout << ", ";
@@ -254,12 +254,12 @@ void cece_run_log_setup(const char* config_path, int path_len) {
 
     // Input streams.
     if (config.cece_data.streams.size() > 0) {
-        auto streams = config.cece_data.streams;
+        const auto& streams = config.cece_data.streams;
         std::cout << RowLabel("Input streams") << streams.size() << "\n";
         for (std::size_t i = 0; i < streams.size(); ++i) {
-            auto s = streams[i];
+            const auto& s = streams[i];
             std::string name = (s.name.empty() ? "(unnamed)" : s.name);
-            auto file_paths = s.file_paths;
+            const auto& file_paths = s.file_paths;
             std::cout << "      - " << name;
             if (file_paths.size() > 0) {
                 for (const auto& file_name : file_paths) {

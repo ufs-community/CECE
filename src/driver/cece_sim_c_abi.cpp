@@ -471,8 +471,8 @@ void cece_sim_clock_info(const char* config_path, int path_len, int* timestep_se
     try {
         const fs::path path = cstr_to_string(config_path, path_len);
         cece::CeceConfig config = cece::ParseConfig(path);
-        const std::string start_str = config.driver_config.start_time;
-        const std::string end_str = config.driver_config.end_time;
+        const std::string& start_str = config.driver_config.start_time;
+        const std::string& end_str = config.driver_config.end_time;
         const int timestep_seconds = config.driver_config.timestep_seconds;
 
         tick::Gregorian_Calendar cal;

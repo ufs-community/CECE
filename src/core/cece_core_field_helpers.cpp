@@ -320,8 +320,8 @@ void cece_read_timing_config(const char* config_path, int path_len, char* start_
         if (start_opt.empty() || end_opt.empty()) {
             throw std::invalid_argument("Configuration missing required 'driver.start_time' and/or 'driver.end_time'");
         }
-        std::string start_default = start_opt;
-        std::string end_default = end_opt;
+        const std::string& start_default = start_opt;
+        const std::string& end_default = end_opt;
         // 'driver.timestep_seconds' is required so both launch paths treat the
         // timing keys the same way: the standalone driver reads it with a
         // throwing accessor and aborts on a missing key, so defaulting here

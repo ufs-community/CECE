@@ -159,15 +159,15 @@ std::string probe_coord_name(amio_dataset_handle dataset, const std::vector<std:
 /// miss simply falls through to generated coordinates.
 fs::path gridspec_input_file(const CeceConfig& config, bool& explicit_gridspec) {
     explicit_gridspec = false;
-    auto gridspec_opt = config.driver_config.gridspec_file;
+    const auto& gridspec_opt = config.driver_config.gridspec_file;
     if (!gridspec_opt.empty() && gridspec_opt != "none" && gridspec_opt != "NONE") {
         explicit_gridspec = true;
         return gridspec_opt;
     }
     if (config.cece_data.streams.size() > 0) {
-        auto streams = config.cece_data.streams;
+        const auto& streams = config.cece_data.streams;
         if (streams.size() > 0) {
-            auto file_val = streams[static_cast<std::size_t>(0)].file_paths[0];
+            const auto& file_val = streams[static_cast<std::size_t>(0)].file_paths[0];
             if (!file_val.empty()) {
                 return file_val;
             }

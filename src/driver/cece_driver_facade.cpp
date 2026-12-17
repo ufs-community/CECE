@@ -179,7 +179,7 @@ StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const CeceDataStreamConfi
     // Missing file path is recorded as empty (not thrown); the existing
     // collective gate in AdvanceTime surfaces it later (Req 1.4).
     if (stream.file_paths.size() > 0) {
-        const fs::path file = stream.file_paths[0];
+        const fs::path& file = stream.file_paths[0];
         if (stream.file_paths.size() > 1) {
             throw std::invalid_argument("cece_data stream '" + stream.name + "': the standalone driver reads one file per stream; got a list of " +
                                         std::to_string(file.string().size()) + " files");
@@ -187,7 +187,7 @@ StreamConfig CeceDriverOrchestrator::BuildStreamConfig(const CeceDataStreamConfi
         cfg.input_file_path = file;
     }
     const bool has_input_gridspec = stream.input_gridspec_file.empty();
-    const std::string input_gridspec = stream.input_gridspec_file;
+    const std::string& input_gridspec = stream.input_gridspec_file;
     cfg.input_gridspec_file = input_gridspec;
     cfg.source_geometry.gridspec_file = cfg.input_gridspec_file;
     cfg.source_geometry.longitude_variable = stream.longitude_variable;
@@ -301,9 +301,9 @@ void CeceDriverOrchestrator::ResolveStreamConfigsFromConfig(const CeceConfig& co
     // Walk each local stream and populate a StreamConfig for every model
     // variable. Streams without variables map their name to itself.
     for (const auto& stream : local_streams) {
-        const std::vector<CeceDataVariableConfig> variables = stream.variables;
+        const std::vector<CeceDataVariableConfig>& variables = stream.variables;
         if (variables.size() == 0) {
-            const std::string stream_name = stream.name;
+            const std::string& stream_name = stream.name;
             if (stream_name.empty()) {
                 throw std::invalid_argument("cece_data stream requires a name for automatic variable mapping");
             }
@@ -314,8 +314,8 @@ void CeceDriverOrchestrator::ResolveStreamConfigsFromConfig(const CeceConfig& co
             continue;
         }
         for (const auto& var : variables) {
-            std::string model_name = var.name_in_model;
-            std::string file_name = var.name_in_file;
+            const std::string& model_name = var.name_in_model;
+            const std::string& file_name = var.name_in_file;
             if (model_name.empty() || file_name.empty()) {
                 throw std::invalid_argument("cece_data variable mappings require non-empty file and model names");
             }

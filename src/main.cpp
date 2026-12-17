@@ -105,8 +105,8 @@ int main(int argc, char* argv[]) {
         //    end_time in timestep_seconds increments. The shared core owns the
         //    authoritative physics calendar; these values only select which
         //    instants to ingest/stamp and when to stop.
-        const std::string start_time_str = config.driver_config.start_time;
-        const std::string end_time_str = config.driver_config.end_time;
+        const std::string& start_time_str = config.driver_config.start_time;
+        const std::string& end_time_str = config.driver_config.end_time;
         const int timestep_seconds = config.driver_config.timestep_seconds;
 
         tick::Gregorian_Calendar cal;
