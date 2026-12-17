@@ -44,6 +44,9 @@ double dms_gocart_flux(double tmpu, double w10m, double dmso_conc, double fmass_
     if (sst > 28.0) sst = 28.0;
     if (sst < -20.0) return 0.0;
 
+    // Retain GOCART2G's 2764.0 constant verbatim for parity (Saltzman et al. 1993
+    // reports 2674.0, which CECE's separate HEMCO-based "dms" scheme uses); the
+    // golden regression in test_dms_gocart_runtime.cpp locks this value.
     double schmidt = 2764.0 - 147.12 * sst + 3.726 * (sst * sst) - 0.038 * (sst * sst * sst);
     double akw;
     if (w10m <= 3.6) {
@@ -84,16 +87,16 @@ void DmsGocartScheme::Initialize(const conf::Value& config, CeceDiagnosticManage
         throw std::invalid_argument("DmsGocartScheme: dataset '" + dataset + "' must contain exactly one identity mapping (e.g. DMS: {DMS: 1.0})");
     }
     const SpeciationMapping& mapping = spec.mappings.front();
-    species_name_ = mapping.mechanism_species;
+    const std::string& species_name = mapping.mechanism_species;
     scale_factor_ = mapping.scale_factor;
     for (const auto& sp : spec.species) {
-        if (sp.name == species_name_) {
+        if (sp.name == species_name) {
             molecular_weight_ = sp.molecular_weight;
             break;
         }
     }
 
-    CECE_LOG_INFO("DmsGocartScheme: Initialized species '" + species_name_ + "' (molecular weight " + std::to_string(molecular_weight_) +
+    CECE_LOG_INFO("DmsGocartScheme: Initialized species '" + species_name + "' (molecular weight " + std::to_string(molecular_weight_) +
                   " g/mol, scale " + std::to_string(scale_factor_) + ") from '" + mechanism_file + "' + '" + speciation_file + "' (dataset " +
                   dataset + "). Export field: dms_emis");
 }

@@ -975,10 +975,15 @@ TEST_F(CB6ConfigLoadingTest, GasIdentityMappingLoadsAndRoundTrips) {
 
     TempFile mech(
         "name: T\nspecies:\n  - name: DMS\n    molecular weight [kg mol-1]: 0.062\n"
-        "  - name: MSA\n    molecular weight [kg mol-1]: 0.096\n",
+        "  - name: MSA\n    molecular weight [kg mol-1]: 0.096\n"
+        "  - name: seas1\n    molecular weight [kg mol-1]: 0.05844\n    is_aerosol: true\n    density [kg m-3]: 2200.0\n"
+        "    lower_radius [um]: 0.03\n    upper_radius [um]: 0.1\n",
         "_gas_mech.yaml");
     TempFile cross("mechanism: T\ndatasets:\n  DMS:\n    MSA:\n      DMS: 1.0\n", "_gas_cross.yaml");
     EXPECT_THROW(loader.Load(mech.path, cross.path, "DMS"), std::invalid_argument);
+    // An aerosol class mapped onto a different species is not an identity either.
+    TempFile aerosol_cross("mechanism: T\ndatasets:\n  DMS:\n    DMS:\n      seas1: 1.0\n", "_aerosol_cross.yaml");
+    EXPECT_THROW(loader.Load(mech.path, aerosol_cross.path, "DMS"), std::invalid_argument);
 }
 
 }  // namespace cece

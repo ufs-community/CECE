@@ -9,6 +9,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <Kokkos_Core.hpp>
 #include <cmath>
@@ -36,17 +37,32 @@ class DmsGocartRuntimeTest : public ::testing::Test {
    protected:
     double mw_kg_per_mol_ = 0.062;
     double map_scale_ = 1.0;
+    std::filesystem::path dir_;
+
+    // ctest runs each discovered case as its own process, in parallel under -j,
+    // so the input files live in a directory unique per test and per process.
+    void SetUp() override {
+        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        dir_ = std::filesystem::temp_directory_path() / ("cece_dms_gocart_runtime_" + std::string{info->name()} + '_' + std::to_string(getpid()));
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+    }
+
+    void TearDown() override {
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
 
     // Serializes the current member properties so per-test mutations take effect on reload.
     std::string WriteMechanismFile() const {
-        const std::string path = (std::filesystem::temp_directory_path() / "cece_dms_gocart_runtime_spc.yaml").string();
+        const std::string path = (dir_ / "spc.yaml").string();
         std::ofstream f(path);
         f << "name: TEST_GOCART\nspecies:\n  - name: DMS\n    molecular weight [kg mol-1]: " << mw_kg_per_mol_ << "\n";
         return path;
     }
 
     std::string WriteMapFile() const {
-        const std::string path = (std::filesystem::temp_directory_path() / "cece_dms_gocart_runtime_map.yaml").string();
+        const std::string path = (dir_ / "map.yaml").string();
         std::ofstream f(path);
         f << "mechanism: TEST_GOCART\ndatasets:\n  DMS:\n    DMS:\n      DMS: " << map_scale_ << "\n";
         return path;

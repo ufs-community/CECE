@@ -5,6 +5,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <Kokkos_Core.hpp>
 #include <conf/config.hpp>
@@ -20,24 +21,6 @@
 
 namespace cece {
 namespace {
-
-// Writes a temporary MICM mechanism file with a gas species and DMS.
-std::string WriteMechanismFile(const std::string& tag) {
-    const std::string path = (std::filesystem::temp_directory_path() / ("cece_dms_gocart_spc_" + tag + ".yaml")).string();
-    std::ofstream f(path);
-    f << "name: TEST_GOCART\nspecies:\n"
-      << "  - name: ISOP\n    molecular weight [kg mol-1]: 0.06812\n"
-      << "  - name: DMS\n    molecular weight [kg mol-1]: 0.062\n";
-    return path;
-}
-
-// Writes a map whose DMS dataset holds the given species entries.
-std::string WriteMapFile(const std::string& tag, const std::string& dms_dataset = "    DMS:\n      DMS: 1.0\n") {
-    const std::string path = (std::filesystem::temp_directory_path() / ("cece_dms_gocart_map_" + tag + ".yaml")).string();
-    std::ofstream f(path);
-    f << "mechanism: TEST_GOCART\ndatasets:\n  DMS:\n" << dms_dataset;
-    return path;
-}
 
 conf::Config MakeConfig(const std::string& mechanism_file, const std::string& speciation_file, const std::string& dataset = "DMS") {
     std::ostringstream y;
@@ -63,44 +46,81 @@ void AddOceanImports(CeceImportState& import_state, int nx, int ny) {
     import_state.fields["dmso_conc"] = MakeField("dmso_conc", nx, ny, 2.5);
 }
 
-TEST(DmsGocartSchemeTest, FactoryCreatesScheme) {
+class DmsGocartSchemeTest : public ::testing::Test {
+   protected:
+    std::filesystem::path dir_;
+
+    // ctest runs each discovered case as its own process, in parallel under -j,
+    // so the input files live in a directory unique per test and per process.
+    void SetUp() override {
+        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        dir_ = std::filesystem::temp_directory_path() / ("cece_dms_gocart_" + std::string{info->name()} + '_' + std::to_string(getpid()));
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+    }
+
+    void TearDown() override {
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
+
+    // Writes a temporary MICM mechanism file with a gas species and DMS.
+    std::string WriteMechanismFile(const std::string& tag) const {
+        const std::string path = (dir_ / ("spc_" + tag + ".yaml")).string();
+        std::ofstream f(path);
+        f << "name: TEST_GOCART\nspecies:\n"
+          << "  - name: ISOP\n    molecular weight [kg mol-1]: 0.06812\n"
+          << "  - name: DMS\n    molecular weight [kg mol-1]: 0.062\n";
+        return path;
+    }
+
+    // Writes a map whose DMS dataset holds the given species entries.
+    std::string WriteMapFile(const std::string& tag, const std::string& dms_dataset = "    DMS:\n      DMS: 1.0\n") const {
+        const std::string path = (dir_ / ("map_" + tag + ".yaml")).string();
+        std::ofstream f(path);
+        f << "mechanism: TEST_GOCART\ndatasets:\n  DMS:\n" << dms_dataset;
+        return path;
+    }
+};
+
+TEST_F(DmsGocartSchemeTest, FactoryCreatesScheme) {
     PhysicsSchemeConfig config;
     config.name = "dms_gocart";
     EXPECT_NE(PhysicsFactory::CreateScheme(config), nullptr);
 }
 
-TEST(DmsGocartSchemeTest, ValidConfigurationInitializes) {
+TEST_F(DmsGocartSchemeTest, ValidConfigurationInitializes) {
     conf::Config cfg = MakeConfig(WriteMechanismFile("valid"), WriteMapFile("valid"));
     DmsGocartScheme scheme;
     EXPECT_NO_THROW(scheme.Initialize(cfg.root(), nullptr));
 }
 
-TEST(DmsGocartSchemeTest, SharedGocartSpeciationFilesInitialize) {
+TEST_F(DmsGocartSchemeTest, SharedGocartSpeciationFilesInitialize) {
     const std::string src_dir = CECE_SOURCE_DIR;
     conf::Config cfg = MakeConfig(src_dir + "/data/speciation/spc_gocart.yaml", src_dir + "/data/speciation/map_gocart.yaml");
     DmsGocartScheme scheme;
     EXPECT_NO_THROW(scheme.Initialize(cfg.root(), nullptr));
 }
 
-TEST(DmsGocartSchemeTest, MissingMechanismFileFails) {
+TEST_F(DmsGocartSchemeTest, MissingMechanismFileFails) {
     conf::Config cfg = MakeConfig("/nonexistent/path/spc.yaml", WriteMapFile("valid"));
     DmsGocartScheme scheme;
     EXPECT_THROW(scheme.Initialize(cfg.root(), nullptr), std::runtime_error);
 }
 
-TEST(DmsGocartSchemeTest, SpeciesMissingFromMechanismFails) {
+TEST_F(DmsGocartSchemeTest, SpeciesMissingFromMechanismFails) {
     conf::Config cfg = MakeConfig(WriteMechanismFile("valid"), WriteMapFile("missing", "    MSA:\n      MSA: 1.0\n"));
     DmsGocartScheme scheme;
     EXPECT_THROW(scheme.Initialize(cfg.root(), nullptr), std::invalid_argument);
 }
 
-TEST(DmsGocartSchemeTest, DatasetWithMultipleSpeciesFails) {
+TEST_F(DmsGocartSchemeTest, DatasetWithMultipleSpeciesFails) {
     conf::Config cfg = MakeConfig(WriteMechanismFile("valid"), WriteMapFile("multi", "    DMS:\n      DMS: 1.0\n    ISOP:\n      ISOP: 1.0\n"));
     DmsGocartScheme scheme;
     EXPECT_THROW(scheme.Initialize(cfg.root(), nullptr), std::invalid_argument);
 }
 
-TEST(DmsGocartSchemeTest, MissingImportFieldsLeaveOutputUnchanged) {
+TEST_F(DmsGocartSchemeTest, MissingImportFieldsLeaveOutputUnchanged) {
     CeceImportState import_state;
     CeceExportState export_state;
     export_state.fields["dms_emis"] = MakeField("dms_emis", 1, 1, -1.0);
@@ -115,7 +135,7 @@ TEST(DmsGocartSchemeTest, MissingImportFieldsLeaveOutputUnchanged) {
     EXPECT_DOUBLE_EQ(out.view_host()(0, 0, 0), -1.0);
 }
 
-TEST(DmsGocartSchemeTest, ProducesPositiveEmissionsOverOcean) {
+TEST_F(DmsGocartSchemeTest, ProducesPositiveEmissionsOverOcean) {
     CeceImportState import_state;
     CeceExportState export_state;
     AddOceanImports(import_state, 1, 1);
@@ -131,7 +151,7 @@ TEST(DmsGocartSchemeTest, ProducesPositiveEmissionsOverOcean) {
     EXPECT_GT(out.view_host()(0, 0, 0), 0.0);
 }
 
-TEST(DmsGocartSchemeTest, MismatchedImportExtentsThrowsInvalidArgument) {
+TEST_F(DmsGocartSchemeTest, MismatchedImportExtentsThrowsInvalidArgument) {
     CeceImportState import_state;
     CeceExportState export_state;
     AddOceanImports(import_state, 1, 1);

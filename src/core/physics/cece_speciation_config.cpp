@@ -87,16 +87,19 @@ void SpeciationConfigLoader::ParseMapping(const conf::Value& node, SpeciationCon
                 std::transform(normalized.begin(), normalized.end(), normalized.begin(),
                                [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
                 if (!StringToEmissionClass(normalized, emission_class)) {
-                    // GEOS-12 addition: allow an identity source whose class names a
-                    // species defined in the mechanism rather than an emission class:
-                    // any aerosol size bin, or a gas species mapped onto itself (e.g.
-                    // DMS: {DMS: 1.0} for schemes that emit the species directly).
+                    // GEOS-12 addition: allow an identity source whose class names the
+                    // mechanism species itself rather than an emission class (e.g. an
+                    // aerosol bin seas1: {seas1: 1.0}, or DMS: {DMS: 1.0} for schemes that
+                    // emit the species directly). The COUNT sentinel does not keep the
+                    // class name, so only a species mapped onto itself is accepted.
                     bool is_identity_source = false;
-                    for (const auto& sp : config.species)
-                        if (sp.name == class_name && (sp.is_aerosol || class_name == mechanism_species)) {
-                            is_identity_source = true;
-                            break;
-                        }
+                    if (class_name == mechanism_species) {
+                        for (const auto& sp : config.species)
+                            if (sp.name == class_name) {
+                                is_identity_source = true;
+                                break;
+                            }
+                    }
                     if (!is_identity_source)
                         throw std::invalid_argument("Invalid emission class '" + class_name + "' for mechanism species '" + mechanism_species + "'");
                     emission_class = EmissionClass::COUNT;  // identity sentinel (no emission class)

@@ -19,8 +19,6 @@
  * Registered as "dms_gocart" (always compiled; no Fortran dependency).
  */
 
-#include <string>
-
 #include "cece/physics_scheme.hpp"
 
 namespace cece {
@@ -38,7 +36,6 @@ class DmsGocartScheme : public BasePhysicsScheme {
     void Run(CeceImportState& import_state, CeceExportState& export_state) override;
 
    private:
-    std::string species_name_;       ///< emitted mechanism species selected by the map dataset (GOCART nDMS)
     double molecular_weight_ = 0.0;  ///< species molecular weight [g/mol] (GOCART fMassDMS)
     double scale_factor_ = 1.0;      ///< emission scale from the map's identity mapping
 };

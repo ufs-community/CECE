@@ -43,9 +43,10 @@ physics_schemes:
 
 cece_data:
   # Offline MERRA-2 met driver and the Lana et al. (2011) seawater DMS
-  # climatology used by GOCART2G (ExtData/chemistry/Lana/v2011). These NetCDF
-  # files are large and not shipped with the repo; place them under data/
-  # (or symlink) before running.
+  # climatology used by GOCART2G (distributed in GOCART's ExtData as
+  # ExtData/chemistry/Lana/v2011). These NetCDF files are large and not shipped
+  # with the repo; place or symlink them at the paths below (data/MERRA2/ and
+  # data/Lana/) before running.
   streams:
     - name: OFFLINE_MET
       file: data/MERRA2/MERRA2.20211220.A1.05x0625.nc4
@@ -73,7 +74,7 @@ cece_data:
       variables:
         - { file: LWI, model: LWI }
     - name: DMSO_CLIM
-      file: ExtData/MERRA2/sfc/DMSclim_sfcconcentration.x360_y181_t12.Lana2011.nc4
+      file: data/Lana/DMSclim_sfcconcentration.x360_y181_t12.Lana2011.nc4
       yearFirst: 2011 # set to the year of the climatology's time axis
       yearLast: 2011
       yearAlign: 2021

@@ -66,7 +66,10 @@ Resolved through `input_mapping`. Only level 0 (the surface layer) is read.
 For each cell, the flux is zero unless `lwi == 0` (ocean). For ocean cells:
 
 1. `sst = min(tmpu − 273.15, 28)`; cells with `sst < −20` emit nothing.
-2. `Sc = 2764.0 − 147.12·sst + 3.726·sst² − 0.038·sst³`.
+2. `Sc = 2764.0 − 147.12·sst + 3.726·sst² − 0.038·sst³`. The constant 2764.0
+   is kept verbatim from GOCART2G for parity; Saltzman et al. (1993) report
+   2674.0, which the separate [`dms`](dms.md) scheme uses. With 2764.0 the
+   Schmidt number is about 10% higher at 20 °C, giving a flux about 5% lower.
 3. `w10m = sqrt(u10m² + v10m²)` and transfer velocity `kw` [cm/hr]:
    - `w10m ≤ 3.6`: `0.17·w10m·(600/Sc)^0.667`
    - `w10m ≤ 13`: `(2.85·w10m − 9.65)·(600/Sc)^0.5`
