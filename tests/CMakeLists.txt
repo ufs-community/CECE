@@ -826,6 +826,10 @@ if(Python3_Interpreter_FOUND)
     matplotlib
     netCDF4
     numpy
+    earthaccess
+    xarray
+    h5netcdf
+    h5py
   )
 
   # Prefetch the venv + packages at configure time: configure typically runs
@@ -942,6 +946,16 @@ if(Python3_Interpreter_FOUND)
     test_validate_cece_config_python
     test_validate_cece_config.py
     "${PROJECT_SOURCE_DIR}/scripts"
+  )
+  cece_add_pytest(
+    test_earthaccess_lightning_python
+    test_earthaccess_lightning.py
+    "${PROJECT_SOURCE_DIR}/scripts"
+  )
+  cece_add_pytest(
+    test_lightning_diagnostics_example_python
+    test_lightning_diagnostics_example.py
+    "${PROJECT_SOURCE_DIR}/tools"
   )
   cece_add_pytest(
     test_verify_submodules_python

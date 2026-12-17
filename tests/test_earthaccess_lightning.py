@@ -12,6 +12,7 @@ import xarray as xr
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location(
     "cece_earthaccess_standalone_ingest",
     ROOT / "scripts" / "cece_earthaccess_standalone_ingest.py",
@@ -74,6 +75,49 @@ def test_swath_interpolation_keeps_paired_geolocation():
     np.testing.assert_array_equal(values, [[200.0, 300.0], [100.0, 100.0]])
 
 
+def test_swath_interpolation_excludes_nan_values():
+    data = xr.DataArray(
+        [100.0, np.nan, 300.0],
+        dims=("sample",),
+        coords={
+            "LAT": ("sample", [10.0, 0.0, 0.0]),
+            "LON": ("sample", [1.0, 2.0, 3.0]),
+        },
+        name="cloud_top_height",
+    )
+
+    values = INGEST._interp_to_target(
+        data, target_lons=np.array([2.0]), target_lats=np.array([0.0])
+    )
+
+    assert np.isfinite(values).all()
+    assert values.item() == 300.0
+
+
+def test_swath_interpolation_handles_large_synthetic_swath():
+    rng = np.random.default_rng(42)
+    lons = rng.uniform(-180.0, 180.0, 5000)
+    lats = rng.uniform(-90.0, 90.0, 5000)
+    data = xr.DataArray(
+        np.arange(5000.0),
+        dims=("sample",),
+        coords={
+            "LAT": ("sample", lats),
+            "LON": ("sample", lons),
+        },
+        name="cloud_top_height",
+    )
+
+    values = INGEST._interp_to_target(
+        data,
+        target_lons=np.linspace(-179.0, 179.0, 100),
+        target_lats=np.linspace(-89.0, 89.0, 50),
+    )
+
+    assert values.shape == (50, 100)
+    assert np.isfinite(values).all()
+
+
 def test_read_stream_ingests_swath_cloud_top_height(monkeypatch, tmp_path):
     dataset = xr.Dataset({
         "LAT": ("sample", [10.0, 0.0, 0.0]),
@@ -128,13 +172,13 @@ def test_read_stream_derives_merra_cloud_height_and_cell_area(monkeypatch, tmp_p
         {
             "name": "merra2_cloud_top",
             "derived_variables": {
-                "cloud_top_height": {
+                "CLOUD_TOP_HEIGHT": {
                     "method": "hypsometric_cloud_top_height",
                     "cloud_top_pressure": "CLDPRS",
                     "cloud_top_temperature": "CLDTMP",
                     "surface_pressure": "PS",
                 },
-                "cell_area": "grid_cell_area",
+                "CELL_AREA": "grid_cell_area",
             },
         },
         None,
@@ -146,8 +190,8 @@ def test_read_stream_derives_merra_cloud_height_and_cell_area(monkeypatch, tmp_p
     )
 
     expected_height = 287.05 * 280.0 / 9.80665 * np.log(2.0)
-    heights = np.fromfile(tmp_path / "cloud_top_height.f64").reshape(2, 4)
-    areas = np.fromfile(tmp_path / "cell_area.f64").reshape(2, 4)
+    heights = np.fromfile(tmp_path / "CLOUD_TOP_HEIGHT.f64").reshape(2, 4)
+    areas = np.fromfile(tmp_path / "CELL_AREA.f64").reshape(2, 4)
     np.testing.assert_allclose(heights, expected_height)
     assert (areas > 0.0).all()
     assert len(manifest) == 2
@@ -163,14 +207,32 @@ def test_lightning_earthaccess_configs_have_required_inputs():
 
     satellite_streams = satellite["cece_data"]["streams"]
     assert satellite_streams[0]["short_name"] == "CALIOP_CLOUDSAT_MODIS_25KM"
-    assert "cloud_top_height" in satellite_streams[0]["variables"]
+    assert (
+        satellite_streams[0]["variables"]["cloud_top_height"]["model"]
+        == "CLOUD_TOP_HEIGHT"
+    )
+    satellite_input_mapping = satellite["physics_schemes"][0]["options"]["input_mapping"]
+    satellite_stream_fields = set()
+    for key, specification in satellite_streams[0]["variables"].items():
+        satellite_stream_fields.add(
+            specification["model"] if isinstance(specification, dict) else key
+        )
+    satellite_stream_fields.update(satellite_streams[1]["variables"][key]["model"] for key in satellite_streams[1]["variables"])
+    satellite_stream_fields.update(satellite_streams[1]["derived_variables"])
+    assert set(satellite_input_mapping.values()) <= satellite_stream_fields
     assert satellite_streams[1]["variables"]["FRLAND"]["model"] == "LAND_MASK"
-    assert satellite_streams[1]["derived_variables"]["cell_area"] == "grid_cell_area"
+    assert satellite_streams[1]["derived_variables"]["CELL_AREA"] == "grid_cell_area"
 
     merra_streams = merra["cece_data"]["streams"]
     assert {"CLDPRS", "CLDTMP", "PS"} <= set(merra_streams[0]["variables"])
     assert (
-        merra_streams[0]["derived_variables"]["cloud_top_height"]["method"]
+        merra_streams[0]["derived_variables"]["CLOUD_TOP_HEIGHT"]["method"]
         == "hypsometric_cloud_top_height"
     )
-    assert merra_streams[1]["derived_variables"]["cell_area"] == "grid_cell_area"
+    assert merra_streams[1]["derived_variables"]["CELL_AREA"] == "grid_cell_area"
+    merra_input_mapping = merra["physics_schemes"][0]["options"]["input_mapping"]
+    merra_stream_fields = set(merra_streams[0]["variables"])
+    merra_stream_fields.update(merra_streams[0]["derived_variables"])
+    merra_stream_fields.add(merra_streams[1]["variables"]["FRLAND"]["model"])
+    merra_stream_fields.update(merra_streams[1]["derived_variables"])
+    assert set(merra_input_mapping.values()) <= merra_stream_fields

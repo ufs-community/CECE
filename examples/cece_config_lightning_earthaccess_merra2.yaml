@@ -66,7 +66,7 @@ cece_data:
         CLDTMP: cloud_top_temperature
         PS: surface_pressure
       derived_variables:
-        cloud_top_height:
+        CLOUD_TOP_HEIGHT:
           method: hypsometric_cloud_top_height
           cloud_top_pressure: CLDPRS
           cloud_top_temperature: CLDTMP
@@ -85,7 +85,7 @@ cece_data:
           model: LAND_MASK
           fill_value: 0.0
       derived_variables:
-        cell_area: grid_cell_area
+        CELL_AREA: grid_cell_area
 
 output:
   enabled: true

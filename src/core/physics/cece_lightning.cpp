@@ -38,6 +38,8 @@
 
 namespace cece {
 
+constexpr double LIGHTNING_AVOGADRO = 6.022e23;
+
 /// @brief Self-registration for the lightning NOx emission scheme.
 static PhysicsRegistration<LightningScheme> register_scheme("lightning");
 
@@ -63,8 +65,7 @@ static PhysicsRegistration<LightningScheme> register_scheme("lightning");
 KOKKOS_INLINE_FUNCTION
 double get_lightning_yield(double rate, double mw_no, bool is_land, double yield_land, double yield_ocean) {
     const double yield_molec = is_land ? yield_land : yield_ocean;
-    const double AVOGADRO = 6.022e23;
-    return (rate * yield_molec) * (mw_no / 1000.0) / AVOGADRO;
+    return (rate * yield_molec) * (mw_no / 1000.0) / LIGHTNING_AVOGADRO;
 }
 
 void LightningScheme::Initialize(const conf::Value& config, CeceDiagnosticManager* diag_manager) {
@@ -162,7 +163,7 @@ void LightningScheme::Run(CeceImportState& import_state, CeceExportState& export
 
             double total_yield = get_lightning_yield(flash_rate, MW_NO, is_land, y_land, y_ocean);
             double level_yield = total_yield / static_cast<double>(nz);
-            const double efficiency = flash_rate > 0.0 ? (total_yield / flash_rate) / (MW_NO / 1000.0) : missing;
+            const double efficiency = flash_rate > 0.0 ? (is_land ? y_land : y_ocean) / LIGHTNING_AVOGADRO : missing;
             if (flash_rate_output.data() != nullptr) {
                 for (std::size_t level = 0; level < flash_rate_output.extent(2); ++level) {
                     flash_rate_output(i, j, level) = level == 0 ? flash_rate : 0.0;

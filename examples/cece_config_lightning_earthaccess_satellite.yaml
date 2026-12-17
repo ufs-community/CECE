@@ -77,7 +77,7 @@ cece_data:
           model: LAND_MASK
           fill_value: 0.0
       derived_variables:
-        cell_area: grid_cell_area
+        CELL_AREA: grid_cell_area
 
 output:
   enabled: true
