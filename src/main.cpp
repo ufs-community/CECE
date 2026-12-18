@@ -130,7 +130,6 @@ int main(int argc, char* argv[]) {
         c_grid.gridspec_file = grid_spec.gridspec_file.empty() ? nullptr : grid_spec.gridspec_file.c_str();
         c_grid.gridspec_file_len = static_cast<int>(grid_spec.gridspec_file.string().size());
 
-        cece::CeceInternalData* cece_data = nullptr;
         CeceSimulation* sim = nullptr;
         cece_sim_create(cece_data, config_file.c_str(), static_cast<int>(config_file.string().length()), &c_grid, MPI_Comm_c2f(MPI_COMM_WORLD), &sim,
                         &rc);
