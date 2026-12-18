@@ -8,8 +8,9 @@ CECE provides two C++ MEGAN biogenic emission schemes:
   two emission methods:
   - `"megan21"` (default) — configurable MEGAN2.1 isoprene calculation. The
     existing `"native"` spelling remains an equivalent compatibility alias.
-  - `"hemco_3_12_1"` — source-pinned HEMCO 3.12.1 stateless isoprene calculation
-    using supplied effective inputs and fixed source parameters.
+  - `"hemco_3_12_1"` — source-pinned HEMCO 3.12.1 isoprene calculation with
+    cold-started, evolving per-cell temperature, PAR, and LAI histories by
+    default. Set `history_mode: fixed` to use the configured scalar histories.
 - **`megan3`** — CECE's multi-class biogenic emission and chemical-speciation scheme. Its C++ runtime uses bulk activity factors; the available multilayer canopy helpers are not yet wired into that emission calculation. This is not a claim of complete or independently validated upstream MEGAN3 science.
 
 Both schemes execute CECE code; `hemco_3_12_1` does not launch HEMCO, and
@@ -36,7 +37,7 @@ The original scheme computes isoprene emissions using activity factors for LAI, 
 |---|---|
 | `"megan21"` (default) | Configurable MEGAN2.1 isoprene |
 | `"native"` | Compatibility alias for `"megan21"`; unchanged calculation |
-| `"hemco_3_12_1"` | Source-pinned HEMCO 3.12.1 stateless isoprene arithmetic with explicit cold-start histories and CO₂ switch |
+| `"hemco_3_12_1"` | Source-pinned HEMCO 3.12.1 isoprene calculation; evolving histories by default, optional fixed scalar histories |
 
 ### Configuration (MEGAN2.1 mode)
 
@@ -61,26 +62,33 @@ physics_schemes:
     language: cpp
     options:
       megan_method: hemco_3_12_1
-      aef: 1.0e-9
+      aef: 1.0e-9                 # or: hemco_aef_source: gridded, with an aef_isoprene import field
+      hemco_normalize_lai: false  # default true; needs the pft_* import fields
       hemco_co2_inhibition: true
       hemco_co2_ppm: 390.0
       hemco_par_direct_history_wm2: 30.0
       hemco_par_diffuse_history_wm2: 48.0
       hemco_temperature_history_k: 288.15
-      hemco_day_of_year: 171
+      history_mode: evolving   # default; the CECE clock supplies dt and day of year
 ```
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `megan_method` | string | `"megan21"` | `"megan21"`, its `"native"` alias, or `"hemco_3_12_1"` |
-| `aef` | double | required | Scalar effective AEF [kg m⁻² s⁻¹] |
-| `species_name` | string | `"isoprene"` | This source-conformance path accepts only `"isoprene"` or HEMCO name `"ISOP"` |
+| `hemco_species` | list | `[ISOP]` | HEMCO output species to compute: `ISOP`, `MTPA` (APIN + BPIN + SABI + CARE), `MTPO` (MYRC + OCIM + OMON) and `LIMO`. Compounds are lumped in HEMCO's summation order; each launch of the scheme computes all requested species from one history state |
+| `aef` | double | required with `ISOP` unless `hemco_aef_source: gridded` | Scalar effective isoprene AEF [kg m⁻² s⁻¹] (`aef_isop` alias); ignored, with a warning, when `ISOP` is not requested |
+| `hemco_aef_source` | string | `scalar` if `aef` is set, else required with `ISOP` | `scalar` uses `aef`; `gridded` reads the `aef_isoprene` import field [kg m⁻² s⁻¹] (HEMCO `MEGAN_AEF_ISOP`) and rejects a scalar `aef` |
+| `hemco_isoprene_scaling` | double | `1.0` | HEMCO `Isoprene scaling`, a nonnegative multiplier on the isoprene flux (applies to scalar and gridded AEF) |
+| `hemco_normalize_lai` | bool | `true` | HEMCO `Normalize LAI`: divide current and previous LAI by the sum of the 15 vegetated PFT fractions and cap at 6 m² m⁻². Requires the `pft_*` import fields; set `false` when supplying already-normalized LAI |
+| `species_name` | string | `"isoprene"` | Name of the isoprene output; accepts only `"isoprene"` or HEMCO name `"ISOP"` |
 | `hemco_co2_inhibition` | bool | required | Explicitly enable or disable the HEMCO CO₂ inhibition option |
 | `hemco_co2_ppm` | double | required if enabled | CO₂ concentration [ppm] in the finite range 150-1250 (`hemco_3_12_1` only) |
-| `hemco_par_direct_history_wm2` | double | `30.0` | No-restart direct PAR history [W m⁻²] |
-| `hemco_par_diffuse_history_wm2` | double | `48.0` | No-restart diffuse PAR history [W m⁻²] |
-| `hemco_temperature_history_k` | double | `REAL(sp)(288.15)` | No-restart `T_DAVG` [K] |
-| `hemco_day_of_year` | integer | required | Controlled-case day of year (1-366) |
+| `history_mode` | string | `"evolving"` | `"evolving"` initializes HEMCO-like per-cell histories and updates after emissions; `"fixed"` uses configured values |
+| `hemco_par_direct_history_wm2` | double | `30.0` | Initial direct PAR history [W m⁻²] in evolving mode, fixed direct history otherwise |
+| `hemco_par_diffuse_history_wm2` | double | `48.0` | Initial diffuse PAR history [W m⁻²] in evolving mode, fixed diffuse history otherwise |
+| `hemco_temperature_history_k` | double | `288.15` | Initial/fixed historical temperature [K] |
+| `hemco_solar_angle_mode` | string | `clock` | `clock` computes HEMCO's `SOLAR_ANGLE` PAR-response sine from the clock's UTC day of year, local hour and grid latitude; `solar_cosine` then only gates day/night (`> 0`). `supplied` uses `solar_cosine` directly as the sine. |
+| `hemco_day_of_year` | integer | required in fixed mode | Fixed-history day of year. Ignored (with a warning) in evolving mode, where the CECE clock supplies it |
 
 `co2_concentration` remains a compatibility alias for `hemco_co2_ppm`, and
 `aef_isop` is accepted when `aef` is absent. Source mode requires a finite,
@@ -94,20 +102,64 @@ histories and `hemco_temperature_history_k` instead.
 | --- | --- | --- |
 | `temperature` | K | Surface air temperature |
 | `leaf_area_index` | m²/m² | Effective current LAI |
-| `leaf_area_index_prev` | m²/m² | Required exact effective previous-day `PMISOLAI` in `hemco_3_12_1` mode, after HEMCO storage and optional PFT normalization; CECE does not round it again |
+| `leaf_area_index_prev` | m²/m² | Required exact effective previous-day `PMISOLAI` only in fixed-history mode; evolving mode initializes it from current LAI |
 | `par_direct` | W/m² | Direct PAR |
 | `par_diffuse` | W/m² | Diffuse PAR |
-| `solar_cosine` | — | Finite effective sine of solar elevation (cosine of zenith) in [-1, 1]; nonpositive values represent night |
+| `solar_cosine` | — | Finite value in [-1, 1]. With `hemco_solar_angle_mode: clock` it is HEMCO's `SUNCOS` day/night gate (nonpositive is night); with `supplied` it is the effective sine of solar elevation |
 | `soil_moisture_root` | fraction | Root-zone soil moisture (optional) |
+| `aef_isoprene` | kg m⁻² s⁻¹ | Gridded isoprene AEF; required with `ISOP` and `hemco_aef_source: gridded` (finite, nonnegative) |
+| `aef_bpin`, `aef_care`, `aef_limo`, `aef_ocim`, `aef_sabi` | kg m⁻² s⁻¹ | Gridded AEFs that HEMCO reads from files (`MEGAN_AEF_*`); each is required when a requested species includes that compound (BPIN, CARE, SABI in `MTPA`; OCIM in `MTPO`; LIMO in `LIMO`) |
+| `pft_ndlf_evgn_tmpt_tree`, `pft_ndlf_evgn_borl_tree`, `pft_ndlf_decd_borl_tree`, `pft_bdlf_evgn_trop_tree`, `pft_bdlf_evgn_tmpt_tree`, `pft_bdlf_decd_trop_tree`, `pft_bdlf_decd_tmpt_tree`, `pft_bdlf_decd_borl_tree`, `pft_bdlf_evgn_shrb`, `pft_bdlf_decd_tmpt_shrb`, `pft_bdlf_decd_borl_shrb`, `pft_c3_arct_grss`, `pft_c3_narc_grss`, `pft_c4_grss`, `pft_crop` | fraction | CLM4 vegetated PFT fractions (HEMCO `CLM4_PFT_*`, excluding bare ground); all 15 are required when `hemco_normalize_lai: true` or when a requested species includes a PFT-derived compound (`MTPA` through APIN, `MTPO` through MYRC and OMON) |
 
-All required source-conformance fields, including previous-day LAI, and the
-output must have the same horizontal extents and one level;
-the scheme fails before launching its kernel if those shapes differ.
+HEMCO's `CALC_AEF` derives the AEFs of APIN, MYRC and OMON in-kernel from the PFT
+fractions weighted by the Guenther et al. (2012) Table 2 emission factors
+(µg m⁻² h⁻¹ converted to kg m⁻² s⁻¹); CECE does the same. The per-compound
+β, LDF, Ct1, Ceo and leaf-age weights are HEMCO's `GET_MEGAN_PARAMS` values,
+pinned in the `hemco_megan::v3_12_1` namespace independently of the `megan3`
+class tables (which differ for several non-terpene compounds). CO₂ inhibition
+applies to isoprene only, as in HEMCO, and `hemco_isoprene_scaling` likewise.
 
-For `hemco_3_12_1`, the scalar AEF must already include any upstream PFT/AEF
-processing and isoprene scaling. Supply both LAI fields after any desired PFT
-normalization. AEF and the three configured histories are spatially uniform;
-this mode does not generate gridded emission factors or evolve history state.
+Field names can be remapped with the scheme's `input_mapping`. As in HEMCO, a
+cell is zeroed when the unnormalized `LAI * AEF` is not positive, and a cell
+whose PFT sum is zero keeps its raw LAI. The 12-hour LAI history stores raw
+LAI; normalization is applied to the current and history values each step.
+
+In `clock` mode the scheme needs the clock's day of year and the grid latitude
+and longitude (supplied by the driver). Local hour uses the `local_time`
+service offsets when it is enabled, and otherwise HEMCO's default 15-degree
+longitude bins (a floor, as in `HcoClock_GetLocal`: -97.4° is UTC-7 and 7.6° is
+UTC+0). The `local_time` offsets keep their quarter-hour minutes, whereas
+HEMCO's optional `TIMEZONES` file is floored to whole hours, so the two can
+differ by up to an hour in zones with fractional offsets. The scheme throws if
+the coordinates or day of year are missing.
+
+All required source-conformance fields and the output must have the same
+horizontal extents and one level. `leaf_area_index_prev` is required only in
+`history_mode: fixed`; evolving mode initializes previous-day LAI from current
+LAI and advances it as a 12-hour running average.
+The scheme fails before launching its kernel if those shapes differ.
+
+For `hemco_3_12_1`, a scalar AEF must already include any upstream PFT/AEF
+processing; a gridded AEF is used as given and is then multiplied by
+`hemco_isoprene_scaling`. With `hemco_normalize_lai: false`, supply both LAI
+fields already normalized. With a scalar AEF, the configured cold-start/fixed histories are spatially
+uniform. The default evolving mode stores per-cell state in double precision and updates
+the 5-day temperature/direct-PAR/diffuse-PAR means and 12-hour temperature/LAI
+means after each emission calculation. The 12-hour temperature mean mirrors
+HEMCO's `T_PREVDAY`, which HEMCO 3.12.1 passes to its light-dependent
+temperature function but documents as unused; no emission term reads it here
+either. A cold start uses 288.15 K, 30 W/m² direct PAR, 48 W/m² diffuse PAR, and
+current LAI; restart I/O is not yet implemented. PAR remains configured in W/m²
+and is converted internally to µmol/m²/s using the HEMCO factor 4.766.
+
+Evolving mode requires the scheduler clock: the running-mean weight is
+`dt / tau`, where `dt` is the scheme's refresh interval (`refresh_interval_seconds`,
+or the base `timestep_seconds`), matching HEMCO's emission time step, and the day
+of year comes from the clock. Calling the scheme without that context fails with
+an error; use `history_mode: fixed` for context-free calls. If `dt` exceeds the
+tau of a running mean (for example a scheme interval above 12 hours for the LAI
+history) the weight is clamped to 1, so that history equals the current sample,
+and a warning is logged once.
 
 ### Effective-history settings for the configurable C++ schemes
 
@@ -122,18 +174,50 @@ The following scalar options apply to `megan_method: megan21` (including its
 | `day_of_year` | 180 | Integer in 1-366 |
 | `leaf_age_uses_temperature_history` | false | Use history temperature for leaf age instead of current temperature |
 
-These settings are supplied, not time-evolving histories, and are not
-automatically inferred from the driver clock. The PAR default of 84 W/m²
-corresponds approximately to the 400 µmol m⁻² s⁻¹ reference used by the PAR
-activity calculation. The HEMCO method uses its separate `hemco_*` settings.
+For `megan21`, these settings remain supplied scalar histories and are not
+inferred from the driver clock. The PAR default of 84 W/m² corresponds
+approximately to the 400 µmol m⁻² s⁻¹ reference used by the PAR activity
+calculation. For `megan3`
+they are the `history_mode: fixed` settings. In the default evolving mode,
+`temperature_history_k` and `par_history_wm2` only seed the cold start (the PAR
+value seeds the diffuse history, direct starts at zero; without them the HEMCO
+values 288.15 K, 30 and 48 W/m² are used), while `day_of_year`,
+`days_between_lai`, and `leaf_age_uses_temperature_history` are ignored with a
+warning: the clock supplies the day, leaf age uses a one-day interval and the
+history temperature. `megan3` evolving mode requires the scheduler clock like
+the HEMCO method above. The HEMCO method uses its separate `hemco_*` settings.
 Changing the method name from `native` to `megan21` does not alter defaults or
 calculations.
+
+### How `megan21` differs from the HEMCO method
+
+`megan_method: megan21` is a configurable MEGAN2.1-style isoprene kernel, not a port of
+HEMCO's extension. These differences are known and intentionally left unchanged here, so
+`megan21` results should not be expected to match HEMCO or `hemco_3_12_1`:
+
+| Topic | `megan21` | `hemco_3_12_1` (HEMCO 3.12.1) |
+| --- | --- | --- |
+| Histories | Fixed scalars (`temperature_history_k` 297 K, total `par_history_wm2` 84 W m⁻²) | Per-cell 5-day temperature and direct/diffuse PAR and 12-hour LAI running means, cold-started at 288.15 K, 30 and 48 W m⁻², and current LAI |
+| Leaf age | `days_between_lai` 30, previous LAI optional (defaults to current LAI), current temperature unless `leaf_age_uses_temperature_history` | One day between LAIs, 12-hour LAI history, 5-day temperature history |
+| Day of year | Fixed `day_of_year` (default 180) | Clock day of year (evolving) |
+| Solar geometry | `solar_cosine` import is used directly as the sine of solar elevation | `solar_cosine` gates day/night and the PAR sine is computed from day, local hour and latitude |
+| Low-sun screen | None | PAR factor is zero where elevation < 1° and the factor exceeds 0.1 |
+| Normalization constant | `1 / 1.0101081` (rounded, about 6×10⁻⁵ relative above HEMCO's) | Full `CALC_NORM_FAC` expression, 0.9899364002107353 |
+| CO₂ inhibition | Applied to whichever species is configured, from `co2_concentration` (default 400 ppm) | Optional, explicit, and isoprene only |
+| AEF and LAI | Scalar `aef` (default 1×10⁻⁹) and LAI used as given | Scalar or gridded AEF, PFT-based LAI normalization, isoprene scaling |
+| Species | One species per instance, parameters entered by hand | `hemco_species` lumps (ISOP, MTPA, MTPO, LIMO) with HEMCO's parameter table |
+| Export | Adds (`+=`) to the export field on every call, so the field must be cleared between calls; skips cells with LAI ≤ 0 | Overwrites (`=`) the field every call, writing zero where LAI × AEF ≤ 0 |
+
+The shared `megan21` and `megan3` fixed-history default for `par_history_wm2` is 84 W m⁻²
+(about 400 µmol m⁻² s⁻¹ after conversion; the config unit stays W m⁻²). HEMCO's own
+cold start (30 + 48 W m⁻² = 78) applies only to `hemco_3_12_1`.
 
 ### Export Fields
 
 | Field Name | Units | Description |
 | --- | --- | --- |
-| `isoprene_emissions` | kg/m²/s | Isoprene emission flux |
+| `isoprene_emissions` | kg/m²/s | Isoprene emission flux (`megan_method: hemco_3_12_1` with `ISOP` in `hemco_species`; name from `export_field_name`) |
+| `MEGAN_MTPA`, `MEGAN_MTPO`, `MEGAN_LIMO` | kg/m²/s | Lumped terpene mass fluxes, written when requested in `hemco_species` (the `MEGAN_<species>` naming matches `megan3`; remap with `output_mapping`) |
 
 ---
 
@@ -299,7 +383,7 @@ which reads a gridded `AEF_<CLASS>` field for every active class from a
 The NO emission class reads `soil_nox_emissions` from the export state
 (produced by BDSNP or another soil NO scheme). If the field is missing, a
 warning is logged and NO is set to zero. Canonical `soil_no_method: bdsnp`
-requires the complete stateless effective-input contract documented in
+requires the complete effective-input contract documented in
 [BDSNP Soil NO Emissions](soil_nox.md), including both 24-layer fields. The
 compact example below selects `yl95` so it does not imply those effective
 inputs are generated by MEGAN3.
@@ -574,20 +658,29 @@ the emission calculation rather than merely matching NetCDF variable names:
    including PFT normalization and isoprene scaling where enabled. For a
    no-restart case with LAI normalization disabled, initial previous-day LAI
    equals current LAI; an arbitrary input `LAI_PREV` is not interchangeable.
-3. Match the actual history state used for emissions. CECE projects the three
-   configured HEMCO histories through single precision, but must not round
-   effective previous LAI again after upstream preprocessing. Cold-start values
-   are `REAL(sp)(288.15 K)`, direct PAR `30 W/m²`, and diffuse PAR `48 W/m²`.
-   A restart written after emissions is not automatically the state used for
-   the preceding calculation. Choose the correct date/DOY and CO₂ settings;
+3. Match the actual history state used for emissions. CECE stores evolving
+   histories in double precision; HEMCO stores them in `REAL(sp)`. For smooth
+   quantities the difference is negligible (a test run of the 5-day temperature
+   mean over 60 hourly steps differed by about 2e-4 K), but MEGAN's leaf-age
+   function branches on exact equality of current and previous LAI. With a
+   constant LAI that is not exactly representable in single precision, a double
+   history stays exactly equal (leaf-age factor 0.95) while a single-precision
+   history never does (factor of about 1.0), a roughly 5% emission difference in
+   such cells. Check for this when comparing against an executed HEMCO run.
+   At cold start, previous LAI is current LAI. Temperature history is 288.15 K,
+   direct PAR is 30 W/m², and diffuse PAR is 48 W/m². A restart written after
+   emissions is not automatically the state used for the preceding calculation.
+   Choose the correct date/DOY and CO₂ settings;
    for example, 20 June 2021 is DOY 171, and 390 ppm is a case choice.
 4. Match both solar calculations: HEMCO's `ExtState%SUNCOS` gates day/night,
    while MEGAN `SOLAR_ANGLE` supplies the PAR-response sine using local time
    from `HcoClock_GetLocal`. Without a TIMEZONES file, that clock uses
-   15-degree longitude bins. Supply the PAR sine as CECE's `solar_cosine`
-   where the outer gate is positive and a nonpositive value elsewhere.
-   Preserve both upstream fields and local-time settings for each reference
-   case; `HCO_SUNCOS` alone is not the PAR-response sine.
+   15-degree longitude bins. CECE's default `hemco_solar_angle_mode: clock`
+   reproduces this: supply HEMCO's `SUNCOS` as `solar_cosine` and CECE derives
+   the PAR sine itself. For reference comparisons that start from an
+   externally computed PAR sine, use `supplied`. Preserve both upstream fields
+   and local-time settings for each reference case; `HCO_SUNCOS` alone is not
+   the PAR-response sine.
 5. Compare ordered coordinates, masks, mass units, and single-/multi-rank
    output before interpreting flux differences. HEMCO mean diagnostics use
    `REAL(sp)` storage and accumulation. For a single 3600-second interval,
@@ -596,11 +689,12 @@ the emission calculation rather than merely matching NetCDF variable names:
    bitwise identical to single-precision diagnostics.
 
 Source-conformance tests do not launch HEMCO. An independently executed,
-controlled stateless reference comparison is a separate validation level;
-neither establishes real-meteorology, evolving-history/restart, or complete
-upstream MEGAN3 parity. Future work includes gridded PFT/AEF generation,
-time-evolving histories, clock-driven solar calculations, multilayer canopy
-integration, and multi-timestep/coupled validation. Validation reports, plots,
+controlled reference comparison is a separate validation level; neither
+establishes real-meteorology, restart parity, or complete upstream MEGAN3
+parity. Future work includes the remaining HEMCO compounds (sesquiterpenes, oxygenated and
+stress VOCs, acetone with its methyl-butenol term, bidirectional soil-moisture response, SOA tracers), a
+timezone-grid local time for the standard solar angle, multilayer canopy integration, and multi-timestep/coupled
+validation. Validation reports, plots,
 and run-specific inputs/outputs belong with the external experiment evidence.
 
 ### Regression tests

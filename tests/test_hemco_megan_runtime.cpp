@@ -1,6 +1,6 @@
 /**
  * @file test_hemco_megan_runtime.cpp
- * @brief Source-conformance tests for stateless HEMCO 3.12.1 MEGAN isoprene arithmetic.
+ * @brief Source-conformance and evolving-history tests for HEMCO 3.12.1 MEGAN isoprene.
  *
  * The implementation and oracle are separate-language transcriptions of the
  * pinned HEMCO source identified in tests/data/hemco_megan/README.md. These are
@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "cece/cece_local_time.hpp"
 #include "cece/physics/cece_megan.hpp"
 
 namespace fs = std::filesystem;
@@ -202,6 +204,58 @@ TEST(HEMCO3121MeganGamma, LeafAgeUsesHistoryTemperatureAndDailyLaiInterval) {
     EXPECT_GE(GammaAge(3.0, 5.0, 288.15), 0.0);
 }
 
+TEST(HEMCO3121MeganCompounds, ParametersMatchHemcoGetMeganParams) {
+    struct Expected {
+        Compound compound;
+        double beta, ldf, ct1, ceo, a_new, a_gro, a_mat, a_old;
+    };
+    // Literals from HEMCO 3.12.1 GET_MEGAN_PARAMS (Guenther et al. 2012, Table 4).
+    const Expected expected[] = {
+        {Compound::ISOP, 0.13, 1.0, 95.0, 2.0, 0.05, 0.6, 1.0, 0.9},  {Compound::APIN, 0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::BPIN, 0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05}, {Compound::SABI, 0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::CARE, 0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05}, {Compound::LIMO, 0.10, 0.2, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::MYRC, 0.10, 0.6, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05}, {Compound::OCIM, 0.10, 0.8, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+        {Compound::OMON, 0.10, 0.4, 80.0, 1.83, 2.0, 1.8, 1.0, 1.05},
+    };
+    for (const auto& e : expected) {
+        SCOPED_TRACE(kCompoundNames[static_cast<int>(e.compound)]);
+        const CompoundParams& p = kCompoundParams[static_cast<int>(e.compound)];
+        EXPECT_DOUBLE_EQ(p.beta, e.beta);
+        EXPECT_DOUBLE_EQ(p.ldf, e.ldf);
+        EXPECT_DOUBLE_EQ(p.ct1, e.ct1);
+        EXPECT_DOUBLE_EQ(p.ceo, e.ceo);
+        EXPECT_DOUBLE_EQ(p.a_new, e.a_new);
+        EXPECT_DOUBLE_EQ(p.a_gro, e.a_gro);
+        EXPECT_DOUBLE_EQ(p.a_mat, e.a_mat);
+        EXPECT_DOUBLE_EQ(p.a_old, e.a_old);
+    }
+    MeganInputs in;
+    in.lai = 3.0;
+    in.lai_prev = 2.5;
+    in.pardr_Wm2 = 200.0;
+    in.pardf_Wm2 = 60.0;
+    in.suncos = 0.7;
+    in.T_K = 305.0;
+    EXPECT_DOUBLE_EQ(IsopreneEmissionFactor(in), CompoundEmissionFactor(in, kCompoundParams[0])) << "isoprene must keep its exact arithmetic";
+}
+
+TEST(HEMCO3121MeganCompounds, NightFactorIsTheLightIndependentTermOnly) {
+    // With the sun down gamma_PAR is zero, leaving norm * gamma_age * gamma_LAI * (1 - LDF) * gamma_T_LI,
+    // which is evaluated here without the light-dependent helpers.
+    MeganInputs in;
+    in.lai = 3.0;
+    in.lai_prev = 3.0;  // steady state: 0.1 growing, 0.8 mature, 0.1 old
+    in.suncos = 0.0;
+    in.T_K = 299.0;
+    in.apply_co2_inhibition = false;
+    const double gamma_lai = 0.49 * in.lai / std::sqrt(1.0 + 0.2 * in.lai * in.lai);
+    const double gamma_t_li = std::exp(0.10 * (in.T_K - 303.0));
+    const double gamma_age = 0.1 * 1.8 + 0.8 * 1.0 + 0.1 * 1.05;
+    const double expected = kNormFac * gamma_age * gamma_lai * (1.0 - 0.2) * gamma_t_li;  // limonene: LDF 0.2
+    EXPECT_NEAR(CompoundEmissionFactor(in, kCompoundParams[static_cast<int>(Compound::LIMO)]), expected, expected * 1.0e-12);
+    EXPECT_DOUBLE_EQ(CompoundEmissionFactor(in, kIsopParams), 0.0) << "isoprene is fully light dependent";
+}
+
 class HEMCO3121MeganRuntime : public ::testing::Test {
    protected:
     struct CellInputs {
@@ -238,6 +292,14 @@ class HEMCO3121MeganRuntime : public ::testing::Test {
         return field;
     }
 
+    static SchemeGridCoordinateView MakeCoordinate(double value) {
+        Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> coordinate("runtime_coordinate", 1, 1);
+        auto host = Kokkos::create_mirror_view(coordinate);
+        host(0, 0) = value;
+        Kokkos::deep_copy(coordinate, host);
+        return coordinate;
+    }
+
     static OneCellStates MakeStates(const CellInputs& input, bool include_previous_lai = true) {
         OneCellStates states;
         states.import_state.fields["temperature"] = MakeField("runtime_temperature", input.temperature_k);
@@ -254,6 +316,9 @@ class HEMCO3121MeganRuntime : public ::testing::Test {
 
     static std::string RuntimeConfig(bool apply_co2_inhibition = true) {
         return std::string("megan_method: hemco_3_12_1\n") +
+               "history_mode: fixed\n"
+               "hemco_solar_angle_mode: supplied\n"
+               "hemco_normalize_lai: false\n"
                "aef: 2.5e-9\n"
                "export_field_name: runtime_isoprene\n"
                "hemco_co2_ppm: 415.0\n"
@@ -284,9 +349,9 @@ class HEMCO3121MeganRuntime : public ::testing::Test {
         scalar.suncos = input.solar_cosine;
         scalar.co2_ppm = kRuntimeCO2Ppm;
         scalar.apply_co2_inhibition = apply_co2_inhibition;
-        scalar.pardr_history_Wm2 = static_cast<double>(static_cast<float>(kRuntimeParDirectHistoryWm2));
-        scalar.pardf_history_Wm2 = static_cast<double>(static_cast<float>(kRuntimeParDiffuseHistoryWm2));
-        scalar.temperature_history_K = static_cast<double>(static_cast<float>(kRuntimeTemperatureHistoryK));
+        scalar.pardr_history_Wm2 = kRuntimeParDirectHistoryWm2;
+        scalar.pardf_history_Wm2 = kRuntimeParDiffuseHistoryWm2;
+        scalar.temperature_history_K = kRuntimeTemperatureHistoryK;
         scalar.days_between_lai = kDaysBetweenLai;
         scalar.doy = kRuntimeDoy;
         return scalar;
@@ -360,7 +425,7 @@ TEST_F(HEMCO3121MeganRuntime, MissingPreviousLaiFailsClosed) {
     EXPECT_THROW(scheme.Run(states.import_state, states.export_state), std::runtime_error);
 }
 
-TEST_F(HEMCO3121MeganRuntime, ConfiguredHistoriesUseFloatProjection) {
+TEST_F(HEMCO3121MeganRuntime, ConfiguredHistoriesRetainDoublePrecision) {
     const CellInputs input;
     auto states = MakeStates(input);
     auto config = conf::Config::from_string(RuntimeConfig());
@@ -370,15 +435,137 @@ TEST_F(HEMCO3121MeganRuntime, ConfiguredHistoriesUseFloatProjection) {
     scheme.Run(states.import_state, states.export_state);
 
     const double runtime_value = ReadOutput(states);
-    const double projected_expected = kRuntimeAef * IsopreneEmissionFactor(ScalarInputs(input));
-    ExpectScalarMatch(runtime_value, projected_expected);
+    const double expected = kRuntimeAef * IsopreneEmissionFactor(ScalarInputs(input));
+    ExpectScalarMatch(runtime_value, expected);
 
-    MeganInputs unprojected = ScalarInputs(input);
-    unprojected.pardr_history_Wm2 = kRuntimeParDirectHistoryWm2;
-    unprojected.pardf_history_Wm2 = kRuntimeParDiffuseHistoryWm2;
-    unprojected.temperature_history_K = kRuntimeTemperatureHistoryK;
-    const double unprojected_expected = kRuntimeAef * IsopreneEmissionFactor(unprojected);
-    EXPECT_NE(projected_expected, unprojected_expected);
+    MeganInputs projected = ScalarInputs(input);
+    projected.pardr_history_Wm2 = static_cast<double>(static_cast<float>(kRuntimeParDirectHistoryWm2));
+    projected.pardf_history_Wm2 = static_cast<double>(static_cast<float>(kRuntimeParDiffuseHistoryWm2));
+    projected.temperature_history_K = static_cast<double>(static_cast<float>(kRuntimeTemperatureHistoryK));
+    const double projected_expected = kRuntimeAef * IsopreneEmissionFactor(projected);
+    EXPECT_NE(expected, projected_expected);
+}
+
+TEST_F(HEMCO3121MeganRuntime, EvolvingHistoryColdStartsAndUpdatesAfterEmission) {
+    CellInputs input;
+    input.temperature_k = 310.0;
+    input.lai_prev = input.lai;
+    const double initial_lai = input.lai;
+    auto states = MakeStates(input, false);
+    std::string evolving_config = ReplaceSetting(RuntimeConfig(), "history_mode: fixed", "history_mode: evolving");
+    evolving_config = ReplaceSetting(evolving_config, "hemco_day_of_year: 200\n", "");
+    auto config = conf::Config::from_string(evolving_config);
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.elapsed_seconds = 3600;
+    context.day_of_year = kRuntimeDoy + 1;
+    scheme.Run(states.import_state, states.export_state, context);
+
+    MeganInputs cold_start = ScalarInputs(input);
+    cold_start.lai_prev = input.lai;
+    cold_start.temperature_history_K = kRuntimeTemperatureHistoryK;
+    cold_start.pardr_history_Wm2 = kRuntimeParDirectHistoryWm2;
+    cold_start.pardf_history_Wm2 = kRuntimeParDiffuseHistoryWm2;
+    cold_start.doy = context.day_of_year;
+    const double first_expected = kRuntimeAef * IsopreneEmissionFactor(cold_start);
+    SCOPED_TRACE("cold-start emission");
+    ExpectScalarMatch(ReadOutput(states), first_expected);
+
+    input.lai = 5.0;
+    auto& lai_field = states.import_state.fields.at("leaf_area_index");
+    Kokkos::deep_copy(lai_field.view_host(), input.lai);
+    lai_field.modify_host();
+    lai_field.sync_device();
+    context.elapsed_seconds = 7200;
+    scheme.Run(states.import_state, states.export_state, context);
+
+    const double day_fraction = 3600.0 / (5.0 * 24.0 * 3600.0);
+    MeganInputs updated = cold_start;
+    updated.temperature_history_K = (1.0 - day_fraction) * kRuntimeTemperatureHistoryK + day_fraction * input.temperature_k;
+    updated.pardr_history_Wm2 = (1.0 - day_fraction) * kRuntimeParDirectHistoryWm2 + day_fraction * input.par_direct_wm2;
+    updated.pardf_history_Wm2 = (1.0 - day_fraction) * kRuntimeParDiffuseHistoryWm2 + day_fraction * input.par_diffuse_wm2;
+    updated.lai = input.lai;
+    updated.lai_prev = initial_lai;
+    const double second_expected = kRuntimeAef * IsopreneEmissionFactor(updated);
+    SCOPED_TRACE("updated-history emission");
+    ExpectScalarMatch(ReadOutput(states), second_expected);
+    EXPECT_NE(first_expected, second_expected);
+
+    const double short_fraction = 3600.0 / (12.0 * 3600.0);
+    updated.temperature_history_K = (1.0 - day_fraction) * updated.temperature_history_K + day_fraction * input.temperature_k;
+    updated.pardr_history_Wm2 = (1.0 - day_fraction) * updated.pardr_history_Wm2 + day_fraction * input.par_direct_wm2;
+    updated.pardf_history_Wm2 = (1.0 - day_fraction) * updated.pardf_history_Wm2 + day_fraction * input.par_diffuse_wm2;
+    updated.lai_prev = (1.0 - short_fraction) * initial_lai + short_fraction * input.lai;
+    context.elapsed_seconds = 10800;
+    scheme.Run(states.import_state, states.export_state, context);
+    const double third_expected = kRuntimeAef * IsopreneEmissionFactor(updated);
+    SCOPED_TRACE("updated-LAI-history emission");
+    ExpectScalarMatch(ReadOutput(states), third_expected);
+}
+
+TEST_F(HEMCO3121MeganRuntime, EvolvingHistoryRequiresSchedulerClock) {
+    auto states = MakeStates(CellInputs{}, false);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "history_mode: fixed", "history_mode: evolving"));
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state), std::runtime_error) << "no run context";
+
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state, context), std::runtime_error) << "missing day of year";
+
+    context.day_of_year = kRuntimeDoy;
+    context.dt_seconds = 0;
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state, context), std::runtime_error) << "missing dt";
+}
+
+TEST_F(HEMCO3121MeganRuntime, EvolvingHistoryClampsLongStepsInsteadOfFailing) {
+    CellInputs input;
+    auto states = MakeStates(input, false);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "history_mode: fixed", "history_mode: evolving"));
+    const auto set_lai = [&states](double value) {
+        auto& field = states.import_state.fields.at("leaf_area_index");
+        Kokkos::deep_copy(field.view_host(), value);
+        field.modify_host();
+        field.sync_device();
+    };
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.day_of_year = kRuntimeDoy;
+
+    context.dt_seconds = 3600;
+    scheme.Run(states.import_state, states.export_state, context);
+
+    constexpr double kLaiB = 5.0;
+    set_lai(kLaiB);
+    context.dt_seconds = 86400;  // twice the 12-hour e-folding time
+    EXPECT_NO_THROW(scheme.Run(states.import_state, states.export_state, context));
+
+    input.lai = 3.0;
+    set_lai(input.lai);
+    context.dt_seconds = 3600;
+    scheme.Run(states.import_state, states.export_state, context);
+
+    // The 86400 s update clamps its weight at 1, so the 12-hour LAI history is exactly the previous
+    // sample; the 5-day histories use the unclamped 0.2 weight.
+    const auto roll = [](double initial, double sample) {
+        const double first = 3600.0 / (5.0 * 86400.0);
+        const double second = 86400.0 / (5.0 * 86400.0);
+        const double after_first = (1.0 - first) * initial + first * sample;
+        return (1.0 - second) * after_first + second * sample;
+    };
+    MeganInputs expected = ScalarInputs(input);
+    expected.lai_prev = kLaiB;
+    expected.temperature_history_K = roll(kRuntimeTemperatureHistoryK, input.temperature_k);
+    expected.pardr_history_Wm2 = roll(kRuntimeParDirectHistoryWm2, input.par_direct_wm2);
+    expected.pardf_history_Wm2 = roll(kRuntimeParDiffuseHistoryWm2, input.par_diffuse_wm2);
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
 }
 
 TEST_F(HEMCO3121MeganRuntime, CO2ToggleReachesKokkosKernel) {
@@ -408,6 +595,7 @@ TEST_F(HEMCO3121MeganRuntime, CO2ToggleReachesKokkosKernel) {
 TEST_F(HEMCO3121MeganRuntime, RejectsInvalidConfiguration) {
     const std::vector<std::pair<std::string, std::string>> invalid_configs = {
         {"unknown method", "megan_method: unknown\n"},
+        {"unknown history mode", ReplaceSetting(RuntimeConfig(), "history_mode: fixed", "history_mode: unsupported")},
         {"CO2 below supported range", ReplaceSetting(RuntimeConfig(), "hemco_co2_ppm: 415.0", "hemco_co2_ppm: 149.0")},
         {"negative direct PAR history",
          ReplaceSetting(RuntimeConfig(), "hemco_par_direct_history_wm2: 31.234567891", "hemco_par_direct_history_wm2: -1.0")},
@@ -433,6 +621,7 @@ TEST_F(HEMCO3121MeganRuntime, ExplicitNumericAndBooleanSettingsRejectMalformedVa
         {"aef", "2.5e-9"},
         {"hemco_day_of_year", "200"},
         {"hemco_co2_inhibition", "true"},
+        {"hemco_normalize_lai", "false"},
         {"hemco_co2_ppm", "415.0"},
         {"hemco_par_direct_history_wm2", "31.234567891"},
         {"hemco_par_diffuse_history_wm2", "47.543210987"},
@@ -536,6 +725,9 @@ TEST_F(HEMCO3121MeganRuntime, ValidAliasesAndPrimaryPrecedencePreserveConfigured
 TEST_F(HEMCO3121MeganRuntime, QuotedConvertibleScalarsPreserveConfiguredValues) {
     const std::string yaml =
         "megan_method: 'hemco_3_12_1'\n"
+        "history_mode: 'fixed'\n"
+        "hemco_solar_angle_mode: 'supplied'\n"
+        "hemco_normalize_lai: 'false'\n"
         "aef: '2.5e-9'\n"
         "export_field_name: 'runtime_isoprene'\n"
         "hemco_co2_ppm: '415.0'\n"
@@ -554,20 +746,26 @@ TEST_F(HEMCO3121MeganRuntime, QuotedConvertibleScalarsPreserveConfiguredValues) 
 }
 
 TEST_F(HEMCO3121MeganRuntime, AbsentOptionalSettingsRetainColdStartDefaults) {
-    auto config = conf::Config::from_string("megan_method: hemco_3_12_1\naef: 2.5e-9\nhemco_day_of_year: 200\nhemco_co2_inhibition: false\n");
+    // Evolving is the default, so no explicit history or day-of-year settings are needed.
+    auto config = conf::Config::from_string(
+        "megan_method: hemco_3_12_1\nhemco_solar_angle_mode: supplied\nhemco_normalize_lai: false\naef: 2.5e-9\nhemco_co2_inhibition: false\n");
     const CellInputs input;
-    auto states = MakeStates(input);
+    auto states = MakeStates(input, false);
     auto& output = states.export_state.fields["isoprene_emissions"];
     output = MakeField("default_isoprene_output", 0.0);
     MeganScheme scheme;
     scheme.Initialize(config.root(), nullptr);
-    scheme.Run(states.import_state, states.export_state);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = kRuntimeDoy;
+    scheme.Run(states.import_state, states.export_state, context);
 
     MeganInputs scalar = ScalarInputs(input, false);
     scalar.co2_ppm = 390.0;
-    scalar.pardr_history_Wm2 = static_cast<double>(static_cast<float>(kParDirectHistoryWm2));
-    scalar.pardf_history_Wm2 = static_cast<double>(static_cast<float>(kParDiffuseHistoryWm2));
-    scalar.temperature_history_K = static_cast<double>(static_cast<float>(kTemperatureHistoryK));
+    scalar.lai_prev = input.lai;
+    scalar.pardr_history_Wm2 = kParDirectHistoryWm2;
+    scalar.pardf_history_Wm2 = kParDiffuseHistoryWm2;
+    scalar.temperature_history_K = kTemperatureHistoryK;
     output.sync_host();
     ExpectScalarMatch(output.view_host()(0, 0, 0), kRuntimeAef * IsopreneEmissionFactor(scalar));
     EXPECT_DOUBLE_EQ(ReadOutput(states), 0.0) << "The absent export field setting must select isoprene_emissions";
@@ -586,7 +784,6 @@ TEST_F(HEMCO3121MeganRuntime, RejectsObsoleteHistoryKeys) {
 TEST_F(HEMCO3121MeganRuntime, RequiredSourceContractSettingsFailClosed) {
     const std::vector<std::pair<std::string, std::string>> incomplete_configs = {
         {"effective AEF", "megan_method: hemco_3_12_1\nhemco_day_of_year: 171\nhemco_co2_inhibition: false\n"},
-        {"day of year", "megan_method: hemco_3_12_1\naef: 1.0e-9\nhemco_co2_inhibition: false\n"},
         {"CO2 switch", "megan_method: hemco_3_12_1\naef: 1.0e-9\nhemco_day_of_year: 171\n"},
         {"CO2 concentration", "megan_method: hemco_3_12_1\naef: 1.0e-9\nhemco_day_of_year: 171\nhemco_co2_inhibition: true\n"},
     };
@@ -597,6 +794,10 @@ TEST_F(HEMCO3121MeganRuntime, RequiredSourceContractSettingsFailClosed) {
         MeganScheme scheme;
         EXPECT_THROW(scheme.Initialize(config.root(), nullptr), std::invalid_argument);
     }
+
+    auto fixed_without_day = conf::Config::from_string("megan_method: hemco_3_12_1\nhistory_mode: fixed\naef: 1.0e-9\nhemco_co2_inhibition: false\n");
+    MeganScheme fixed_scheme;
+    EXPECT_THROW(fixed_scheme.Initialize(fixed_without_day.root(), nullptr), std::invalid_argument);
 
     auto disabled_config =
         conf::Config::from_string("megan_method: hemco_3_12_1\naef: 1.0e-9\nhemco_day_of_year: 171\nhemco_co2_inhibition: false\n");
@@ -668,6 +869,419 @@ TEST_F(HEMCO3121MeganRuntime, InvalidSolarCosineFailsClosed) {
         scheme.Initialize(config.root(), nullptr);
         EXPECT_THROW(scheme.Run(states.import_state, states.export_state), std::runtime_error);
     }
+}
+
+TEST(HEMCO3121MeganSolarAngle, MatchesHemcoFormula) {
+    // Independent evaluation of HEMCO's SOLAR_ANGLE for 20 June, latitude 40 N.
+    const double lat = 40.0 * std::numbers::pi / 180.0;
+    const double sin_delta = -std::sin(0.40907) * std::cos(6.28 * (171.0 + 10.0) / 365.0);
+    const double cos_delta = std::sqrt(1.0 - sin_delta * sin_delta);
+    for (const double hour : {0.0, 6.0, 12.0, 15.5, 23.0}) {
+        const double expected = std::sin(lat) * sin_delta + std::cos(lat) * cos_delta * std::cos(2.0 * std::numbers::pi * (hour - 12.0) / 24.0);
+        EXPECT_NEAR(SolarAngle(171, hour, 40.0), expected, 1.0e-12) << "hour " << hour;
+    }
+    EXPECT_GT(SolarAngle(171, 12.0, 40.0), 0.9) << "near-solstice noon sun is high";
+    EXPECT_LT(SolarAngle(171, 0.0, 40.0), 0.0) << "local midnight is below the horizon";
+}
+
+TEST(HEMCO3121MeganSolarAngle, LongitudeZoneOffsetUsesHemcoFloorBins) {
+    // HcoClock_GetLocal: IX = FLOOR((lon + 180) / 15) + 1 with index 13 = UTC, so offset = FLOOR(lon / 15) hours.
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(0.0), 0);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(14.9), 0);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(15.0), 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-0.1), -3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-90.0), -6 * 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-97.4), -7 * 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(7.6), 0);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(179.0), 11 * 3600);
+    // Exactly +180 maps to the first bin (UTC-12), like -180.
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(180.0), -12 * 3600);
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-180.0), -12 * 3600);
+    // Longitudes outside [-180, 180] wrap first.
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(262.6), -7 * 3600);   // same as -97.4
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(-200.0), 10 * 3600);  // same as +160
+    EXPECT_EQ(LongitudeTimeZoneOffsetSeconds(360.0), 0);
+}
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleUsesLocalHourFromLongitudeZone) {
+    const CellInputs input;
+    auto states = MakeStates(input);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    context.utc_epoch_seconds = 1687284000;  // 2023-06-20 18:00 UTC, i.e. 12:00 local at 90 W
+    context.latitude_degrees = MakeCoordinate(40.0);
+    context.longitude_degrees = MakeCoordinate(-90.0);
+    scheme.Run(states.import_state, states.export_state, context);
+
+    // Fixed-history mode keeps the configured day of year for the other gammas; only the solar angle follows the clock.
+    MeganInputs expected = ScalarInputs(input);
+    expected.suncos = SolarAngle(171, 12.0, 40.0);
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+    const double noon_value = ReadOutput(states);
+
+    context.utc_epoch_seconds += 6 * 3600;  // 18:00 local
+    scheme.Run(states.import_state, states.export_state, context);
+    expected.suncos = SolarAngle(171, 18.0, 40.0);
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+    EXPECT_NE(ReadOutput(states), noon_value);
+}
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleIsComputedPerCell) {
+    // Two cells at the same latitude but 45 degrees apart: local noon (lon -90) versus 15:00 (lon -45).
+    CellInputs input;
+    auto states = MakeStates(input);
+    for (const char* name : {"temperature", "leaf_area_index", "par_direct", "par_diffuse", "solar_cosine", "leaf_area_index_prev"}) {
+        auto& field = states.import_state.fields.at(name);
+        field = MakeField(std::string("runtime_two_") + name, field.view_host()(0, 0, 0), 2, 1, 1);
+    }
+    states.export_state.fields[OutputFieldName()] = MakeField("runtime_two_output", 0.0, 2, 1, 1);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+
+    Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> latitude("runtime_two_latitude", 2, 1);
+    Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace> longitude("runtime_two_longitude", 2, 1);
+    auto latitude_host = Kokkos::create_mirror_view(latitude);
+    auto longitude_host = Kokkos::create_mirror_view(longitude);
+    latitude_host(0, 0) = latitude_host(1, 0) = 40.0;
+    longitude_host(0, 0) = -90.0;
+    longitude_host(1, 0) = -45.0;
+    Kokkos::deep_copy(latitude, latitude_host);
+    Kokkos::deep_copy(longitude, longitude_host);
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    context.utc_epoch_seconds = 1687284000;  // 18:00 UTC
+    context.latitude_degrees = latitude;
+    context.longitude_degrees = longitude;
+    scheme.Run(states.import_state, states.export_state, context);
+
+    auto& output = states.export_state.fields.at(OutputFieldName());
+    output.sync_host();
+    for (const auto& [cell, local_hour] : {std::pair{0, 12.0}, std::pair{1, 15.0}}) {
+        SCOPED_TRACE(cell);
+        MeganInputs expected = ScalarInputs(input);
+        expected.suncos = SolarAngle(171, local_hour, 40.0);
+        ExpectScalarMatch(output.view_host()(cell, 0, 0), kRuntimeAef * IsopreneEmissionFactor(expected));
+    }
+    EXPECT_NE(output.view_host()(0, 0, 0), output.view_host()(1, 0, 0));
+}
+
+namespace {
+/// Provider that places every point in a fixed UTC offset, independent of longitude.
+class FixedOffsetProvider final : public ::cece::IUtcOffsetProvider {
+   public:
+    explicit FixedOffsetProvider(std::int32_t seconds) : seconds_(seconds) {}
+    std::int32_t offsetSecondsAt(double, double, std::int64_t) const override {
+        return seconds_;
+    }
+
+   private:
+    std::int32_t seconds_;
+};
+}  // namespace
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleUsesLocalTimeServiceOffsetsWhenEnabled) {
+    // Longitude 90 E would be 00:00 local by 15-degree bins at 18:00 UTC; the service says UTC-6, i.e. local noon.
+    const CellInputs input;
+    auto states = MakeStates(input);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+    auto service = ::cece::LocalTimeService::Create(std::make_unique<FixedOffsetProvider>(-6 * 3600), {90.0}, {40.0}, 1, 0, 1, 1687284000);
+    ASSERT_NE(service, nullptr);
+    ASSERT_FALSE(service->UtcFallback());
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    context.utc_epoch_seconds = 1687284000;
+    context.latitude_degrees = MakeCoordinate(40.0);
+    context.longitude_degrees = MakeCoordinate(90.0);
+    context.local_time = service.get();
+    scheme.Run(states.import_state, states.export_state, context);
+
+    MeganInputs expected = ScalarInputs(input);
+    expected.suncos = SolarAngle(171, 12.0, 40.0);
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+    EXPECT_GT(ReadOutput(states), 0.0);
+}
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleKeepsSuppliedCosineAsDayNightGate) {
+    CellInputs input;
+    input.solar_cosine = -0.1;
+    auto states = MakeStates(input);
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    context.utc_epoch_seconds = 1687284000;  // local noon: the clock alone would say the sun is up
+    context.latitude_degrees = MakeCoordinate(40.0);
+    context.longitude_degrees = MakeCoordinate(-90.0);
+    scheme.Run(states.import_state, states.export_state, context);
+
+    MeganInputs expected = ScalarInputs(input);
+    expected.suncos = 0.0;
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+}
+
+TEST_F(HEMCO3121MeganRuntime, ClockSolarAngleRequiresClockAndGridCoordinates) {
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: clock"));
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    auto states = MakeStates(CellInputs{});
+
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = 171;
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state, context), std::runtime_error) << "missing coordinates";
+
+    context.latitude_degrees = MakeCoordinate(40.0);
+    context.longitude_degrees = MakeCoordinate(-90.0);
+    context.day_of_year = 0;
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state, context), std::runtime_error) << "missing day of year";
+
+    auto bad_mode = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_solar_angle_mode: supplied", "hemco_solar_angle_mode: bogus"));
+    MeganScheme bad_scheme;
+    EXPECT_THROW(bad_scheme.Initialize(bad_mode.root(), nullptr), std::invalid_argument);
+}
+
+TEST_F(HEMCO3121MeganRuntime, GriddedAefAndIsopreneScalingApplyPerCell) {
+    const CellInputs input;
+    auto states = MakeStates(input);
+    states.import_state.fields["aef_isoprene"] = MakeField("runtime_aef", 3.0e-9);
+    std::string yaml = ReplaceSetting(RuntimeConfig(), "aef: 2.5e-9", "hemco_aef_source: gridded\nhemco_isoprene_scaling: 1.5");
+    auto config = conf::Config::from_string(yaml);
+
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    scheme.Run(states.import_state, states.export_state);
+    ExpectScalarMatch(ReadOutput(states), 1.5 * 3.0e-9 * IsopreneEmissionFactor(ScalarInputs(input)));
+
+    // HEMCO zeroes the cell when LAI * AEF is not positive.
+    auto& aef_field = states.import_state.fields.at("aef_isoprene");
+    Kokkos::deep_copy(aef_field.view_host(), 0.0);
+    aef_field.modify_host();
+    aef_field.sync_device();
+    scheme.Run(states.import_state, states.export_state);
+    EXPECT_DOUBLE_EQ(ReadOutput(states), 0.0);
+}
+
+TEST_F(HEMCO3121MeganRuntime, GriddedAefFailsClosed) {
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "aef: 2.5e-9", "hemco_aef_source: gridded"));
+    // Schemes cache resolved fields, so each case gets its own instance.
+    const auto run_throws = [&config](OneCellStates& states) {
+        MeganScheme scheme;
+        scheme.Initialize(config.root(), nullptr);
+        try {
+            scheme.Run(states.import_state, states.export_state);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+
+    auto missing = MakeStates(CellInputs{});
+    EXPECT_TRUE(run_throws(missing)) << "missing aef_isoprene";
+
+    for (const double invalid_value : {-1.0e-9, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        SCOPED_TRACE(invalid_value);
+        auto states = MakeStates(CellInputs{});
+        states.import_state.fields["aef_isoprene"] = MakeField("runtime_aef", invalid_value);
+        EXPECT_TRUE(run_throws(states));
+    }
+
+    auto wrong_shape = MakeStates(CellInputs{});
+    wrong_shape.import_state.fields["aef_isoprene"] = MakeField("runtime_aef", 1.0e-9, 2, 1, 1);
+    EXPECT_TRUE(run_throws(wrong_shape));
+
+    auto valid = MakeStates(CellInputs{});
+    valid.import_state.fields["aef_isoprene"] = MakeField("runtime_aef", 1.0e-9);
+    EXPECT_FALSE(run_throws(valid));
+
+    auto conflicting = conf::Config::from_string(RuntimeConfig() + "hemco_aef_source: gridded\n");
+    MeganScheme conflicting_scheme;
+    EXPECT_THROW(conflicting_scheme.Initialize(conflicting.root(), nullptr), std::invalid_argument) << "scalar aef with gridded source";
+
+    auto bad_source = conf::Config::from_string(RuntimeConfig() + "hemco_aef_source: bogus\n");
+    MeganScheme bad_scheme;
+    EXPECT_THROW(bad_scheme.Initialize(bad_source.root(), nullptr), std::invalid_argument);
+}
+
+TEST_F(HEMCO3121MeganRuntime, LaiNormalizationDividesByVegetatedPftSumAndCaps) {
+    const auto normalized_config = ReplaceSetting(RuntimeConfig(), "hemco_normalize_lai: false", "hemco_normalize_lai: true");
+    const auto run = [&normalized_config](const CellInputs& input, double pft_fraction_each) {
+        auto states = MakeStates(input);
+        for (const char* name : kVegetatedPftFields) {
+            states.import_state.fields[name] = MakeField(std::string("runtime_") + name, pft_fraction_each);
+        }
+        auto config = conf::Config::from_string(normalized_config);
+        MeganScheme scheme;
+        scheme.Initialize(config.root(), nullptr);
+        scheme.Run(states.import_state, states.export_state);
+        return ReadOutput(states);
+    };
+
+    // Sum of fractions is 0.6: current LAI 1.5 -> 2.5 and previous LAI 0.9 -> 1.5.
+    CellInputs input;
+    input.lai = 1.5;
+    input.lai_prev = 0.9;
+    CellInputs normalized = input;
+    normalized.lai = 1.5 / 0.6;
+    normalized.lai_prev = 0.9 / 0.6;
+    ExpectScalarMatch(run(input, 0.04), kRuntimeAef * IsopreneEmissionFactor(ScalarInputs(normalized)));
+
+    // LAI_MAX caps both values at 6.
+    CellInputs large;
+    large.lai = 4.0;
+    large.lai_prev = 3.9;
+    CellInputs capped = large;
+    capped.lai = kLaiMax;
+    capped.lai_prev = kLaiMax;
+    ExpectScalarMatch(run(large, 0.02), kRuntimeAef * IsopreneEmissionFactor(ScalarInputs(capped)));
+
+    // A zero PFT sum leaves LAI unnormalized, as in HEMCO.
+    ExpectScalarMatch(run(input, 0.0), kRuntimeAef * IsopreneEmissionFactor(ScalarInputs(input)));
+}
+
+TEST_F(HEMCO3121MeganRuntime, LaiNormalizationRequiresPftFields) {
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(), "hemco_normalize_lai: false", "hemco_normalize_lai: true"));
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+
+    auto states = MakeStates(CellInputs{});
+    for (const char* name : kVegetatedPftFields) {
+        states.import_state.fields[name] = MakeField(std::string("runtime_") + name, 0.04);
+    }
+    states.import_state.fields.erase("pft_c4_grss");
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state), std::runtime_error);
+
+    states.import_state.fields["pft_c4_grss"] = MakeField("runtime_c4", std::numeric_limits<double>::quiet_NaN());
+    EXPECT_THROW(scheme.Run(states.import_state, states.export_state), std::runtime_error) << "non-finite PFT fraction";
+}
+
+TEST_F(HEMCO3121MeganRuntime, TerpeneSpeciesLumpCompoundsWithHemcoParametersAndPftAef) {
+    const CellInputs input;
+    auto states = MakeStates(input);
+    constexpr double kPftFraction = 0.04;
+    for (const char* name : kVegetatedPftFields) {
+        states.import_state.fields[name] = MakeField(std::string("runtime_") + name, kPftFraction);
+    }
+    const std::map<std::string, double> file_aef = {{"bpin", 1.1e-12}, {"care", 2.2e-12}, {"limo", 3.3e-12}, {"ocim", 4.4e-12}, {"sabi", 5.5e-12}};
+    for (const auto& [name, value] : file_aef) states.import_state.fields["aef_" + name] = MakeField("runtime_aef_" + name, value);
+    for (const char* name : {"MEGAN_MTPA", "MEGAN_MTPO", "MEGAN_LIMO"}) states.export_state.fields[name] = MakeField(name, -1.0);
+
+    // CO2 inhibition stays enabled in the config; HEMCO applies it to isoprene only.
+    auto config = conf::Config::from_string(ReplaceSetting(RuntimeConfig(true), "aef: 2.5e-9", "hemco_species: [MTPA, MTPO, LIMO]"));
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    scheme.Run(states.import_state, states.export_state);
+
+    // CALC_AEF: sum over PFTs of fraction x Table 2 EF [ug m-2 h-1], then x 1e-9 / 3600.
+    const double apin_aef = kPftFraction * 4618.0 * 1.0e-9 / 3600.0;
+    const double myrc_aef = kPftFraction * 561.2 * 1.0e-9 / 3600.0;
+    const double omon_aef = kPftFraction * 1720.0 * 1.0e-9 / 3600.0;
+    const auto flux = [&](Compound compound, double aef) {
+        return aef * CompoundEmissionFactor(ScalarInputs(input, false), kCompoundParams[static_cast<int>(compound)]);
+    };
+    const auto read = [&states](const char* name) {
+        auto& field = states.export_state.fields.at(name);
+        field.sync_host();
+        return field.view_host()(0, 0, 0);
+    };
+
+    const double mtpa = flux(Compound::APIN, apin_aef) + flux(Compound::BPIN, file_aef.at("bpin")) + flux(Compound::SABI, file_aef.at("sabi")) +
+                        flux(Compound::CARE, file_aef.at("care"));
+    const double mtpo = flux(Compound::MYRC, myrc_aef) + flux(Compound::OCIM, file_aef.at("ocim")) + flux(Compound::OMON, omon_aef);
+    ExpectScalarMatch(read("MEGAN_MTPA"), mtpa);
+    ExpectScalarMatch(read("MEGAN_MTPO"), mtpo);
+    ExpectScalarMatch(read("MEGAN_LIMO"), flux(Compound::LIMO, file_aef.at("limo")));
+    EXPECT_GT(read("MEGAN_MTPA"), 0.0);
+    EXPECT_NE(read("MEGAN_LIMO"), read("MEGAN_MTPO"));
+}
+
+TEST_F(HEMCO3121MeganRuntime, IsopreneAndTerpenesShareOneHistoryUpdate) {
+    CellInputs input;
+    input.lai_prev = input.lai;
+    auto states = MakeStates(input, false);
+    states.import_state.fields["aef_limo"] = MakeField("runtime_aef_limo", 3.3e-12);
+    states.export_state.fields["MEGAN_LIMO"] = MakeField("MEGAN_LIMO", 0.0);
+    auto config = conf::Config::from_string(ReplaceSetting(ReplaceSetting(RuntimeConfig(), "history_mode: fixed", "history_mode: evolving"),
+                                                           "hemco_day_of_year: 200\n", "hemco_species: [ISOP, LIMO]\n"));
+    MeganScheme scheme;
+    scheme.Initialize(config.root(), nullptr);
+    SchemeRunContext context;
+    context.dt_seconds = 3600;
+    context.day_of_year = kRuntimeDoy;
+    scheme.Run(states.import_state, states.export_state, context);
+    scheme.Run(states.import_state, states.export_state, context);
+
+    // The second emission sees histories advanced by exactly one update (after run 1), however many species ran.
+    const double weight = 3600.0 / (5.0 * 86400.0);
+    const auto step = [weight](double history, double sample) { return (1.0 - weight) * history + weight * sample; };
+    MeganInputs expected = ScalarInputs(input, true);
+    expected.lai_prev = input.lai;
+    expected.temperature_history_K = step(kRuntimeTemperatureHistoryK, input.temperature_k);
+    expected.pardr_history_Wm2 = step(kRuntimeParDirectHistoryWm2, input.par_direct_wm2);
+    expected.pardf_history_Wm2 = step(kRuntimeParDiffuseHistoryWm2, input.par_diffuse_wm2);
+    expected.doy = kRuntimeDoy;
+    ExpectScalarMatch(ReadOutput(states), kRuntimeAef * IsopreneEmissionFactor(expected));
+}
+
+TEST_F(HEMCO3121MeganRuntime, HemcoSpeciesSelectionFailsClosed) {
+    const auto init_throws = [](const std::string& yaml) {
+        auto config = conf::Config::from_string(yaml);
+        MeganScheme scheme;
+        try {
+            scheme.Initialize(config.root(), nullptr);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(init_throws(RuntimeConfig() + "hemco_species: [BOGUS]\n")) << "unknown species";
+    EXPECT_TRUE(init_throws(RuntimeConfig() + "hemco_species: [ISOP, ISOP]\n")) << "duplicate species";
+    EXPECT_TRUE(init_throws(RuntimeConfig() + "hemco_species: []\n")) << "empty list";
+    EXPECT_FALSE(init_throws(RuntimeConfig() + "hemco_species: [ISOP, MTPA]\n"));
+    // Without ISOP no isoprene AEF is needed.
+    EXPECT_FALSE(init_throws(ReplaceSetting(RuntimeConfig(), "aef: 2.5e-9\n", "hemco_species: [LIMO]\n")));
+
+    const auto run_throws = [](OneCellStates& states, const std::string& yaml) {
+        auto config = conf::Config::from_string(yaml);
+        MeganScheme scheme;
+        scheme.Initialize(config.root(), nullptr);
+        try {
+            scheme.Run(states.import_state, states.export_state);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    const std::string mtpa_config = ReplaceSetting(RuntimeConfig(), "aef: 2.5e-9", "hemco_species: [MTPA]");
+    auto no_inputs = MakeStates(CellInputs{});
+    no_inputs.export_state.fields["MEGAN_MTPA"] = MakeField("MEGAN_MTPA", 0.0);
+    EXPECT_TRUE(run_throws(no_inputs, mtpa_config)) << "missing aef_bpin/aef_care/aef_sabi and PFT fields";
+
+    auto complete = MakeStates(CellInputs{});
+    complete.export_state.fields["MEGAN_MTPA"] = MakeField("MEGAN_MTPA", 0.0);
+    for (const char* name : {"aef_bpin", "aef_care", "aef_sabi"}) complete.import_state.fields[name] = MakeField(name, 1.0e-12);
+    EXPECT_TRUE(run_throws(complete, mtpa_config)) << "PFT fractions are required for the PFT-derived alpha-pinene AEF";
+    for (const char* name : kVegetatedPftFields) complete.import_state.fields[name] = MakeField(std::string("runtime_") + name, 0.04);
+    EXPECT_FALSE(run_throws(complete, mtpa_config));
+
+    auto no_output = MakeStates(CellInputs{});
+    for (const char* name : {"aef_bpin", "aef_care", "aef_sabi"}) no_output.import_state.fields[name] = MakeField(name, 1.0e-12);
+    for (const char* name : kVegetatedPftFields) no_output.import_state.fields[name] = MakeField(std::string("runtime_") + name, 0.04);
+    EXPECT_TRUE(run_throws(no_output, mtpa_config)) << "missing MEGAN_MTPA export";
 }
 
 TEST_F(HEMCO3121MeganRuntime, Megan21SelectorsRetainMissingFieldNoOp) {
