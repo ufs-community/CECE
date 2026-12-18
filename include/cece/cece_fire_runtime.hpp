@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <variant>
+
+#include "cece/cece_config.hpp"
+#include "cece/physics/cece_fire.hpp"
+
+namespace cece {
+
+/// Time window and availability constraint for one transactional fire step.
+struct FireRuntimeIntervalRequest {
+    FireUtcTime interval_start;
+    FireUtcTime interval_end;
+    std::optional<FireUtcTime> fixed_cutoff;
+    std::int64_t elapsed_end_seconds;
+};
+
+/// Borrowed inventory, valid until the adapter commits or aborts the step.
+using FireRuntimeInventoryView =
+    std::variant<std::reference_wrapper<const FireBulkInventory>, std::reference_wrapper<const FireTargetSpecificInventory>>;
+
+/**
+ * Provider-specific I/O and metadata handling for the shared fire runtime.
+ *
+ * Implementations own their bounded provider window and return borrowed
+ * inventories that remain valid until CommitInterval() or AbortInterval().
+ * PrepareInterval() runs from FireScheme's step-preparation hook before Run;
+ * file, network and host-field access must not be placed in FireScheme::Run.
+ */
+class FireRuntimeAdapter {
+   public:
+    virtual ~FireRuntimeAdapter() = default;
+
+    /// Supply the target grid before initialization, when required by the provider.
+    virtual void SetTargetGrid(std::shared_ptr<const FireGrid> target_grid) {
+        (void)target_grid;
+    }
+    /// Validate provider configuration and grid dimensions.
+    virtual void Initialize(const FireConfig& config, int nx, int ny, int nz) = 0;
+    /// Prepare a borrowed inventory without advancing the committed watermark.
+    virtual FireRuntimeInventoryView PrepareInterval(const FireRuntimeIntervalRequest& request) = 0;
+    /// Commit the successfully exported interval.
+    virtual void CommitInterval() = 0;
+    /// Discard an uncommitted interval.
+    virtual void AbortInterval() noexcept = 0;
+    /// Release provider resources.
+    virtual void Finalize() = 0;
+};
+
+/// Factory for a provider-specific runtime adapter.
+using FireRuntimeAdapterFactory = std::function<std::unique_ptr<FireRuntimeAdapter>()>;
+
+/// Register one adapter factory for a provider.
+void RegisterFireRuntimeAdapter(FireInputProvider provider, FireRuntimeAdapterFactory factory);
+/// Construct the registered adapter for a provider.
+std::unique_ptr<FireRuntimeAdapter> CreateFireRuntimeAdapter(FireInputProvider provider);
+/// Validate units and names of fire exports against enabled output surfaces.
+void ValidateFireExportDescriptors(const CeceConfig& config, const FireScheme& scheme);
+
+}  // namespace cece

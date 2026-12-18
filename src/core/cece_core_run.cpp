@@ -25,10 +25,11 @@
  * @version 1.0
  */
 
+#include <algorithm>
 #include <chrono>
-#include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "cece/cece_clock.hpp"
 #include "cece/cece_internal.hpp"
@@ -50,15 +51,30 @@ void IngestEmissions(cece::CeceInternalData& d) {
     d.ingestor.IngestEmissionsInline(d.config.cece_data, d.import_state, d.nx, d.ny_local, d.nz);
 }
 
-void RunPhysicsSchemeByName(cece::CeceInternalData& d, const std::string& scheme_name) {
+void RunPhysicsSchemeByName(cece::CeceInternalData& d, const std::string& scheme_name, const cece::PhysicsStepContext& context,
+                            std::vector<cece::PhysicsScheme*>& prepared_schemes) {
+    d.export_state.j0 = d.j0;
+    d.export_state.ny_local = d.band_geometry_set ? d.ny_local : d.ny;
     for (size_t i = 0; i < d.active_schemes.size(); ++i) {
         if (i < d.config.physics_schemes.size() && d.config.physics_schemes[i].name == scheme_name) {
             if (d.active_schemes[i]) {
+                prepared_schemes.push_back(d.active_schemes[i].get());
+                d.active_schemes[i]->PrepareStep(context);
                 d.active_schemes[i]->Run(d.import_state, d.export_state);
             }
             break;
         }
     }
+}
+
+void CommitPreparedSchemes(std::vector<cece::PhysicsScheme*>& prepared_schemes) {
+    for (auto* scheme : prepared_schemes) scheme->CommitStep();
+    prepared_schemes.clear();
+}
+
+void AbortPreparedSchemes(std::vector<cece::PhysicsScheme*>& prepared_schemes) noexcept {
+    for (auto scheme = prepared_schemes.rbegin(); scheme != prepared_schemes.rend(); ++scheme) (*scheme)->AbortStep();
+    prepared_schemes.clear();
 }
 
 void ExecuteStackingEngine(cece::CeceInternalData& d, int hour, int day_of_week, int month = 0, std::int64_t elapsed_seconds = 0) {
@@ -72,7 +88,8 @@ void ExecuteStackingEngine(cece::CeceInternalData& d, int hour, int day_of_week,
     }
 }
 
-void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent* comp, const cece::StepResult& step, bool& ingested) {
+void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent* comp, const cece::StepResult& step, bool& ingested,
+                          std::vector<cece::PhysicsScheme*>& prepared_schemes) {
     switch (comp->type) {
         case cece::ComponentType::kDataStream: {
             if (!ingested) {
@@ -82,7 +99,7 @@ void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent
             break;
         }
         case cece::ComponentType::kPhysicsScheme: {
-            RunPhysicsSchemeByName(d, comp->name);
+            RunPhysicsSchemeByName(d, comp->name, {step.elapsed_seconds, d.clock->StartEpochSeconds()}, prepared_schemes);
             break;
         }
         case cece::ComponentType::kStackingEngine: {
@@ -92,7 +109,7 @@ void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent
     }
 }
 
-void ExecuteStepClockGated(cece::CeceInternalData& d, int* rc) {
+void ExecuteStepClockGated(cece::CeceInternalData& d, int* rc, std::vector<cece::PhysicsScheme*>& prepared_schemes) {
     cece::StepResult step = d.clock->Advance();
 
     if (step.due_components.empty()) {
@@ -107,7 +124,7 @@ void ExecuteStepClockGated(cece::CeceInternalData& d, int* rc) {
 
     bool ingested = false;
     for (const auto* comp : step.due_components) {
-        ExecuteClockComponent(d, comp, step, ingested);
+        ExecuteClockComponent(d, comp, step, ingested, prepared_schemes);
     }
 
     if (step.simulation_complete) {
@@ -120,7 +137,8 @@ void ExecuteStepUnconditional(cece::CeceInternalData& d, int hour, int day_of_we
 
     IngestEmissions(d);
 
-    for (auto& scheme : d.active_schemes) {
+    for (std::size_t i = 0; i < d.active_schemes.size(); ++i) {
+        auto& scheme = d.active_schemes[i];
         if (scheme) {
             scheme->Run(d.import_state, d.export_state);
         }
@@ -186,6 +204,7 @@ extern "C" {
  */
 void cece_core_run(void* data_ptr, int hour, int day_of_week, int* rc) {
     *rc = 0;
+    std::vector<cece::PhysicsScheme*> prepared_schemes;
     try {
         auto* d = static_cast<cece::CeceInternalData*>(data_ptr);
         if (!d) {
@@ -195,17 +214,20 @@ void cece_core_run(void* data_ptr, int hour, int day_of_week, int* rc) {
         }
 
         if (d->clock) {
-            ExecuteStepClockGated(*d, rc);
+            ExecuteStepClockGated(*d, rc, prepared_schemes);
         } else {
             ExecuteStepUnconditional(*d, hour, day_of_week);
         }
 
         SyncAndCopyState(*d);
+        CommitPreparedSchemes(prepared_schemes);
 
     } catch (const std::exception& e) {
+        AbortPreparedSchemes(prepared_schemes);
         CECE_LOG_ERROR("CECE_Run: "s + e.what() + "\n");
         *rc = -1;
     } catch (...) {
+        AbortPreparedSchemes(prepared_schemes);
         CECE_LOG_ERROR("CECE_Run: unknown\n");
         *rc = -1;
     }

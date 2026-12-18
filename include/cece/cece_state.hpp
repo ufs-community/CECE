@@ -36,6 +36,9 @@ struct CeceImportState {
 struct CeceExportState {
     /// Map of field names to their respective DualViews.
     std::unordered_map<std::string, DualView3D> fields;
+    /// Rank-local latitude band metadata used by surface export schemes.
+    int j0 = 0;
+    int ny_local = -1;
 };
 
 /**
