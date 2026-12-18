@@ -167,6 +167,7 @@ cece_add_gtest(test_clock_operations_unit NO_CECE)
 cece_add_gtest(
   test_driver_integration_end_to_end
   NO_CECE
+  MPI_LAUNCHER
   PROPERTIES ENVIRONMENT "${CECE_TEST_MPI_ROOT_ENVIRONMENT}"
 )
 if(netCDF_FOUND)

@@ -36,7 +36,7 @@ extern "C" {
 
 /// Opaque simulation handle. Produced by cece_sim_create, consumed by
 /// cece_sim_step / cece_sim_finalize. Not dereferenced by callers.
-typedef struct CeceSimulation CeceSimulation;
+typedef void CeceSimulation;
 
 /// Topology of the resolved target grid. Mirrors the writer's GridType
 /// classification (Rectilinear / Curvilinear / Unstructured).
@@ -93,7 +93,8 @@ typedef struct CeceGridSpec {
  * @param rc           0 on success, < 0 on failure (a named diagnostic is
  *                     logged). Never a silent fallback.
  */
-void cece_sim_create(const char* config_path, int path_len, const CeceGridSpec* grid, int mpi_comm_f, CeceSimulation** out_sim, int* rc);
+void cece_sim_create(void* cece_data, const char* config_path, int path_len, const CeceGridSpec* grid, int mpi_comm_f, CeceSimulation** out_sim,
+                     int* rc);
 
 /**
  * @brief Advance one timestep.
