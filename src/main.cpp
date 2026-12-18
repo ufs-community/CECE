@@ -70,17 +70,17 @@ int main(int argc, char* argv[]) {
         // Set config file path dynamically
         cece_set_config_file_path(config_file.c_str(), static_cast<int>(config_file.string().length()));
 
+        // Configure run logging (optional log file, per-rank stdout suppression)
+        // and print the startup banner. Shared with the NUOPC cap so behavior is
+        // identical regardless of how CECE is launched.
+        cece_run_log_setup(config_file.c_str(), config_file.string().length());
+
         void* cece_data;
         int rc = 0;
         cece_core_initialize_p1(&cece_data, &rc);
 
         // --- Load configuration up front (grid, timing, streams parsed below) ---
         const cece::CeceConfig& config = static_cast<cece::CeceInternalData*>(cece_data)->config;
-
-        // Configure run logging (optional log file, per-rank stdout suppression)
-        // and print the startup banner. Shared with the NUOPC cap so behavior is
-        // identical regardless of how CECE is launched.
-        cece_run_log_setup(config_file.c_str(), config_file.string().length());
 
         // 3. Resolve the target grid: named regular grids (F/R), an explicit or
         //    stream-inferred gridspec file read through AMIO, or uniform extents

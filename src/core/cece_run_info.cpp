@@ -148,13 +148,6 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     // Capture the real stdout (rank-0 tee or console) for fatal-error reporting.
     cece::SetRealStdoutBuf(std::cout.rdbuf());
 
-    // Suppress routine stdout on non-root ranks.
-    if (!stdout_redirected && my_rank != 0) {
-        auto* cout_null_sink = new std::ofstream("/dev/null");
-        std::cout.rdbuf(cout_null_sink->rdbuf());
-        stdout_redirected = true;
-    }
-
     // Only rank 0 renders the banner (others are suppressed anyway).
     if (my_rank != 0) {
         return;
