@@ -22,7 +22,9 @@
 #include <utility>
 #include <vector>
 
+#include "cece/cece_c_api.h"
 #include "cece/cece_fatal.hpp"
+#include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_simulation.hpp"
 
@@ -134,7 +136,8 @@ bool abi_copy_str(const std::string& value, const char* label, char* buf, int bu
 
 extern "C" {
 
-void cece_sim_create(const char* config_path, int path_len, const CeceGridSpec* grid, int mpi_comm_f, CeceSimulation** out_sim, int* rc) {
+void cece_sim_create(void* cece_data, const char* config_path, int path_len, const CeceGridSpec* grid, int mpi_comm_f, CeceSimulation** out_sim,
+                     int* rc) {
     set_out(rc, 0);
     set_out(out_sim, nullptr);
     if (config_path == nullptr || grid == nullptr || out_sim == nullptr || rc == nullptr) {
@@ -146,7 +149,7 @@ void cece_sim_create(const char* config_path, int path_len, const CeceGridSpec* 
     const cece::GridSpec spec = to_grid_spec(*grid);
     MPI_Comm comm = (mpi_comm_f != 0) ? MPI_Comm_f2c(static_cast<MPI_Fint>(mpi_comm_f)) : MPI_COMM_WORLD;
 
-    auto sim = cece::CeceSimulation::create(path, spec, comm, rc);
+    auto sim = cece::CeceSimulation::create(static_cast<cece::CeceInternalData*>(cece_data), path, spec, comm, rc);
     if (sim) {
         *out_sim = reinterpret_cast<CeceSimulation*>(sim.release());
     }
@@ -191,6 +194,17 @@ void cece_sim_create_from_yaml(const char* config_path, int path_len, int mpi_co
         set_out(rc, -1);
         return;
     }
+    // Initialize Kokkos for cece::GridSpec::from_yaml
+    // TODO: Work out how to call GridSpec::from_yaml with output from this function
+    cece_set_config_file_path(config_path, path_len);
+    cece::CeceInternalData* cece_data;
+    cece_core_initialize_p1(reinterpret_cast<void**>(&cece_data), rc);
+    if (*rc != 0) {
+        int tmp_rc = *rc;
+        cece_core_finalize(static_cast<void*>(cece_data), rc);
+        *rc = tmp_rc;
+        return;
+    }
 
     // Standalone (no parent grid) branch: resolve the grid from YAML with the
     // exact same code the C++ driver runs, then build the simulation on it.
@@ -213,9 +227,10 @@ void cece_sim_create_from_yaml(const char* config_path, int path_len, int mpi_co
         c_grid.gridspec_file = spec.gridspec_file.empty() ? nullptr : spec.gridspec_file.c_str();
         c_grid.gridspec_file_len = static_cast<int>(spec.gridspec_file.string().size());
 
-        cece_sim_create(path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
+        cece_sim_create(cece_data, path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
     } catch (const std::exception& e) {
         cece::LogFatal(std::string("[SIM FATAL] cece_sim_create_from_yaml grid resolution failed: ") + e.what());
+        cece_core_finalize(static_cast<void*>(cece_data), rc);
         set_out(rc, -1);
         set_out(out_sim, nullptr);
     }
@@ -355,7 +370,7 @@ void cece_sim_create_from_esmf(const char* config_path, int path_len, int nx, in
         c_grid.gridspec_file = nullptr;
         c_grid.gridspec_file_len = 0;
 
-        cece_sim_create(path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
+        cece_sim_create(nullptr, path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
     } catch (const std::exception& e) {
         cece::LogFatal(std::string("[SIM FATAL] cece_sim_create_from_esmf rejected the grid: ") + e.what());
         set_out(rc, -1);

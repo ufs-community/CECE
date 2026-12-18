@@ -81,7 +81,8 @@ void DecomposeIso8601(const std::string& iso, int& hour, int& day_of_week) {
 
 }  // namespace
 
-std::unique_ptr<CeceSimulation> CeceSimulation::create(const fs::path& config_path, const GridSpec& grid, MPI_Comm comm, int* rc_out) {
+std::unique_ptr<CeceSimulation> CeceSimulation::create(CeceInternalData* cece_data, const fs::path& config_path, const GridSpec& grid, MPI_Comm comm,
+                                                       int* rc_out) {
     if (rc_out) {
         *rc_out = 0;
     }
@@ -89,7 +90,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create(const fs::path& config_pa
     // lives in create_internal; any throw becomes a logged failure return,
     // and the unwinding unique_ptr finalizes whatever state was allocated.
     try {
-        return create_internal(config_path, grid, comm, rc_out);
+        return create_internal(cece_data, config_path, grid, comm, rc_out);
     } catch (const std::exception& e) {
         CECE_LOG_ERROR(std::string{"[SIM] initialization threw: "} + e.what());
         if (rc_out) {
@@ -99,7 +100,8 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create(const fs::path& config_pa
     }
 }
 
-std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& config_path, const GridSpec& grid, MPI_Comm comm, int* rc_out) {
+std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(CeceInternalData* cece_data, const fs::path& config_path, const GridSpec& grid,
+                                                                MPI_Comm comm, int* rc_out) {
     auto fail = [&](int code, const std::string& msg) {
         CECE_LOG_ERROR("[SIM] " + msg);
         if (rc_out) {
@@ -146,9 +148,13 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
     int rc = 0;
 
     // 2. Phase 1: allocate internal structures (StackingEngine, DiagnosticManager).
-    cece_core_initialize_p1(&sim->core_data_ptr_, &rc);
-    if (rc < 0) {
-        return fail(rc, "cece_core_initialize_p1 failed with rc=" + std::to_string(rc));
+    if (cece_data == nullptr) {
+        cece_core_initialize_p1(&sim->core_data_ptr_, &rc);
+        if (rc < 0) {
+            return fail(rc, "cece_core_initialize_p1 failed with rc=" + std::to_string(rc));
+        }
+    } else {
+        sim->core_data_ptr_ = cece_data;
     }
 
     // 3. Realize: validate and lock configuration.
