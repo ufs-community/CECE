@@ -7,6 +7,8 @@
 #include <limits>
 #include <vector>
 
+#include <mpi.h>
+
 #include "cece/cece_c_api.h"
 #include "cece/cece_fire_input.hpp"
 #include "cece/cece_fire_io.hpp"
@@ -160,6 +162,39 @@ TEST(test_fire_runtime, TargetSpecificExportsOnlyLocalBandAndClearsUpperLevels) 
     output.modify_host();
     scheme.Run(imports, exports);
     EXPECT_NEAR(host(0, 0, 0), 20.0 / (50.0 * 3600.0), 1e-14);
+    for (int k = 1; k < 4; ++k) EXPECT_DOUBLE_EQ(host(0, 0, k), 0);
+}
+
+TEST(test_fire_runtime, TwoRankFireExportsUseEachRanksLocalBand) {
+    int rank = 0, size = 1;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+    ASSERT_LE(size, 2);
+
+    auto grid = std::make_shared<const cece::FireGrid>(
+        cece::FireGridDefinition{"mpi-band-grid", std::string(64, 'b'), 1, 2, {0, 0}, {-1, 1},
+                                 {{{-1, 1, 1, -1}, {-1, 1, 1, -1}}}, {{{-2, -2, 0, 0}, {0, 0, 2, 2}}},
+                                 {25, 50}, "EPSG:4326", cece::FireLongitudeConvention::Minus180To180});
+    auto metadata = ProviderInventory().Data().identity.Metadata();
+    metadata.grid_definition = grid;
+
+    cece::FireScheme scheme;
+    auto options = conf::Config::from_string("chemistry_state: target_specific\ntarget_id: mechanism-a\ntarget_version: 3\n");
+    scheme.Initialize(options.root(), nullptr);
+    scheme.StageTargetSpecificInventory(
+        {cece::FireInputIdentity(metadata), "mechanism-a", "3", {{"CO", "kg"}}, rank == 0 ? std::vector<double>{5, 20} : std::vector<double>{5, 20}});
+
+    cece::CeceExportState exports;
+    exports.j0 = rank;
+    exports.ny_local = 1;
+    exports.fields.emplace("FIRE_CO", cece::DualView3D("FIRE_CO", 1, 1, 4));
+    cece::CeceImportState imports;
+    scheme.Run(imports, exports);
+
+    auto& output = exports.fields.at("FIRE_CO");
+    auto host = output.view_host();
+    const double expected = rank == 0 ? 5.0 / (25.0 * 3600.0) : 20.0 / (50.0 * 3600.0);
+    EXPECT_NEAR(host(0, 0, 0), expected, 1e-14);
     for (int k = 1; k < 4; ++k) EXPECT_DOUBLE_EQ(host(0, 0, k), 0);
 }
 

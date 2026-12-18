@@ -254,6 +254,49 @@ nuopc:
     EXPECT_EQ(count, 0);
 }
 
+TEST_F(CouplingConfigTest, CoupledOnlyFireExportIsAdvertisedWithoutOutputFields) {
+    WriteFile(path_, R"YAML(
+species:
+  co:
+    - field: "CO_A"
+      operation: "add"
+physics_schemes:
+  - name: fire
+    options:
+      mode: product
+      input_provider: prepared
+      input_manifest: prepared.yaml
+      product_adapter: gbbepx
+      product_time_allocation: uniform
+      cutoff_mode: fixed
+      availability_cutoff: "2022-07-02T00:00:00Z"
+      mechanism_file: mechanism.yaml
+      fire_mapping_file: profile.yaml
+      target_id: CB6
+      target_version: synthetic-v1
+output:
+  enabled: false
+nuopc:
+  export_fields:
+    FIRE_CO:
+      standard_name: fire_carbon_monoxide_flux
+      units: "kg m-2 s-1"
+)YAML");
+    int count = -1, rc = -1;
+    cece_nuopc_export_count(path_.c_str(), static_cast<int>(path_.native().size()), &count, &rc);
+    EXPECT_EQ(rc, 0);
+    EXPECT_EQ(count, 1);
+
+    char key[256], std_name[256], units[256], name[256];
+    int key_len = 0, std_len = 0, units_len = 0, name_len = 0;
+    rc = -1;
+    cece_nuopc_export_spec(path_.c_str(), static_cast<int>(path_.native().size()), 0, key, sizeof(key), &key_len, std_name, sizeof(std_name),
+                           &std_len, units, sizeof(units), &units_len, name, sizeof(name), &name_len, &rc);
+    EXPECT_EQ(rc, 0);
+    EXPECT_EQ(std::string(key, key_len), "FIRE_CO");
+    EXPECT_EQ(std::string(units, units_len), "kg m-2 s-1");
+}
+
 TEST_F(CouplingConfigTest, QuerySpecReturnsAlphabeticalOrderAndDefaults) {
     WriteFile(path_, WithNuopc(R"YAML(nuopc:
   export_fields:

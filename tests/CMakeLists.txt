@@ -144,7 +144,8 @@ cece_add_gtest(test_fire_science LINK yaml-cpp::yaml-cpp SOURCE_DIR_DEFINE)
 cece_add_gtest(test_fire_reconstruction)
 cece_add_gtest(test_fire_speciation LINK yaml-cpp::yaml-cpp SOURCE_DIR_DEFINE)
 cece_add_gtest(test_fire_products SOURCE_DIR_DEFINE)
-cece_add_gtest(test_fire_runtime MAIN KOKKOS SOURCE_DIR_DEFINE)
+cece_add_gtest(test_fire_runtime MAIN MPI_KOKKOS SOURCE_DIR_DEFINE NO_DISCOVER)
+cece_add_mpi_tests(test_fire_runtime NP 1 2)
 cece_add_gtest(test_fire_conservation MAIN KOKKOS SOURCE_DIR_DEFINE)
 
 # Support utilities

@@ -95,7 +95,14 @@ std::vector<double> ReadDoubles(int file, const std::string& path, std::string_v
         throw std::invalid_argument("variable '" + std::string(variable) + "' size disagrees with its grid dimensions in '" + path + "'");
     }
     std::vector<double> values(count);
-    NetcdfCheck(nc_get_var_double(file, id, values.data()), "cannot read variable '" + std::string(variable) + "'", path);
+    std::vector<std::size_t> start(rank, 0);
+    std::vector<std::size_t> length(rank);
+    for (int dimension = 0; dimension < rank; ++dimension) {
+        NetcdfCheck(nc_inq_dimlen(file, dimids[dimension], &length[dimension]),
+                    "cannot read dimension for variable '" + std::string(variable) + "'", path);
+    }
+    NetcdfCheck(nc_get_vara_double(file, id, start.data(), length.data(), values.data()),
+                "cannot read variable '" + std::string(variable) + "'", path);
     if (!std::all_of(values.begin(), values.end(), [](double value) { return std::isfinite(value); })) {
         throw std::invalid_argument("nonfinite values in '" + std::string(variable) + "' in '" + path + "'");
     }
@@ -643,7 +650,14 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             throw std::invalid_argument("quality_state dimensions disagree with the prepared grid");
         }
         std::vector<signed char> values(dimensions.cells);
-        NetcdfCheck(nc_get_var_schar(file, quality_id, values.data()), "cannot read quality_state variable", path);
+        std::vector<std::size_t> start(quality_dimids.size(), 0);
+        std::vector<std::size_t> count(quality_dimids.size());
+        for (std::size_t dimension = 0; dimension < quality_dimids.size(); ++dimension) {
+            NetcdfCheck(nc_inq_dimlen(file, quality_dimids[dimension], &count[dimension]),
+                        "cannot read quality_state dimension", path);
+        }
+        NetcdfCheck(nc_get_vara_schar(file, quality_id, start.data(), count.data(), values.data()),
+                    "cannot read quality_state variable", path);
         std::vector<FireQualityState> quality;
         quality.reserve(dimensions.cells);
         for (const auto value : values) {

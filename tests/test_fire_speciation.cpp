@@ -522,6 +522,14 @@ TEST(test_fire_speciation, SyntheticMapperPreservesComponentsAndTypedMassBudgets
         if (mapping.source_species == cece::FireBulkSpecies::CO) mapping.factor *= 0.9;
     }
     EXPECT_THROW(cece::MapFireBulkInventory(inventory, incorrect_partition, {cece::FireBulkSpecies::CO}), std::runtime_error);
+    auto incorrect_molar_partition = profile;
+    for (auto& mapping : incorrect_molar_partition.mappings) {
+        if (mapping.source_species == cece::FireBulkSpecies::CO) {
+            mapping.basis = cece::FireMappingBasis::Molar;
+            mapping.factor = 0.9;
+        }
+    }
+    EXPECT_THROW(cece::MapFireBulkInventory(inventory, incorrect_molar_partition, {cece::FireBulkSpecies::CO}), std::runtime_error);
     EXPECT_EQ(mapped.component_ids, (std::vector<std::string>{"a", "b"}));
     EXPECT_EQ(mapped.component_profiles.at("b").composition.id, "composition-b");
     ASSERT_EQ(mapped.fields.size(), 4);

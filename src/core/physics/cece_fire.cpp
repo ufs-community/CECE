@@ -721,6 +721,32 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
         throw std::invalid_argument("Fire NOX input reference mass does not match the target profile partition");
     }
 
+    if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition) {
+        for (const auto species : required) {
+            if (species == FireBulkSpecies::NOX && profile.nox_partition &&
+                profile.nox_partition->partition_basis == FireNoxPartitionBasis::MolarEquivalent) {
+                continue;
+            }
+            std::map<std::string, double> factor_totals;
+            for (const auto& mapping : profile.mappings) {
+                if (mapping.source_species == species) {
+                    const std::string composition_key =
+                        mapping.composition_profile ? mapping.composition_profile->id : "__invariant__";
+                    factor_totals[composition_key] += mapping.factor;
+                }
+            }
+            for (const auto& [composition, total] : factor_totals) {
+                (void)composition;
+                if (!std::isfinite(total) ||
+                    std::abs(total - 1) >
+                        profile.budget_tolerances.absolute + profile.budget_tolerances.relative * 1.0) {
+                    throw std::runtime_error("Fire partition factor fails budget tolerance for '" +
+                                             std::string(FireSpeciesName(species)) + "'");
+                }
+            }
+        }
+    }
+
     for (const auto species : required) {
         const bool composition_specific = std::any_of(profile.mappings.begin(), profile.mappings.end(), [&](const auto& mapping) {
             return mapping.source_species == species && mapping.composition_profile.has_value();
@@ -778,7 +804,6 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
     const auto& conversions = profile.conversion_factors;
     for (std::size_t component = 0; component < component_count; ++component) {
         std::map<FireBulkSpecies, double> partition_output;
-        std::set<FireBulkSpecies> non_mass_partition;
         for (const auto& mapping : profile.mappings) {
             if (!required.contains(mapping.source_species)) continue;
             if (mapping.composition_profile) {
@@ -814,21 +839,18 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
                 }
                 result.values[(component * result.fields.size() + target_index) * cells + cell] += quantity;
                 budgets[{mapping.target_species, mapping.output_unit}] += quantity;
-                if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition && mapping.basis == FireMappingBasis::Mass) {
-                    double equivalent = quantity;
-                    if (mapping.source_species == FireBulkSpecies::NOX && profile.nox_partition &&
-                        profile.nox_partition->partition_basis == FireNoxPartitionBasis::MolarEquivalent) {
-                        equivalent *= conversions.source_molecular_weights_g_mol.at(FireBulkSpecies::NOX) /
-                                      conversions.target_molecular_weights_g_mol.at(mapping.target_species);
+                if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition) {
+                    double equivalent_output = quantity;
+                    if (mapping.basis == FireMappingBasis::Mass && mapping.source_species == FireBulkSpecies::NOX &&
+                        profile.nox_partition && profile.nox_partition->partition_basis == FireNoxPartitionBasis::MolarEquivalent) {
+                        equivalent_output *= conversions.source_molecular_weights_g_mol.at(FireBulkSpecies::NOX) /
+                                             conversions.target_molecular_weights_g_mol.at(mapping.target_species);
                     }
-                    partition_output[mapping.source_species] += equivalent;
-                } else if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition) {
-                    non_mass_partition.insert(mapping.source_species);
+                    if (mapping.basis == FireMappingBasis::Mass) partition_output[mapping.source_species] += equivalent_output;
                 }
             }
         }
         for (const auto& [species, output] : partition_output) {
-            if (non_mass_partition.contains(species)) continue;
             double input = 0;
             for (std::size_t cell = 0; cell < cells; ++cell) input += inventory.ComponentMassKg(component, species, cell);
             if (species == FireBulkSpecies::OC && profile.oc_om_policy.kind == FireOcOmPolicyKind::ConvertWithFactor) {
@@ -836,7 +858,7 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
             }
             if (!std::isfinite(input) || !std::isfinite(output) ||
                 std::abs(output - input) > profile.budget_tolerances.absolute + profile.budget_tolerances.relative * std::abs(input)) {
-                throw std::runtime_error("Fire mass partition fails budget tolerance for '" + std::string(FireSpeciesName(species)) + "'");
+                throw std::runtime_error("Fire partition fails budget tolerance for '" + std::string(FireSpeciesName(species)) + "'");
             }
         }
     }
