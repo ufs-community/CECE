@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "cece/cece_band_decomposition.hpp"
+#include "cece/cece_internal.hpp"
 
 namespace cece {
 
@@ -142,7 +143,8 @@ class CeceSimulation {
     /// logging a named diagnostic (bad grid, core init failure, ...).
     /// mpi_comm is the real MPI communicator for band decomposition and the
     /// writer gather (MPI_COMM_WORLD in both drivers today).
-    static std::unique_ptr<CeceSimulation> create(const std::filesystem::path& config_path, const GridSpec& grid, MPI_Comm comm, int* rc_out);
+    static std::unique_ptr<CeceSimulation> create(CeceInternalData* cece_data, const std::filesystem::path& config_path, const GridSpec& grid,
+                                                  MPI_Comm comm, int* rc_out);
 
     /// Advance one timestep: ingest at step_start_iso, run the compute core,
     /// write the output record stamped with elapsed time derived from
@@ -274,8 +276,8 @@ class CeceSimulation {
     /// catch-all so no exception can cross the C ABI, and turns thrown
     /// diagnostics into the logged failure return. Reports status through
     /// rc_out exactly like create().
-    static std::unique_ptr<CeceSimulation> create_internal(const std::filesystem::path& config_path, const GridSpec& grid, MPI_Comm comm,
-                                                           int* rc_out);
+    static std::unique_ptr<CeceSimulation> create_internal(CeceInternalData* cece_data, const std::filesystem::path& config_path,
+                                                           const GridSpec& grid, MPI_Comm comm, int* rc_out);
 
     CeceSimulation() = default;
 
