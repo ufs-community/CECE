@@ -56,6 +56,11 @@ class FireRuntimeAdapter {
 /// Factory for a provider-specific runtime adapter.
 using FireRuntimeAdapterFactory = std::function<std::unique_ptr<FireRuntimeAdapter>()>;
 
+/// Load and validate a target profile outside the core library.
+using FireTargetProfileLoader = std::function<FireTargetProfile(const std::string&, const std::string&, const std::string&)>;
+void RegisterFireTargetProfileLoader(FireTargetProfileLoader loader);
+FireTargetProfile LoadRegisteredFireTargetProfile(const std::string& path, const std::string& target_id, const std::string& target_version);
+
 /// Register one adapter factory for a provider.
 void RegisterFireRuntimeAdapter(FireInputProvider provider, FireRuntimeAdapterFactory factory);
 /// Construct the registered adapter for a provider.

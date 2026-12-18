@@ -606,9 +606,12 @@ mappings; the Phase 3 invariant product examples do not require them. FRP
 derivation still requires its applicable biome/composition identities. This
 does not imply chemistry certification.
 
-Product and prepared-interval NetCDF reads and normalized-product writes use
-AMIO with bounded, rank-local selections. YAML profile loading and file
-checksum verification still use the configuration and filesystem APIs.
+Product and prepared-interval NetCDF reads, normalized-product writes, and
+byte streams for fire profiles and checksums use rank-local AMIO I/O. YAML is
+parsed by CONF from the same bytes used for its digest. Hosts that initialize
+the core directly must register a target-profile loader before initializing a
+bulk fire scheme; the driver provides `RegisterFireProfileLoader()`. Coupled
+hosts can instead register their own loader via `RegisterFireTargetProfileLoader()`.
 
 Build the writer and run preparation with:
 

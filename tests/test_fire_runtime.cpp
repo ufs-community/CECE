@@ -176,12 +176,63 @@ TEST(test_fire_runtime, ContentVerificationUsesKnownSha256AndReadsChangedFiles) 
     EXPECT_NE(cece::FireContentSha256(binary), cece::FireContentSha256("a"));
     ProviderFile file;
     EXPECT_EQ(cece::FireFileSha256(file.path), kAbcSha256);
+    file.Write(binary);
+    EXPECT_EQ(cece::FireFileSha256(file.path), cece::FireContentSha256(binary));
+    file.Write("");
+    EXPECT_EQ(cece::FireFileSha256(file.path), cece::FireContentSha256(""));
     file.Write(std::string(1000000, 'a'));
     EXPECT_EQ(cece::FireFileSha256(file.path), cece::FireContentSha256(std::string(1000000, 'a')));
     EXPECT_THROW(cece::FireFileSha256(file.path + ".missing"), std::runtime_error);
 }
 
+TEST(test_fire_runtime, AmioStreamsBytesInBoundedChunksAndPropagatesFailures) {
+    ProviderFile file;
+    const std::string bytes = std::string(65536, 'a') + std::string("\0b", 2);
+    file.Write(bytes);
+    struct State {
+        std::string bytes;
+        std::size_t chunks = 0;
+        std::size_t largest = 0;
+    } state;
+    const auto receive = [](const void* data, std::size_t size, void* context) -> amio_status_t {
+        auto& current = *static_cast<State*>(context);
+        current.bytes.append(static_cast<const char*>(data), size);
+        current.largest = std::max(current.largest, size);
+        ++current.chunks;
+        return AMIO_OK;
+    };
+    EXPECT_EQ(amio_stream_file(file.path.c_str(), receive, &state), AMIO_OK);
+    EXPECT_EQ(state.bytes, bytes);
+    EXPECT_EQ(state.chunks, 2);
+    EXPECT_LE(state.largest, 65536);
+    const auto reject = [](const void*, std::size_t, void*) -> amio_status_t { return AMIO_ERR_INVALID_POLICY; };
+    EXPECT_EQ(amio_stream_file(file.path.c_str(), reject, nullptr), AMIO_ERR_INVALID_POLICY);
+    EXPECT_EQ(amio_stream_file(nullptr, receive, &state), AMIO_ERR_INVALID_INPUT);
+    EXPECT_EQ(amio_stream_file(file.path.c_str(), nullptr, &state), AMIO_ERR_INVALID_INPUT);
+    EXPECT_EQ(amio_stream_file((file.path + ".missing").c_str(), receive, &state), AMIO_ERR_BACKEND_FAILURE);
+    file.Write("");
+    state = {};
+    EXPECT_EQ(amio_stream_file(file.path.c_str(), receive, &state), AMIO_OK);
+    EXPECT_EQ(state.chunks, 0);
+}
+
+TEST(test_fire_runtime, AmioProfileLoadingAndHashingAreRankLocal) {
+    int rank = 0;
+    ASSERT_EQ(MPI_Comm_rank(MPI_COMM_WORLD, &rank), MPI_SUCCESS);
+    if (rank == 0) {
+        try {
+            const auto path = std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_target_profile.yaml";
+            const auto profile = cece::LoadFireTargetProfile(path, "SYNTHETIC", "test-v1");
+            EXPECT_EQ(profile.identity.content_sha256, cece::FireFileSha256(path));
+        } catch (const std::exception& error) {
+            ADD_FAILURE() << error.what();
+        }
+    }
+    ASSERT_EQ(MPI_Barrier(MPI_COMM_WORLD), MPI_SUCCESS);
+}
+
 TEST(test_fire_runtime, RegisteredFireSchemeMapsBulkMassAndExportsSurfaceFlux) {
+    cece::RegisterFireProfileLoader();
     cece::PhysicsSchemeConfig scheme_config;
     scheme_config.name = "fire";
     auto scheme = cece::PhysicsFactory::CreateScheme(scheme_config);
@@ -210,7 +261,17 @@ TEST(test_fire_runtime, RegisteredFireSchemeMapsBulkMassAndExportsSurfaceFlux) {
     EXPECT_THROW(fire_scheme->Run(imports, exports), std::runtime_error);
 }
 
+TEST(test_fire_runtime, RegisteredProfileLoaderValidatesTargetIdentity) {
+    cece::RegisterFireProfileLoader();
+    EXPECT_NO_THROW(cece::RegisterFireProfileLoader());
+    const auto path = std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_target_profile.yaml";
+    EXPECT_EQ(cece::LoadRegisteredFireTargetProfile(path, "SYNTHETIC", "test-v1").target_id, "SYNTHETIC");
+    EXPECT_THROW(cece::LoadRegisteredFireTargetProfile(path, "SYNTHETIC", "wrong-version"), std::invalid_argument);
+    EXPECT_THROW(cece::RegisterFireTargetProfileLoader(cece::LoadFireTargetProfile), std::logic_error);
+}
+
 TEST(test_fire_runtime, OmittedRequestedSpeciesUsesCanonicalDefault) {
+    cece::RegisterFireProfileLoader();
     cece::FireScheme scheme;
     const auto path = std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_target_profile.yaml";
     auto defaults = conf::Config::from_string("target_id: SYNTHETIC\ntarget_version: test-v1\nfire_mapping_file: " + path + "\n");
@@ -279,6 +340,7 @@ TEST(test_fire_runtime, TwoRankFireExportsUseEachRanksLocalBand) {
 }
 
 TEST(test_fire_runtime, NativeDiagnosticsRemainSeparateFromMappedEmissions) {
+    cece::RegisterFireProfileLoader();
     cece::FireScheme scheme;
     auto options = conf::Config::from_string(
         "chemistry_state: bulk\n"
@@ -381,6 +443,7 @@ std::string FireSchemeOptions() {
 }
 
 MockFireRuntimeAdapter* ConfigureCoreFireRuntime(cece::CeceInternalData& state, bool fail_prepare = false, bool fail_commit = false) {
+    cece::RegisterFireProfileLoader();
     cece::PhysicsSchemeConfig config;
     config.name = "fire";
     config.refresh_interval_seconds = 3600;
@@ -434,6 +497,7 @@ TEST(test_fire_runtime, UtcTimestampCanBeDerivedFromClockEpochSeconds) {
 }
 
 TEST(test_fire_runtime, FireExportDescriptorsRequireConfiguredFieldsAndFluxUnits) {
+    cece::RegisterFireProfileLoader();
     const auto bulk_config = conf::Config::from_string(FireSchemeOptions());
     cece::FireScheme bulk_scheme;
     bulk_scheme.Initialize(bulk_config.root(), nullptr);

@@ -19,6 +19,11 @@ std::mutex& AdapterFactoriesMutex() {
     return mutex;
 }
 
+FireTargetProfileLoader& TargetProfileLoader() {
+    static FireTargetProfileLoader loader;
+    return loader;
+}
+
 std::vector<std::string> FireExportNames(const CeceConfig& config, const FireScheme& scheme) {
     auto names = scheme.ExportFieldNames();
     if (!names.empty()) return names;
@@ -33,6 +38,23 @@ std::vector<std::string> FireExportNames(const CeceConfig& config, const FireSch
 }
 
 }  // namespace
+
+void RegisterFireTargetProfileLoader(FireTargetProfileLoader loader) {
+    if (!loader) throw std::invalid_argument("Fire target profile loader must be callable");
+    std::lock_guard lock(AdapterFactoriesMutex());
+    if (TargetProfileLoader()) throw std::logic_error("Fire target profile loader is already registered");
+    TargetProfileLoader() = std::move(loader);
+}
+
+FireTargetProfile LoadRegisteredFireTargetProfile(const std::string& path, const std::string& target_id, const std::string& target_version) {
+    FireTargetProfileLoader loader;
+    {
+        std::lock_guard lock(AdapterFactoriesMutex());
+        loader = TargetProfileLoader();
+    }
+    if (!loader) throw std::runtime_error("No fire target profile loader is registered");
+    return loader(path, target_id, target_version);
+}
 
 void RegisterFireRuntimeAdapter(FireInputProvider provider, FireRuntimeAdapterFactory factory) {
     if (!factory) throw std::invalid_argument("Fire runtime adapter factory must be callable");

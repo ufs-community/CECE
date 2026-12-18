@@ -178,7 +178,7 @@ class FireScheme final : public BasePhysicsScheme {
 };
 
 /**
- * Load and structurally validate a hash-pinned target profile.
+ * Driver-provided loader for a hash-pinned target profile.
  *
  * This loader verifies every referenced asset's bytes but deliberately accepts
  * only test-only profiles. Scientific certification and production eligibility

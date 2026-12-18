@@ -147,6 +147,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(const fs::path& 
     int rc = 0;
 
     // 2. Phase 1: allocate internal structures (StackingEngine, DiagnosticManager).
+    RegisterFireProfileLoader();
     RegisterPreparedFireRuntimeAdapter();
     cece_core_initialize_p1(&sim->core_data_ptr_, &rc);
     if (rc < 0) {

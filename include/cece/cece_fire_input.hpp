@@ -84,6 +84,7 @@ struct FireTemporalAllocationProfile {
     std::vector<FireTemporalWeightSegment> segments;
 };
 
+/// Driver-provided file loader for a temporal allocation profile.
 FireTemporalAllocationProfile LoadFireTemporalAllocationProfile(const std::string& path);
 
 class FireGrid {
@@ -310,6 +311,7 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
 void ValidateFireProductIntervalSet(const std::vector<std::reference_wrapper<const FireProductEmissionsInterval>>& intervals);
 
 std::string FireContentSha256(std::string_view bytes);
+/// Driver-provided bounded file checksum.
 std::string FireFileSha256(const std::string& path);
 
 struct FireCacheContext {
@@ -369,7 +371,7 @@ class FireIntervalProvider {
     FireIntervalProvider(const FireIntervalProvider&) = delete;
     FireIntervalProvider& operator=(const FireIntervalProvider&) = delete;
     ~FireIntervalProvider() = default;
-    // Prepared paths refer to normalized payloads, never the raw source archive.
+    // Driver-provided operation; paths refer to normalized payloads, never raw archives.
     void StagePrepared(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, const std::string& path);
     void StageCoupled(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, std::string_view bytes);
     const FireBulkInventory& Ready(std::size_t slot) const;
@@ -384,7 +386,8 @@ class FireIntervalProvider {
         FireIntervalStatus status;
         std::optional<FireBulkInventory> inventory;
     };
-    void Stage(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, FireInputProvider source, std::string_view content);
+    void Stage(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, FireInputProvider source,
+               const std::function<std::string()>& content_sha256);
     std::string CacheIdentity(const FireBulkInventory& inventory, const FireCacheContext& context) const;
     void ValidateForward(const FireIdentityMetadata& metadata) const;
     FireInputProvider provider_;

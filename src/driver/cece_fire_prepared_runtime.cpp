@@ -19,6 +19,7 @@
 #include "cece/cece_fire_io.hpp"
 #include "cece/cece_fire_runtime.hpp"
 #include "cece_fire_amio.hpp"
+#include "cece_fire_file.hpp"
 #include "conf/config.hpp"
 #include "conf/value.hpp"
 
@@ -179,8 +180,9 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             temporal_profile_ = LoadFireTemporalAllocationProfile(config.product_time_profile);
         }
         manifest_path_ = std::filesystem::canonical(config.input_manifest);
-        manifest_sha256_ = FireFileSha256(manifest_path_.string());
-        manifest_config_.emplace(conf::Config::from_file(manifest_path_.string()));
+        const auto manifest_content = fire_io::ReadTextFile(manifest_path_.string());
+        manifest_sha256_ = FireContentSha256(manifest_content);
+        manifest_config_.emplace(conf::Config::from_string(manifest_content));
         manifest_ = manifest_config_->root();
         ValidateManifest();
         LoadCutoffSchedule();
@@ -439,10 +441,11 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             return;
         }
         const auto schedule_hash = Text(manifest_["cutoff_schedule_sha256"], "manifest.cutoff_schedule_sha256");
-        if (FireFileSha256(config_.cutoff_schedule) != schedule_hash) {
+        const auto content = fire_io::ReadTextFile(std::filesystem::canonical(config_.cutoff_schedule).string());
+        if (FireContentSha256(content) != schedule_hash) {
             throw std::invalid_argument("prepared fire cutoff_schedule SHA256 does not match the normalized manifest");
         }
-        const auto schedule_config = conf::Config::from_file(std::filesystem::canonical(config_.cutoff_schedule).string());
+        const auto schedule_config = conf::Config::from_string(content);
         const auto schedule = schedule_config.root();
         if (schedule["schema_version"].try_int() != 1 || schedule["intervals"].kind() != conf::Node_Kind::Sequence) {
             throw std::invalid_argument("prepared fire cutoff_schedule requires schema_version: 1 and an intervals sequence");

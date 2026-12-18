@@ -7,10 +7,6 @@
 #include <axis/solver/apply.hpp>
 #include <axis/solver/regrid_config.hpp>
 #include <cmath>
-#include <conf/config.hpp>
-#include <conf/value.hpp>
-#include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <set>
@@ -916,85 +912,6 @@ std::string FireContentSha256(std::string_view bytes) {
     return digest.Finish();
 }
 
-std::string FireFileSha256(const std::string& path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) throw std::runtime_error("Cannot open fire input for SHA256 verification: " + path);
-    Sha256 digest;
-    std::array<char, 65536> buffer{};
-    while (input.read(buffer.data(), buffer.size()) || input.gcount() > 0) {
-        digest.Update(std::string_view(buffer.data(), static_cast<std::size_t>(input.gcount())));
-    }
-    if (!input.eof() || input.bad()) throw std::runtime_error("Cannot read fire input for SHA256 verification: " + path);
-    return digest.Finish();
-}
-
-FireTemporalAllocationProfile LoadFireTemporalAllocationProfile(const std::string& path) {
-    if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("Fire temporal profile file not found: " + path);
-    conf::Config file = conf::Config::from_file(path);
-    const auto& root = file.root();
-    const auto invalid = [](std::string_view field, std::string_view reason) {
-        throw std::invalid_argument("Fire temporal profile." + std::string(field) + ": " + std::string(reason));
-    };
-    const std::set<std::string> allowed{"schema_version", "profile_id", "version", "time_basis", "supported_source_cadence_seconds", "weights"};
-    if (root.kind() != conf::Node_Kind::Map) invalid("root", "must be a mapping");
-    for (const auto& key : root.keys()) {
-        if (!allowed.contains(key)) invalid("root", "unknown key '" + key + "'");
-    }
-    if (root["schema_version"].try_int() != std::optional<int>{1}) invalid("schema_version", "only version 1 is supported");
-    const auto nonempty = [&](const conf::Value& node, std::string_view field) {
-        const auto text = node.try_string();
-        if (!text || text->find_first_not_of(" \t\r\n") == std::string::npos) invalid(field, "must be a nonempty string");
-        return *text;
-    };
-    const auto cadence_value = root["supported_source_cadence_seconds"].try_int();
-    const auto cadence = cadence_value.value_or(0);
-    if (!cadence_value || cadence <= 0) invalid("supported_source_cadence_seconds", "must be a positive integer");
-    const auto time_basis = nonempty(root["time_basis"], "time_basis");
-    FireTemporalProfileTimeBasis basis;
-    if (time_basis == "UTC") {
-        basis = FireTemporalProfileTimeBasis::Utc;
-    } else if (time_basis == "local_solar_time") {
-        basis = FireTemporalProfileTimeBasis::LocalSolar;
-    } else {
-        invalid("time_basis", "must be UTC or local_solar_time");
-    }
-    const auto weights = root["weights"];
-    if (weights.kind() != conf::Node_Kind::Sequence || weights.size() == 0) invalid("weights", "must be a nonempty sequence");
-    std::vector<FireTemporalWeightSegment> segments;
-    segments.reserve(weights.size());
-    std::int64_t cursor = 0;
-    double integral = 0;
-    for (std::size_t i = 0; i < weights.size(); ++i) {
-        const auto weight = weights[i];
-        const auto field = "weights[" + std::to_string(i) + "]";
-        if (weight.kind() != conf::Node_Kind::Map) invalid(field, "must be a mapping");
-        const std::set<std::string> weight_keys{"offset_seconds", "duration_seconds", "weight_per_second"};
-        for (const auto& key : weight.keys()) {
-            if (!weight_keys.contains(key)) invalid(field, "unknown key '" + key + "'");
-        }
-        const auto offset = weight["offset_seconds"].try_int();
-        const auto duration = weight["duration_seconds"].try_int();
-        const auto rate = weight["weight_per_second"].try_double();
-        const auto offset_seconds = offset.value_or(-1);
-        const auto duration_seconds = duration.value_or(0);
-        const auto weight_per_second = rate.value_or(std::numeric_limits<double>::quiet_NaN());
-        if (!offset || !duration || !rate || offset_seconds != cursor || duration_seconds <= 0 || !std::isfinite(weight_per_second) ||
-            weight_per_second < 0 || offset_seconds > cadence || duration_seconds > cadence - offset_seconds) {
-            invalid(field, "weights must be finite, nonnegative, contiguous, positive-duration and within the supported cadence");
-        }
-        const auto end = offset_seconds + duration_seconds;
-        segments.push_back({offset_seconds, end, weight_per_second});
-        integral += static_cast<double>(duration_seconds) * weight_per_second;
-        cursor = end;
-    }
-    if (cursor != cadence || !std::isfinite(integral) || std::abs(integral - 1.0) > 1e-12) {
-        invalid("weights", "segments must cover the supported cadence and integrate to one");
-    }
-    const auto profile_id = nonempty(root["profile_id"], "profile_id");
-    const auto version = nonempty(root["version"], "version");
-    return {{profile_id, version, FireFileSha256(std::filesystem::canonical(path).string())}, basis, cadence, std::move(segments)};
-}
-
 FireIntervalProvider::FireIntervalProvider(FireInputProvider provider, FireProviderLimits limits, FireRevisionIdentity identity,
                                            std::optional<FireProviderCheckpoint> checkpoint)
     : provider_(provider), limits_(limits), checkpoint_{std::move(identity), std::nullopt, std::nullopt} {
@@ -1158,16 +1075,12 @@ void FireIntervalProvider::ValidateForward(const FireIdentityMetadata& metadata)
     }
 }
 
-void FireIntervalProvider::StagePrepared(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, const std::string& path) {
-    Stage(slot, std::move(inventory), context, FireInputProvider::Prepared, path);
-}
-
 void FireIntervalProvider::StageCoupled(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, std::string_view bytes) {
-    Stage(slot, std::move(inventory), context, FireInputProvider::Coupled, bytes);
+    Stage(slot, std::move(inventory), context, FireInputProvider::Coupled, [&] { return FireContentSha256(bytes); });
 }
 
 void FireIntervalProvider::Stage(std::size_t index, FireBulkInventory inventory, const FireCacheContext& context, FireInputProvider source,
-                                 std::string_view content) {
+                                 const std::function<std::string()>& content_sha256) {
     auto& slot = slots_.at(index);
     if (slot.status.state == FireIntervalState::Consumed) throw std::logic_error("Evict consumed fire slot before reuse");
     const auto previous = slot.status;
@@ -1197,7 +1110,7 @@ void FireIntervalProvider::Stage(std::size_t index, FireBulkInventory inventory,
             }
         }
         slot.status.cache_identity = CacheIdentity(inventory, context);
-        const auto digest = source == FireInputProvider::Prepared ? FireFileSha256(std::string(content)) : FireContentSha256(content);
+        const auto digest = content_sha256();
         if (digest != metadata.content_sha256) throw std::runtime_error("Fire input content SHA256 mismatch");
         slot.inventory.emplace(std::move(inventory));
         slot.status.state = FireIntervalState::Ready;

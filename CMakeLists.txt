@@ -579,6 +579,8 @@ add_library(
   src/driver/cece_helm_graph.cpp
   src/driver/cece_grid_geometry.cpp
   src/driver/cece_fire_prepared_runtime.cpp
+  src/driver/cece_fire_file.cpp
+  src/driver/cece_fire_profiles.cpp
   src/driver/cece_fire_product_decoder.cpp
   src/driver/cece_fire_product_writer.cpp
   src/driver/cece_regridder_utils.cpp
@@ -605,6 +607,7 @@ target_link_libraries(
   cece_driver
   PUBLIC cece_core amio_core HELM::SPAN blend axis HELM::DAGR HELM::HALO HELM::TICK conf
 )
+target_link_libraries(cece_driver PRIVATE OpenSSL::Crypto)
 
 # --- Backward-Compatibility target aliases ---
 add_library(cece INTERFACE)
