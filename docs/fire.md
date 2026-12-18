@@ -606,8 +606,9 @@ mappings; the Phase 3 invariant product examples do not require them. FRP
 derivation still requires its applicable biome/composition identities. This
 does not imply chemistry certification.
 
-Product and prepared-interval NetCDF reads use AMIO with bounded, rank-local
-selections. Normalized-product output currently uses the NetCDF API directly.
+Product and prepared-interval NetCDF reads and normalized-product writes use
+AMIO with bounded, rank-local selections. YAML profile loading and file
+checksum verification still use the configuration and filesystem APIs.
 
 Build the writer and run preparation with:
 

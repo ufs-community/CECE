@@ -155,6 +155,91 @@ struct TemporaryProductDirectory {
     }
 };
 
+TEST(test_fire_products, NormalizedWriterPreservesTypedMetadataAndDimensions) {
+    TemporaryProductDirectory temporary;
+    const auto path = temporary.path / "interval.nc";
+    const auto product =
+        ProductInterval("2022-07-01T00:00:00Z", "2022-07-01T01:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {5});
+    cece::WriteNormalizedFireProductFile(product, {"0012", "uniform", std::nullopt}, path.string());
+
+    int file = -1;
+    ASSERT_EQ(nc_open(path.c_str(), NC_NOWRITE, &file), NC_NOERR);
+    nc_type type = NC_NAT;
+    std::size_t length = 0;
+    ASSERT_EQ(nc_inq_att(file, NC_GLOBAL, "source_manifest_id", &type, &length), NC_NOERR);
+    EXPECT_EQ(type, NC_CHAR);
+    ASSERT_EQ(length, 4);
+    std::string source(length, '\0');
+    ASSERT_EQ(nc_get_att_text(file, NC_GLOBAL, "source_manifest_id", source.data()), NC_NOERR);
+    EXPECT_EQ(source, "0012");
+    ASSERT_EQ(nc_inq_att(file, NC_GLOBAL, "fire_normalized_schema_version", &type, &length), NC_NOERR);
+    EXPECT_EQ(type, NC_INT);
+    EXPECT_EQ(length, 1);
+    int quality = -1;
+    ASSERT_EQ(nc_inq_varid(file, "quality_state", &quality), NC_NOERR);
+    ASSERT_EQ(nc_inq_att(file, quality, "flag_values", &type, &length), NC_NOERR);
+    EXPECT_EQ(type, NC_BYTE);
+    ASSERT_EQ(length, 4);
+    std::array<signed char, 4> flags{};
+    ASSERT_EQ(nc_get_att_schar(file, quality, "flag_values", flags.data()), NC_NOERR);
+    EXPECT_EQ(flags, (std::array<signed char, 4>{0, 1, 2, 3}));
+    int mass = -1;
+    ASSERT_EQ(nc_inq_varid(file, "fire_mass_CO", &mass), NC_NOERR);
+    std::array<int, 3> dims{};
+    const std::array<const char*, 3> expected_dims{"time", "y", "x"};
+    ASSERT_EQ(nc_inq_vardimid(file, mass, dims.data()), NC_NOERR);
+    for (std::size_t i = 0; i < dims.size(); ++i) {
+        std::array<char, NC_MAX_NAME + 1> name{};
+        ASSERT_EQ(nc_inq_dimname(file, dims[i], name.data()), NC_NOERR);
+        EXPECT_STREQ(name.data(), expected_dims[i]);
+    }
+    double value = 0;
+    ASSERT_EQ(nc_get_var_double(file, mass, &value), NC_NOERR);
+    EXPECT_DOUBLE_EQ(value, 5);
+    ASSERT_EQ(nc_close(file), NC_NOERR);
+}
+
+TEST(test_fire_products, NormalizedWriterTilesLargeBounds) {
+    constexpr std::size_t nx = 1025, ny = 513, cells = nx * ny;
+    cece::FireGridDefinition grid{"large-grid", std::string(64, 'b'), nx, ny};
+    grid.longitude_deg.assign(cells, 0);
+    grid.latitude_deg.assign(cells, 0);
+    grid.longitude_bounds_deg.resize(cells);
+    grid.latitude_bounds_deg.assign(cells, {-1, -1, 1, 1});
+    grid.area_m2.assign(cells, 100);
+    grid.crs = "EPSG:4326";
+    grid.longitude_convention = cece::FireLongitudeConvention::Minus180To180;
+    for (std::size_t cell = 0; cell < cells; ++cell) {
+        const auto value = static_cast<double>(cell / nx) / 10;
+        grid.longitude_bounds_deg[cell] = {value, value + 1, value + 1, value};
+    }
+    auto product_data =
+        ProductInterval("2022-07-01T00:00:00Z", "2022-07-01T01:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {5})
+            .Data();
+    auto metadata = product_data.product_identity.common_identity.Metadata();
+    metadata.grid_definition = std::make_shared<const cece::FireGrid>(std::move(grid));
+    product_data.product_identity.common_identity = cece::FireInputIdentity(std::move(metadata));
+    product_data.source_values.assign(cells, 5);
+    product_data.mass_kg.clear();
+    product_data.quality_state.assign(cells, cece::FireQualityState::Observed);
+    product_data.coverage_fraction.assign(cells, 1);
+    const cece::FireProductEmissionsInterval product(std::move(product_data));
+    TemporaryProductDirectory temporary;
+    const auto path = temporary.path / "large.nc";
+    cece::WriteNormalizedFireProductFile(product, {"source", "uniform", std::nullopt}, path.string());
+
+    int file = -1, variable = -1;
+    ASSERT_EQ(nc_open(path.c_str(), NC_NOWRITE, &file), NC_NOERR);
+    ASSERT_EQ(nc_inq_varid(file, "longitude_bounds", &variable), NC_NOERR);
+    for (const std::size_t row : {std::size_t{0}, std::size_t{510}, std::size_t{511}, ny - 1}) {
+        const std::array<std::size_t, 3> index{row, nx - 1, 1};
+        double value = 0;
+        ASSERT_EQ(nc_get_var1_double(file, variable, index.data(), &value), NC_NOERR);
+        EXPECT_DOUBLE_EQ(value, static_cast<double>(row) / 10 + 1);
+    }
+    ASSERT_EQ(nc_close(file), NC_NOERR);
+}
+
 TEST(test_fire_products, WritesNormalizedRaveGridMassAndIntervalMetadata) {
     REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
     const auto product = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), ProductDecodeOptions("2026-07-03T00:00:00Z"));

@@ -135,6 +135,39 @@ TEST(test_fire_runtime, AmioFireReadsAreBoundedAndRankLocal) {
     }
 }
 
+TEST(test_fire_runtime, AmioNormalizedWriterIsRankLocal) {
+    int rank = 0;
+    ASSERT_EQ(MPI_Comm_rank(MPI_COMM_WORLD, &rank), MPI_SUCCESS);
+    if (rank == 0) {
+        const auto write_file = [&] {
+            ProviderFile file;
+            auto inventory = ProviderInventory();
+            cece::FireProductEmissionsIntervalData data({"source", "product-1", "unscaled", inventory.Data().identity});
+            data.species = {cece::FireBulkSpecies::CO};
+            for (const auto species : cece::kFireBulkSpecies) {
+                data.species_availability.emplace(species, species == cece::FireBulkSpecies::CO
+                                                               ? cece::FireProductSpeciesAvailability::Available
+                                                               : cece::FireProductSpeciesAvailability::Unavailable);
+            }
+            data.quantity_semantics.emplace(cece::FireBulkSpecies::CO,
+                                            cece::FireProductQuantitySemantics{cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval"});
+            data.source_values = {5};
+            data.quality_state = {cece::FireQualityState::Observed};
+            data.coverage_fraction = {1};
+            cece::FireProductEmissionsInterval product(std::move(data));
+            cece::WriteNormalizedFireProductFile(product, {"source", "uniform", std::nullopt}, file.path);
+            cece::fire_io::Input input(file.path);
+            EXPECT_EQ(input.ReadSpecies("fire_mass_CO", 0, 0, 1, 1, "time", "y", "x"), std::vector<double>{5});
+        };
+        try {
+            write_file();
+        } catch (const std::exception& error) {
+            ADD_FAILURE() << error.what();
+        }
+    }
+    ASSERT_EQ(MPI_Barrier(MPI_COMM_WORLD), MPI_SUCCESS);
+}
+
 TEST(test_fire_runtime, ContentVerificationUsesKnownSha256AndReadsChangedFiles) {
     EXPECT_EQ(cece::FireContentSha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     EXPECT_EQ(cece::FireContentSha256("abc"), kAbcSha256);
