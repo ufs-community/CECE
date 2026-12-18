@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
-project(CECE LANGUAGES CXX C)
+project(
+  CECE
+  LANGUAGES CXX C
+  DESCRIPTION
+    "Community Emissions Computing Engine: High-performance emissions compute component for Earth System Models"
+  HOMEPAGE_URL "https://ufs-community.github.io/CECE/"
+)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -662,13 +668,14 @@ if(DOXYGEN_FOUND)
   set(DOXYGEN_COLLABORATION_GRAPH YES)
   set(DOXYGEN_GROUP_GRAPHS YES)
   set(DOXYGEN_PREDEFINED "KOKKOS_LAMBDA=[]" "KOKKOS_FUNCTION=" "KOKKOS_INLINE_FUNCTION=inline")
+  set(DOXYGEN_BUILTIN_STL_SUPPORT YES)
+  set(DOXYGEN_USE_MDFILE_AS_MAINPAGE docs/index.md)
 
   doxygen_add_docs(
     cece_docs
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     COMMENT "Generating CECE API documentation with Doxygen"
-    ALL
   )
 else()
   message(STATUS "Doxygen not found. API documentation generation disabled.")
