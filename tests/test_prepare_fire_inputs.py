@@ -272,6 +272,18 @@ def test_preflight_does_not_require_normalized_output_to_exist(tmp_path):
     assert not (tmp_path / "fire-output" / "manifest.yaml").exists()
 
 
+@pytest.mark.parametrize("policy", ["zero", None, ["assume_zero"]])
+def test_preflight_rejects_invalid_fill_policy(tmp_path, policy):
+    config_path, _, source = _write_inputs(tmp_path)
+    source["fill_policy"] = policy
+    config_path, _, _ = _write_inputs(tmp_path, source_entries=[source])
+
+    result = _run(tmp_path, config_path, "--preflight-only")
+
+    assert result.returncode == 2
+    assert "fill_policy" in result.stderr
+
+
 def test_preflight_interprets_cece_driver_clock_without_zone_as_utc(tmp_path):
     config_path, _, _ = _write_inputs(tmp_path)
     config = yaml.safe_load(config_path.read_text())
@@ -537,6 +549,10 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
         run_end=run_end,
         variant=variant,
     )
+    source_path = tmp_path / "sources.yaml"
+    source_manifest = yaml.safe_load(source_path.read_text())
+    source_manifest["sources"][0]["fill_policy"] = "assume_zero"
+    source_path.write_text(yaml.safe_dump(source_manifest))
 
     result = _run(tmp_path, config_path)
 
@@ -546,6 +562,8 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
     assert manifest["product_adapter"] == adapter
     assert len(manifest["intervals"]) == 1
     interval = manifest["intervals"][0]
+    assert interval["fill_policy"] == "assume_zero"
+    assert manifest["sources"][0]["fill_policy"] == "assume_zero"
     assert interval["product_id"] == product_id
     assert interval["variant"] == variant
     assert interval["interval_start"] == start
@@ -559,6 +577,12 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
     normalized = output / interval["path"]
     assert normalized.is_file()
     assert _sha256(normalized) == interval["content_sha256"]
+    import netCDF4
+
+    with netCDF4.Dataset(normalized) as dataset:
+        assert dataset.product_fill_policy == "assume_zero"
+        assert dataset["quality_state"][0, 1] == 2
+        assert dataset["coverage_fraction"][0, 1] == 1
 
 
 def test_live_preparation_cleans_committed_intervals_after_later_decode_failure(

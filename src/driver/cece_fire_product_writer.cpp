@@ -275,6 +275,11 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
     TextAttribute(file, kGlobal, "longitude_convention",
                   grid.longitude_convention == FireLongitudeConvention::ZeroTo360 ? "0_to_360" : "minus180_to_180");
     TextAttribute(file, kGlobal, "chemistry_state", "bulk");
+    if (data.fill_policy != FireProductFillPolicy::Unavailable && data.fill_policy != FireProductFillPolicy::AssumeZero) {
+        throw std::invalid_argument("unsupported fire product fill policy");
+    }
+    TextAttribute(file, kGlobal, "product_fill_policy",
+                  data.fill_policy == FireProductFillPolicy::AssumeZero ? "assume_zero" : "unavailable");
     TextAttribute(file, kGlobal, "scaling_state", data.scaling_state.kind == FireProductScalingKind::Applied ? "applied" : "unscaled");
     if (data.scaling_state.profile) {
         TextAttribute(file, kGlobal, "scaling_profile_id", data.scaling_state.profile->id);

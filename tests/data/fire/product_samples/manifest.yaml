@@ -24,8 +24,8 @@ fixtures:
       The crop contains one observed fire cell and three cells whose product
       species carry the common RAVE -1 no-emission sentinel. It includes both
       unscaled and embedded _scaled mass fields. The decoder maps the common
-      sentinels to valid zero emissions and rejects inconsistent per-species
-      fill coverage.
+      sentinels to valid zero emissions only with the explicit assume_zero
+      policy and rejects inconsistent per-species fill coverage.
 
   - id: gbbepx-v4r0-crop
     path: GBBEPx-v4r0-crop.nc
@@ -47,7 +47,8 @@ fixtures:
       The CO mass expectation independently multiplies the source flux by the
       spherical area of its 0.1-degree cell and the 86400-second daily interval.
       The source _FillValue is zero, so zero-valued emissions are retained as
-      valid zero rather than treated as missing coverage.
+      valid zero only with the explicit assume_zero policy; the default keeps
+      these cells unavailable.
 
   - id: gbbepx-v4r0-dateline-crop
     path: GBBEPx-v4r0-dateline-crop.nc

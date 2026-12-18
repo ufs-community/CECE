@@ -340,6 +340,9 @@ std::vector<double> ReadGbbepxFrp(const NetcdfFile& file, const GridWindow& wind
 }  // namespace
 
 FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, const FireProductDecodeOptions& options) {
+    if (options.fill_policy != FireProductFillPolicy::Unavailable && options.fill_policy != FireProductFillPolicy::AssumeZero) {
+        throw std::invalid_argument("unsupported fire product fill policy");
+    }
     NetcdfFile file(path);
     constexpr std::string_view product_id = "RAVE-HrlyEmiss-13km";
     constexpr std::string_view version = "v2r0";
@@ -362,6 +365,7 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
     FireProductIdentity product_identity{std::string(product_id), std::string(version),
                                          options.scaling == FireProductScalingKind::Applied ? "scaled" : "unscaled", std::move(identity)};
     FireProductEmissionsIntervalData data(std::move(product_identity));
+    data.fill_policy = options.fill_policy;
     const std::array<std::pair<std::string_view, FireBulkSpecies>, 11> species{{
         {"CO2", FireBulkSpecies::CO2},
         {"CO", FireBulkSpecies::CO},
@@ -382,6 +386,7 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
     data.source_values.assign(species.size() * cells, 0);
     std::vector<bool> missing_union(cells, false);
     std::vector<bool> missing_intersection(cells, true);
+    bool known_zero_sentinel = true;
     for (std::size_t index = 0; index < species.size(); ++index) {
         const std::string base(species[index].first);
         const std::string variable = options.scaling == FireProductScalingKind::Applied ? base + "_scaled" : base;
@@ -389,6 +394,7 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
         const auto variable_id = file.Variable(variable);
         const double fill = file.FillValue(variable_id);
         const auto variable_type = file.VariableType(variable_id);
+        known_zero_sentinel = known_zero_sentinel && IsFillValue(-1.0, fill, variable_type);
         std::vector<bool> missing(cells, false);
         std::vector<double> output(cells, 0);
         ValidateWindowValues(values, fill, variable_type, variable, output, missing);
@@ -409,7 +415,7 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
         if (missing_intersection[cell] && data.quality_state[cell] == FireQualityState::Observed) {
             throw std::invalid_argument("RAVE marks an active emission cell as missing for another mass species");
         }
-        if (missing_intersection[cell]) {
+        if (missing_intersection[cell] && !(options.fill_policy == FireProductFillPolicy::AssumeZero && known_zero_sentinel)) {
             data.quality_state[cell] = FireQualityState::Unavailable;
             data.coverage_fraction[cell] = 0.0;
         }
@@ -425,6 +431,9 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
 }
 
 FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, const FireProductDecodeOptions& options) {
+    if (options.fill_policy != FireProductFillPolicy::Unavailable && options.fill_policy != FireProductFillPolicy::AssumeZero) {
+        throw std::invalid_argument("unsupported fire product fill policy");
+    }
     NetcdfFile file(path);
     constexpr std::string_view product_id = "GBBEPx-all01GRID";
     const auto version = file.GlobalText("PRODUCT_ALGORITHM_VERSION");
@@ -442,6 +451,7 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     auto identity = MakeInputIdentity(file, std::string(product_id), std::string(version), content_hash, interval, options, std::move(grid));
 
     FireProductEmissionsIntervalData data({std::string(product_id), std::string(version), "unscaled", std::move(identity)});
+    data.fill_policy = options.fill_policy;
     const std::array<std::pair<std::string_view, FireBulkSpecies>, 8> species{{
         {"CO2", FireBulkSpecies::CO2},
         {"CO", FireBulkSpecies::CO},
@@ -459,12 +469,14 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     data.species.reserve(species.size());
     std::vector<bool> missing_union(cells, false);
     std::vector<bool> missing_intersection(cells, true);
+    bool known_zero_sentinel = true;
     for (std::size_t index = 0; index < species.size(); ++index) {
         const std::string variable(species[index].first);
         const auto values = ReadGbbepxField(file, variable, window);
         const auto variable_id = file.Variable(variable);
         const double fill = file.FillValue(variable_id);
         const auto variable_type = file.VariableType(variable_id);
+        known_zero_sentinel = known_zero_sentinel && IsFillValue(0.0, fill, variable_type);
         for (std::size_t cell = 0; cell < cells; ++cell) {
             const double source_value = values[cell];
             const bool missing = IsFillValue(source_value, fill, variable_type);
@@ -486,7 +498,7 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
         if (missing_union[cell] != missing_intersection[cell]) {
             throw std::invalid_argument("GBBEPx mass species have inconsistent fill coverage; cannot normalize this interval safely");
         }
-        if (missing_intersection[cell]) {
+        if (missing_intersection[cell] && !(options.fill_policy == FireProductFillPolicy::AssumeZero && known_zero_sentinel)) {
             data.quality_state[cell] = FireQualityState::Unavailable;
             data.coverage_fraction[cell] = 0.0;
         }

@@ -494,6 +494,14 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             const auto source_id = Text(record["source_id"], "manifest.intervals.source_id");
             const auto source = source_records_.find(source_id);
             if (source == source_records_.end()) throw std::invalid_argument("prepared interval references an unknown source_id");
+            const auto source_policy = source->second["fill_policy"];
+            const auto interval_policy = record["fill_policy"];
+            if (source_policy || interval_policy) {
+                if (!source_policy || !interval_policy ||
+                    Text(source_policy, "manifest.sources.fill_policy") != Text(interval_policy, "manifest.intervals.fill_policy")) {
+                    throw std::invalid_argument("prepared fire source and interval fill policies disagree");
+                }
+            }
             const auto source_sha256 = Text(source->second["content_sha256"], "manifest.sources.content_sha256");
             if (Text(record["content_sha256"], "manifest.intervals.content_sha256").size() != 64) {
                 throw std::invalid_argument("prepared interval content_sha256 is invalid");
@@ -598,6 +606,12 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
     }
 
     void ValidateIntervalMetadata(const fire_io::Input& file, const PreparedInterval& interval) const {
+        if (interval.record["fill_policy"]) {
+            const auto policy = Text(interval.record["fill_policy"], "interval.fill_policy");
+            if ((policy != "unavailable" && policy != "assume_zero") || file.GlobalText("product_fill_policy") != policy) {
+                throw std::invalid_argument("prepared fire interval fill policy disagrees with manifest");
+            }
+        }
         if (file.GlobalText("source_manifest_id") != interval.source_id ||
             file.GlobalText("source_id") != Text(interval.record["product_id"], "interval.product_id") ||
             file.GlobalText("source_content_sha256") != interval.source_sha256 ||

@@ -7,6 +7,7 @@ sources:
   algorithm_version: v2r0
   variant: unscaled
   chemistry_state: bulk
+  fill_policy: assume_zero
   interval_start: '2026-07-01T00:00:00Z'
   interval_end: '2026-07-01T01:00:00Z'
   acquired_at: '2026-07-01T02:02:02Z'

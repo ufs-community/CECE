@@ -76,7 +76,7 @@ cases:
     sample: "../../../data/fire/product_samples/GBBEPx-all01GRID_v4r0_20230224_sample.nc"
     sample_sha256: "4dbcff118dd4bf78013d69a260c4700225464f1c0c3301839eb62d74ba40b56c"
     decoder_fixture_manifest: "manifest.yaml"
-    decoder_fixture_manifest_sha256: "75ed7115b3a9205deec3063637fd7c6efebdf4e45a048f5ec77b931db6c18888"
+    decoder_fixture_manifest_sha256: "db94e876b93f682de66f993d1a2b48cb89be7b0e2aeed549c80058cbad009bcd"
     available_species: [CO2, CO, BC, OC, PM2.5, SO2, NH3, NOx]
     unavailable_species: [CH4, TPM, VOC]
     scaling_variants: [unscaled]

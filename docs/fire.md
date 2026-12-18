@@ -139,6 +139,18 @@ and product versions, variant, interval start and end, acquisition and
 availability timestamps, `local_path`, and the input file's `content_sha256`.
 Relative `local_path` values are resolved relative to the source manifest.
 
+The default per-source `fill_policy` is `unavailable`: cells filled across
+all mass species retain zero coverage and cannot form a complete inventory.
+The supplied example manifests explicitly use `fill_policy: assume_zero`:
+for RAVE v2r0 this treats an all-species `-1` fill as zero emissions; for
+GBBEPx v4r0/v5r0 it treats an all-species `0` fill as zero emissions.
+This is an **assumption**, not evidence that observation coverage is complete.
+It can hide genuinely unavailable data; use it only when appropriate for the
+source and application. Other fill values remain unavailable, and inconsistent
+species fill masks are rejected. The selected policy is recorded in the
+prepared interval manifest and NetCDF metadata. Changing the source manifest
+requires re-preparation; inspect existing outputs before using `--overwrite`.
+
 GBBEPx uses `gbbepx-v4r0` or `gbbepx-v5r0` and daily intervals; RAVE uses
 `rave-v2r0` and hourly intervals. For V5, set both product and algorithm
 versions to `v5r0`. The declarations must agree with the files. Normalization
@@ -172,6 +184,9 @@ and `available_at` to the filename's creation time and derives the interval
 end from the product cadence. Verify these declarations against the actual
 product metadata and availability before preflight. The output is a source
 manifest, not a complete CECE driver configuration.
+Generated source manifests omit `fill_policy` and therefore use the strict
+default; explicitly add `fill_policy: assume_zero` to each appropriate source
+only after evaluating the assumption above.
 
 ### 4. Configure the CECE run
 
@@ -469,7 +484,9 @@ recorded in
 [`data/fire/product_samples_manifest.yaml`](../data/fire/product_samples_manifest.yaml)
 and [`tests/data/fire/product_samples/manifest.yaml`](../tests/data/fire/product_samples/manifest.yaml).
 Requesting a missing GBBEPx species is an error, not an implicit zero.
-The decoder currently treats cells whose species are all fill as zero emissions; cells with inconsistent species fill masks are rejected. This is not a representation of missing spatial coverage and remains a limitation for products where fill means unavailable data.
+The default decoder preserves all-species fill as unavailable. The explicit
+`assume_zero` policy for the documented product sentinels is described above;
+it cannot distinguish no-fire cells from missing coverage.
 
 [`data/fire/cb6_fire_factors_manifest.yaml`](../data/fire/cb6_fire_factors_manifest.yaml)
 records 17 PM2.5-referenced and 26 CO-referenced CB6r5-AE7-AQ rows and their

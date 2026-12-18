@@ -213,6 +213,7 @@ enum class FireProductQuantityKind { IntervalMass, MeanRate, Flux };
 enum class FireProductSpeciesAvailability { Available, Unavailable };
 enum class FireProductChemistryState { Bulk, TargetSpecific };
 enum class FireProductScalingKind { Unscaled, Applied };
+enum class FireProductFillPolicy { Unavailable, AssumeZero };
 
 struct FireProductIdentity {
     std::string product_id;
@@ -267,6 +268,7 @@ struct FireProductEmissionsIntervalData {
     // Target field, cell order, extensive masses in kg.
     std::vector<double> target_mass_kg;
     FireProductScalingState scaling_state;
+    FireProductFillPolicy fill_policy = FireProductFillPolicy::Unavailable;
 };
 
 class FireProductEmissionsInterval {
@@ -303,6 +305,7 @@ struct FireProductDecodeOptions {
     std::optional<FireProductDecodeWindow> window;
     std::optional<FireUtcTime> availability_cutoff;
     FireCutoffMode cutoff_mode = FireCutoffMode::Fixed;
+    FireProductFillPolicy fill_policy = FireProductFillPolicy::Unavailable;
 };
 
 FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, const FireProductDecodeOptions& options = {});

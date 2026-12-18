@@ -21,7 +21,7 @@ Arguments ParseArguments(int argc, char** argv) {
         if (key == "--help") {
             std::cout << "Usage: cece_fire_product_normalize --adapter ID --input PATH --output PATH --source-id ID "
                          "--cutoff UTC --cutoff-mode fixed|host_supplied --time-allocation POLICY --variant unscaled|scaled "
-                         "[--profile-id ID --profile-version VERSION --profile-sha256 HASH]\n";
+                         "[--fill-policy unavailable|assume_zero] [--profile-id ID --profile-version VERSION --profile-sha256 HASH]\n";
             std::exit(0);
         }
         if (key.size() < 3 || key.substr(0, 2) != "--" || index + 1 >= argc) {
@@ -47,7 +47,8 @@ void ValidateOptions(const Arguments& arguments) {
                                                        "interval-end",   "acquired-at"};
     for (const auto& [name, value] : arguments) {
         (void)value;
-        if (std::find(allowed.begin(), allowed.end(), name) == allowed.end() && name != "available-at" && name != "content-sha256") {
+        if (std::find(allowed.begin(), allowed.end(), name) == allowed.end() && name != "available-at" && name != "content-sha256" &&
+            name != "fill-policy") {
             throw std::invalid_argument("unknown command-line option --" + name);
         }
     }
@@ -83,6 +84,12 @@ int main(int argc, char** argv) {
         decode_options.availability_cutoff = cutoff;
         decode_options.cutoff_mode = cutoff_mode_text == "fixed" ? cece::FireCutoffMode::Fixed : cece::FireCutoffMode::HostSupplied;
         decode_options.scaling = variant == "scaled" ? cece::FireProductScalingKind::Applied : cece::FireProductScalingKind::Unscaled;
+        if (const auto fill = arguments.find("fill-policy"); fill != arguments.end()) {
+            if (fill->second == "assume_zero")
+                decode_options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
+            else if (fill->second != "unavailable")
+                throw std::invalid_argument("fill policy must be unavailable or assume_zero");
+        }
 
         cece::FireProductEmissionsInterval product = [&]() {
             if (adapter == "rave-v2r0") return cece::DecodeRaveProductFile(input, decode_options);

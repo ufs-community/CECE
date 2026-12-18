@@ -545,6 +545,7 @@ TEST(test_fire_conservation, ActualRaveDayConservesAcrossTwoSubstepsAndChangingT
         cece::FireProductDecodeOptions options;
         options.availability_cutoff = cece::FireUtcTime("2026-07-03T00:00:00Z");
         options.cutoff_mode = cece::FireCutoffMode::Fixed;
+        options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
         const auto product = cece::DecodeRaveProductFile(filename.string(), options);
         const auto inventory = ProductInventory(product);
         const auto source_grid = inventory.Data().identity.Metadata().grid_definition;
@@ -579,6 +580,7 @@ TEST(test_fire_conservation, RaveRectilinearTargetUsesGreatCircleCellAreas) {
     cece::FireProductDecodeOptions options;
     options.availability_cutoff = cece::FireUtcTime("2026-07-03T00:00:00Z");
     options.cutoff_mode = cece::FireCutoffMode::Fixed;
+    options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
     const auto filename = cece::test::fire::ProductSample("RAVE-v2r0-crop.nc");
     const auto inventory = ProductInventory(cece::DecodeRaveProductFile(filename.string(), options));
     const auto source_grid = inventory.Data().identity.Metadata().grid_definition;
@@ -616,6 +618,7 @@ TEST(test_fire_conservation, RaveScaledAndUnscaledSelectionsConserveTheirSelecte
     cece::FireProductDecodeOptions scaled_options;
     scaled_options.availability_cutoff = cece::FireUtcTime("2026-07-03T00:00:00Z");
     scaled_options.cutoff_mode = cece::FireCutoffMode::Fixed;
+    scaled_options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
     scaled_options.scaling = cece::FireProductScalingKind::Applied;
     const auto scaled = ProductInventory(cece::DecodeRaveProductFile(filename.string(), scaled_options));
 
@@ -649,6 +652,7 @@ TEST(test_fire_conservation, ActualGbbepxDayConservesAcrossTwoSubstepsAndRejects
     cece::FireProductDecodeOptions options;
     options.availability_cutoff = cece::FireUtcTime("2023-02-26T00:00:00Z");
     options.cutoff_mode = cece::FireCutoffMode::Fixed;
+    options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
     const auto filename = cece::test::fire::ProductSample("GBBEPx-v4r0-crop.nc");
     const auto product = cece::DecodeGbbepxProductFile(filename.string(), options);
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::CO, cece::FireBulkSpecies::CH4, cece::FireBulkSpecies::VOC}), std::invalid_argument);

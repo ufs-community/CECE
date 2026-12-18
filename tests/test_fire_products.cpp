@@ -347,6 +347,7 @@ TEST(test_fire_products, PreparedRuntimeCachesValidatedIntervalsAcrossSubsteps) 
                  << "\n"
                     "sources:\n"
                     "  - source_id: synthetic-source\n"
+                    "    fill_policy: unavailable\n"
                     "    acquired_at: 2022-07-01T00:00:00Z\n"
                     "    available_at: 2022-07-01T00:00:00Z\n"
                     "    content_sha256: "
@@ -358,6 +359,7 @@ TEST(test_fire_products, PreparedRuntimeCachesValidatedIntervalsAcrossSubsteps) 
                     "    product_version: product-v1\n"
                     "    algorithm_version: decoder-v1\n"
                     "    variant: unscaled\n"
+                    "    fill_policy: unavailable\n"
                     "    interval_start: 2022-07-01T00:00:00Z\n"
                     "    interval_end: 2022-07-02T00:00:00Z\n"
                     "    availability_cutoff: 2022-07-03T00:00:00Z\n"
@@ -416,6 +418,32 @@ TEST(test_fire_products, PreparedRuntimeCachesValidatedIntervalsAcrossSubsteps) 
         std::invalid_argument);
     missing_adapter->Finalize();
 
+    std::ifstream original_input(manifest_path);
+    std::string original_manifest((std::istreambuf_iterator<char>(original_input)), std::istreambuf_iterator<char>());
+    original_input.close();
+    auto mismatched_manifest = original_manifest;
+    const auto policy_position = mismatched_manifest.find("fill_policy: unavailable");
+    ASSERT_NE(policy_position, std::string::npos);
+    mismatched_manifest.replace(policy_position, std::string("fill_policy: unavailable").size(), "fill_policy: assume_zero");
+    std::ofstream(manifest_path) << mismatched_manifest;
+    config.native_diagnostic_species.clear();
+    auto source_mismatch_adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
+    source_mismatch_adapter->SetTargetGrid(source_metadata.grid_definition);
+    EXPECT_THROW(source_mismatch_adapter->Initialize(config, 1, 1, 1), std::invalid_argument);
+    source_mismatch_adapter->Finalize();
+    const auto interval_policy_position = mismatched_manifest.find("fill_policy: unavailable");
+    ASSERT_NE(interval_policy_position, std::string::npos);
+    mismatched_manifest.replace(interval_policy_position, std::string("fill_policy: unavailable").size(), "fill_policy: assume_zero");
+    std::ofstream(manifest_path) << mismatched_manifest;
+    auto mismatched_adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
+    mismatched_adapter->SetTargetGrid(source_metadata.grid_definition);
+    mismatched_adapter->Initialize(config, 1, 1, 1);
+    EXPECT_THROW(
+        mismatched_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"), std::nullopt, 10800}),
+        std::invalid_argument);
+    mismatched_adapter->Finalize();
+    std::ofstream(manifest_path) << original_manifest;
+
     int file = -1;
     ASSERT_EQ(nc_open(normalized_path.c_str(), NC_WRITE, &file), NC_NOERR);
     int mass_id = -1, time_id = -1, y_id = -1, oversized_id = -1, bad_mass_id = -1;
@@ -458,7 +486,12 @@ TEST(test_fire_products, PreparedRuntimeCachesValidatedIntervalsAcrossSubsteps) 
 
 TEST(test_fire_products, DecodesRaveV2r0SampleCropAndPreservesItsIntervalMasses) {
     REQUIRE_FIRE_PRODUCT_SAMPLE("RAVE-v2r0-crop.nc");
-    const auto product = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), ProductDecodeOptions("2026-07-03T00:00:00Z"));
+    auto options = ProductDecodeOptions("2026-07-03T00:00:00Z");
+    const auto strict = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), options);
+    EXPECT_EQ(strict.Data().quality_state[1], cece::FireQualityState::Unavailable);
+    EXPECT_DOUBLE_EQ(strict.Data().coverage_fraction[1], 0.0);
+    options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
+    const auto product = cece::DecodeRaveProductFile(ProductFixturePath("RAVE-v2r0-crop.nc"), options);
     const auto& data = product.Data();
     const auto& metadata = data.product_identity.common_identity.Metadata();
 
@@ -566,7 +599,12 @@ TEST(test_fire_products, DecodesRaveEmbeddedScaledVariantExactlyOnce) {
 
 TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
     REQUIRE_FIRE_PRODUCT_SAMPLE("GBBEPx-v4r0-crop.nc");
-    const auto product = cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-crop.nc"), ProductDecodeOptions("2023-02-26T00:00:00Z"));
+    auto options = ProductDecodeOptions("2023-02-26T00:00:00Z");
+    const auto strict = cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-crop.nc"), options);
+    EXPECT_EQ(strict.Data().quality_state[1], cece::FireQualityState::Unavailable);
+    EXPECT_DOUBLE_EQ(strict.Data().coverage_fraction[1], 0.0);
+    options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
+    const auto product = cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-crop.nc"), options);
     const auto& data = product.Data();
     const auto& metadata = data.product_identity.common_identity.Metadata();
 
@@ -610,7 +648,72 @@ TEST(test_fire_products, DecodesGbbepxV4r0FluxCropAndMarksReducedSpeciesSet) {
     EXPECT_THROW(product.RequireSpecies({cece::FireBulkSpecies::VOC}), std::invalid_argument);
 }
 
-TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
+TEST(test_fire_products, RaveFillPolicyRequiresExplicitKnownSentinel) {
+    for (const float fill : {-1.0F, -9999.0F}) {
+        const auto path = std::filesystem::temp_directory_path() /
+                          ("cece-rave-fill-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
+        TemporaryProductFile temporary{path};
+        ASSERT_EQ(nc_create(path.c_str(), NC_NETCDF4 | NC_CLOBBER, &temporary.file), NC_NOERR);
+        int time = -1, y = -1, x = -1, edge_y = -1, edge_x = -1;
+        ASSERT_EQ(nc_def_dim(temporary.file, "time", 1, &time), NC_NOERR);
+        ASSERT_EQ(nc_def_dim(temporary.file, "grid_yt", 1, &y), NC_NOERR);
+        ASSERT_EQ(nc_def_dim(temporary.file, "grid_xt", 2, &x), NC_NOERR);
+        ASSERT_EQ(nc_def_dim(temporary.file, "grid_y", 2, &edge_y), NC_NOERR);
+        ASSERT_EQ(nc_def_dim(temporary.file, "grid_x", 3, &edge_x), NC_NOERR);
+        const std::array<int, 2> centers{y, x}, edges{edge_y, edge_x};
+        const std::array<int, 3> dims{time, y, x};
+        int lon = -1, lat = -1, lon_edge = -1, lat_edge = -1;
+        ASSERT_EQ(nc_def_var(temporary.file, "grid_lont", NC_DOUBLE, 2, centers.data(), &lon), NC_NOERR);
+        ASSERT_EQ(nc_def_var(temporary.file, "grid_latt", NC_DOUBLE, 2, centers.data(), &lat), NC_NOERR);
+        ASSERT_EQ(nc_def_var(temporary.file, "grid_lon", NC_DOUBLE, 2, edges.data(), &lon_edge), NC_NOERR);
+        ASSERT_EQ(nc_def_var(temporary.file, "grid_lat", NC_DOUBLE, 2, edges.data(), &lat_edge), NC_NOERR);
+        const auto put_text = [&](int variable, const char* name, std::string_view value) {
+            return nc_put_att_text(temporary.file, variable, name, value.size(), value.data());
+        };
+        ASSERT_EQ(put_text(NC_GLOBAL, "PRODUCT_ALGORITHM_VERSION", "v2r0"), NC_NOERR);
+        ASSERT_EQ(put_text(NC_GLOBAL, "TIME_RANGE", "1 hour"), NC_NOERR);
+        ASSERT_EQ(put_text(NC_GLOBAL, "time_coverage_start", "2022-07-01T00:00:00Z"), NC_NOERR);
+        ASSERT_EQ(put_text(NC_GLOBAL, "time_coverage_end", "2022-07-01T00:59:59Z"), NC_NOERR);
+        ASSERT_EQ(put_text(NC_GLOBAL, "date_created", "2022-07-02T00:00:00Z"), NC_NOERR);
+        std::vector<int> variables;
+        for (const std::string_view name : {"CO2", "CO", "CH4", "PM25", "OC", "BC", "SO2", "TPM", "NH3", "NOx", "VOCs", "FRP_MEAN", "FRE"}) {
+            int variable = -1;
+            ASSERT_EQ(nc_def_var(temporary.file, std::string(name).c_str(), NC_FLOAT, 3, dims.data(), &variable), NC_NOERR);
+            ASSERT_EQ(nc_put_att_float(temporary.file, variable, "_FillValue", NC_FLOAT, 1, &fill), NC_NOERR);
+            ASSERT_EQ(put_text(variable, "units", name == "FRP_MEAN" ? "MW" : name == "FRE" ? "MJ" : "kg"), NC_NOERR);
+            variables.push_back(variable);
+        }
+        ASSERT_EQ(nc_enddef(temporary.file), NC_NOERR);
+        const std::array<double, 2> center_lon{0.05, 0.15}, center_lat{0.05, 0.05};
+        const std::array<double, 6> corner_lon{0.0, 0.1, 0.2, 0.0, 0.1, 0.2}, corner_lat{0.0, 0.0, 0.0, 0.1, 0.1, 0.1};
+        ASSERT_EQ(nc_put_var_double(temporary.file, lon, center_lon.data()), NC_NOERR);
+        ASSERT_EQ(nc_put_var_double(temporary.file, lat, center_lat.data()), NC_NOERR);
+        ASSERT_EQ(nc_put_var_double(temporary.file, lon_edge, corner_lon.data()), NC_NOERR);
+        ASSERT_EQ(nc_put_var_double(temporary.file, lat_edge, corner_lat.data()), NC_NOERR);
+        const std::array<float, 2> values{1.0F, fill};
+        for (const auto variable : variables) ASSERT_EQ(nc_put_var_float(temporary.file, variable, values.data()), NC_NOERR);
+        ASSERT_EQ(nc_close(temporary.file), NC_NOERR);
+        temporary.file = -1;
+
+        auto options = ProductDecodeOptions("2022-07-04T00:00:00Z");
+        const auto strict = cece::DecodeRaveProductFile(path.string(), options);
+        EXPECT_EQ(strict.Data().quality_state[1], cece::FireQualityState::Unavailable);
+        options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
+        const auto assumed = cece::DecodeRaveProductFile(path.string(), options);
+        EXPECT_EQ(assumed.Data().quality_state[1], fill == -1.0F ? cece::FireQualityState::ValidZero : cece::FireQualityState::Unavailable);
+        EXPECT_DOUBLE_EQ(assumed.Data().coverage_fraction[1], fill == -1.0F ? 1.0 : 0.0);
+
+        ASSERT_EQ(nc_open(path.c_str(), NC_WRITE, &temporary.file), NC_NOERR);
+        const std::array<std::size_t, 3> index{0, 0, 1};
+        constexpr float observed = 1.0F;
+        ASSERT_EQ(nc_put_var1_float(temporary.file, variables[1], index.data(), &observed), NC_NOERR);
+        ASSERT_EQ(nc_close(temporary.file), NC_NOERR);
+        temporary.file = -1;
+        EXPECT_THROW(cece::DecodeRaveProductFile(path.string(), options), std::invalid_argument);
+    }
+}
+
+void CheckGbbepxFillPolicy(float fill) {
     const auto path = std::filesystem::temp_directory_path() /
                       ("cece-gbbepx-fill-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
     TemporaryProductFile temporary{path};
@@ -635,7 +738,6 @@ TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
     ASSERT_EQ(put_text(NC_GLOBAL, "time_coverage_end", "2022-07-01T23:59:59Z"), NC_NOERR);
     ASSERT_EQ(put_text(NC_GLOBAL, "date_created", "2022-07-02T00:00:00Z"), NC_NOERR);
 
-    constexpr float fill = -9999.9F;
     std::vector<int> emission_variables;
     for (const std::string_view name : {"CO2", "CO", "SO2", "OC", "BC", "PM2.5", "NOx", "NH3", "MeanFRP"}) {
         const std::string variable_name(name);
@@ -651,7 +753,8 @@ TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
     const std::array<double, 2> longitude{0.0, 0.1};
     ASSERT_EQ(nc_put_var_double(temporary.file, latitude_variable, latitude.data()), NC_NOERR);
     ASSERT_EQ(nc_put_var_double(temporary.file, longitude_variable, longitude.data()), NC_NOERR);
-    const std::array<float, 2> values{fill, 0.0F};
+    constexpr float positive = 0.00001F;
+    const std::array<float, 2> values{fill, fill == 0.0F ? positive : 0.0F};
     for (const int variable : emission_variables) ASSERT_EQ(nc_put_var_float(temporary.file, variable, values.data()), NC_NOERR);
     ASSERT_EQ(nc_close(temporary.file), NC_NOERR);
     temporary.file = -1;
@@ -659,10 +762,15 @@ TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
     const auto product = cece::DecodeGbbepxProductFile(path.string(), ProductDecodeOptions("2022-07-04T00:00:00Z"));
     EXPECT_EQ(product.Data().quality_state[0], cece::FireQualityState::Unavailable);
     EXPECT_DOUBLE_EQ(product.Data().coverage_fraction[0], 0.0);
-    EXPECT_EQ(product.Data().quality_state[1], cece::FireQualityState::ValidZero);
+    EXPECT_EQ(product.Data().quality_state[1], fill == 0.0F ? cece::FireQualityState::Observed : cece::FireQualityState::ValidZero);
     EXPECT_DOUBLE_EQ(product.Data().coverage_fraction[1], 1.0);
-    for (const double value : product.Data().source_values) {
-        EXPECT_DOUBLE_EQ(value, 0.0);
+    auto assume_zero = ProductDecodeOptions("2022-07-04T00:00:00Z");
+    assume_zero.fill_policy = cece::FireProductFillPolicy::AssumeZero;
+    const auto assumed = cece::DecodeGbbepxProductFile(path.string(), assume_zero);
+    EXPECT_EQ(assumed.Data().quality_state[0], fill == 0.0F ? cece::FireQualityState::ValidZero : cece::FireQualityState::Unavailable);
+    EXPECT_DOUBLE_EQ(assumed.Data().coverage_fraction[0], fill == 0.0F ? 1.0 : 0.0);
+    for (std::size_t i = 0; i < product.Data().source_values.size(); ++i) {
+        EXPECT_DOUBLE_EQ(product.Data().source_values[i], i % 2 == 0 ? 0.0 : static_cast<double>(values[1]));
     }
 
     const auto normalized_path = std::filesystem::temp_directory_path() /
@@ -681,11 +789,10 @@ TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
     EXPECT_DOUBLE_EQ(normalized_coverage[0], 0.0);
     EXPECT_EQ(normalized_quality[0], 3);
     EXPECT_DOUBLE_EQ(normalized_coverage[1], 1.0);
-    EXPECT_EQ(normalized_quality[1], 2);
+    EXPECT_EQ(normalized_quality[1], fill == 0.0F ? 0 : 2);
 
     ASSERT_EQ(nc_open(path.c_str(), NC_WRITE, &temporary.file), NC_NOERR);
     const std::array<std::size_t, 3> selected{0, 0, 1};
-    constexpr float positive = 0.00001F;
     for (const int variable : emission_variables) ASSERT_EQ(nc_put_var1_float(temporary.file, variable, selected.data(), &positive), NC_NOERR);
     ASSERT_EQ(nc_close(temporary.file), NC_NOERR);
     temporary.file = -1;
@@ -695,6 +802,11 @@ TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
     ASSERT_EQ(cropped.Data().quality_state.size(), 1);
     EXPECT_EQ(cropped.Data().quality_state[0], cece::FireQualityState::Observed);
     EXPECT_DOUBLE_EQ(cropped.Data().source_values[SpeciesIndex(cropped, cece::FireBulkSpecies::CO)], static_cast<double>(positive));
+}
+
+TEST(test_fire_products, GbbepxFillPolicyRequiresExplicitKnownSentinel) {
+    CheckGbbepxFillPolicy(-9999.9F);
+    CheckGbbepxFillPolicy(0.0F);
 }
 
 TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {
@@ -736,7 +848,10 @@ TEST(test_fire_products, GbbepxRejectsInconsistentFillAcrossSpecies) {
     const std::array<std::size_t, 3> index{0, 0, 0};
     ASSERT_EQ(nc_put_var1_double(file, variable, index.data(), &fill), NC_NOERR);
     ASSERT_EQ(nc_close(file), NC_NOERR);
-    EXPECT_THROW(cece::DecodeGbbepxProductFile(path.string(), ProductDecodeOptions("2023-02-26T00:00:00Z")), std::invalid_argument);
+    auto options = ProductDecodeOptions("2023-02-26T00:00:00Z");
+    EXPECT_THROW(cece::DecodeGbbepxProductFile(path.string(), options), std::invalid_argument);
+    options.fill_policy = cece::FireProductFillPolicy::AssumeZero;
+    EXPECT_THROW(cece::DecodeGbbepxProductFile(path.string(), options), std::invalid_argument);
 }
 
 TEST(test_fire_products, GbbepxDatelineCropKeepsNormalizedCentersAndFiniteCellAreas) {

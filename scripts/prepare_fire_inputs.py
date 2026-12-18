@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Preflight fire source manifests before a verified adapter normalizes inputs.
+"""Preflight fire source manifests and normalize supported local products.
 
 The source-manifest and temporal-policy checks are intentionally independent of
 NOAA decoders. Preflight never downloads remote data or creates normalized
-outputs. Actual normalization remains disabled until a verified adapter is
-available.
+outputs. Normalization uses the configured product adapter and normalizer.
 """
 
 from __future__ import annotations
@@ -189,6 +188,11 @@ def _validate_source_entry(  # noqa: C901, PLR0915
     entry: Any, index: int, manifest_path: Path
 ) -> dict[str, Any]:
     source = _mapping(entry, f"source_manifest.sources[{index}]")
+    fill_policy = source.get("fill_policy", "unavailable")
+    if not isinstance(fill_policy, str) or fill_policy not in {"unavailable", "assume_zero"}:
+        raise PreparationError(
+            f"source_manifest.sources[{index}].fill_policy must be unavailable or assume_zero"
+        )
     for key in (
         "source_id",
         "adapter_id",
@@ -925,6 +929,8 @@ def _normalize(  # noqa: C901, PLR0915
                 options["product_time_allocation"],
                 "--variant",
                 variant,
+                "--fill-policy",
+                source.get("fill_policy", "unavailable"),
                 "--product-id",
                 expected_product_id,
                 "--product-version",
@@ -1017,6 +1023,7 @@ def _normalize(  # noqa: C901, PLR0915
                 "algorithm_version": expected_version,
                 "variant": variant,
                 "chemistry_state": "bulk",
+                "fill_policy": source.get("fill_policy", "unavailable"),
                 "scaling_state": "applied" if variant == "scaled" else "unscaled",
                 "scaling_profile": scaling_profile,
                 "interval_start": source["interval_start"],
@@ -1041,6 +1048,7 @@ def _normalize(  # noqa: C901, PLR0915
                 "product_version": expected_version,
                 "algorithm_version": expected_version,
                 "variant": variant,
+                "fill_policy": source.get("fill_policy", "unavailable"),
                 "local_id": source.get("local_path"),
                 "uri": source.get("uri"),
                 "content_sha256": source["_actual_sha256"],
