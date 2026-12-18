@@ -978,33 +978,33 @@ cece_data:
 
 For series records with a readable CF time axis, the stream behaves as if the
 existing files were concatenated into one: CECE opens the adjacent period's
-file when needed to bracket the simulation time. With `linear`, this includes
-`start` and `end` labels, where a file's last (or first) record is centered
-halfway to the next (or previous) file's stamp, so a file with a single such
-record may need both neighbors open at once. With `nearest`, CECE opens the
-adjacent file, if it exists, when the time is past the stamp of an end record
-whose interval edge had to be guessed from the spacing inside the file. The
-file is required only when the time lies outside the existing files' record
-intervals. The files must share
+file when needed to bracket the simulation time. It also opens it, if it
+exists, where a record's interval edge (`nearest`) or center (`linear`) at the
+end of the existing files had to be guessed from the spacing inside them, so
+the neighbor's stamp can settle it. With `start` and `end` labels, a file's
+last (or first) record is centered halfway to the next (or previous) file's
+stamp, so with `linear` a file with a single such record may need both
+neighbors open at once. The files must share
 the same source grid, and their time axes must have compatible calendars and
 non-overlapping, ascending records. `tintalgo`, `taxmode` (default `cycle`),
 and `time_label` mean the same as for a fixed file name, so replacing a fixed
 file name with a pattern that expands to it gives the same results.
 
 The file for the simulation period must exist; CECE does not search for
-substitute dates. When a needed adjacent file is missing:
+substitute dates. When an adjacent file is missing but the existing files can
+still serve the time, the guess stands in for it and nothing is reported:
 
-* With `nearest`, if the time lies within the existing files' record
-  intervals (see [Time Labels](#time-labels-time_label)), the guessed edge
-  stands in for the missing file and nothing is reported. So under
-  `taxmode: limit`, a run needs exactly the files whose record intervals
-  cover it.
-* With `linear`, `taxmode: limit` fails, naming the missing file, because
-  interpolation needs its record.
-* Otherwise CECE warns once and brackets the files that exist; when the time
-  falls outside them, the current file is used alone under the stream's
-  `taxmode`, exactly as if that file had been named directly. Under
-  `taxmode: limit` this fails, naming the missing file.
+* With `nearest`, the time must lie within the existing files' record
+  intervals (see [Time Labels](#time-labels-time_label)).
+* With `linear`, it must lie between the existing files' first and last record
+  centers, since interpolation never extrapolates.
+
+So under `taxmode: limit`, a run needs exactly the files whose records cover
+it in that sense. Otherwise the missing file is needed: under `taxmode: limit`
+the run fails, naming it. Under `extend` or `cycle`, CECE warns once and uses
+the files that exist; when the time falls outside them, the current file is
+used alone under the stream's `taxmode`, exactly as if that file had been
+named directly.
 
 With `nearest`, a file holding a single record gets an interval from its joined
 neighbors, or else only from CF bounds under `time_label: auto`. Without one, it

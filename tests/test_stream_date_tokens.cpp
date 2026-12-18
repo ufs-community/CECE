@@ -484,6 +484,41 @@ TEST_F(StreamDateTokens, NearestUnderLimitNeedsOnlyTheRunsDays) {
     EXPECT_NE(Log("first_day_linear").find("no file for 2019-03-20T00:00"), std::string::npos) << Log("first_day_linear");
 }
 
+// Linear never extrapolates, but the last day's guessed center (midday of a
+// midnight-stamped record) still brackets the morning, so limit runs on the
+// run's own days, as the same days in one fixed file do. Past that center it
+// needs the next day.
+TEST_F(StreamDateTokens, LinearUnderLimitAcceptsAGuessedCenter) {
+    for (int d = 0; d < 3; ++d) ASSERT_TRUE(WriteRecords(scratch_ / ("daily_" + std::string(kDays[d]) + ".nc"), d, 1, 1));
+    ASSERT_TRUE(WriteRecords(scratch_ / "all_days.nc", 0, 3, 1));
+    const std::string limit = "      taxmode: \"limit\"\n";
+    const auto actual = Run("guessed_center", "daily_%y4%m2%d2.nc", "2019-03-23T03:00:00", "2019-03-23T04:00:00", limit, "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("guessed_center");
+    EXPECT_EQ(Log("guessed_center").find("no file for"), std::string::npos) << Log("guessed_center");
+    const auto expected = Run("guessed_center_fixed", "all_days.nc", "2019-03-23T03:00:00", "2019-03-23T04:00:00", limit, "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("guessed_center_fixed");
+    ExpectSameOutputs(actual, expected, 2);
+
+    Run("past_guessed_center", "daily_%y4%m2%d2.nc", "2019-03-23T12:30:00", "2019-03-23T13:00:00", limit, "auto");
+    EXPECT_NE(exit_status_, 0);
+    EXPECT_NE(Log("past_guessed_center").find("no file for 2019-03-24T00:00"), std::string::npos) << Log("past_guessed_center");
+}
+
+// A midnight-stamped record under linear brackets with both neighbors in the
+// morning; each daily file is opened once, not reopened every step.
+TEST_F(StreamDateTokens, BothNeighborsStayOpenAcrossSteps) {
+    for (int d = 0; d < 3; ++d) ASSERT_TRUE(WriteRecords(scratch_ / ("daily_" + std::string(kDays[d]) + ".nc"), d, 1, 1));
+    Run("both_neighbors", "daily_%y4%m2%d2.nc", "2019-03-22T00:00:00", "2019-03-22T06:00:00", "", "auto");
+    ASSERT_EQ(exit_status_, 0) << Log("both_neighbors");
+    const std::string log = Log("both_neighbors");
+    for (const char* day : kDays) {
+        const std::string open = "AMIO: open '" + (scratch_ / ("daily_" + std::string(day) + ".nc")).string() + "'";
+        size_t opens = 0;
+        for (size_t pos = log.find(open); pos != std::string::npos; pos = log.find(open, pos + 1)) ++opens;
+        EXPECT_EQ(opens, 1u) << day;
+    }
+}
+
 // The current day's file is there, but 23:30 lies past its last hourly
 // record's interval, so nearest needs the missing next day and limit names it.
 TEST_F(StreamDateTokens, NearestUnderLimitNamesAMissingNeighborItNeeds) {

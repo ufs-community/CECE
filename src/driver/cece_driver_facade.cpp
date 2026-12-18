@@ -820,9 +820,11 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
             }
             continue;
         }
-        std::vector<fs::path> keep{path};
-        for (const auto& segment : segments) keep.push_back(segment.path);
-        EvictTemplatedFiles(cfg, keep);
+        // Keep this time's whole window open: a resolution may join one side and
+        // then the other, and closing the first-joined neighbor's opposite here
+        // would reopen it every step. Leftovers are closed at the end.
+        EvictTemplatedFiles(cfg, {expand_date_tokens(pattern, shift_token_period(now, period, -1)), current_path,
+                                  expand_date_tokens(pattern, shift_token_period(now, period, 1))});
         const detail::TimeAxis* neighbor = LoadTemplatedAxis(cfg, path, failure_detail);
         if (neighbor == nullptr) {
             out.status = TemplatedBracket::Status::Fatal;
@@ -879,12 +881,11 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         return detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, "limit", cfg.time_label,
                                            merged.bounds);
     };
-    // A non-linear bracket takes the record whose interval contains the time,
-    // so a missing neighbor only matters outside the existing files'
-    // intervals; inside them its guessed end edge stands in for the neighbor.
-    // For linear under limit, a lone record can serve its center even if a
-    // neighbor was probed to infer its label.
-    if (!missing.empty() && (!linear || (taxmode == "limit" && merged.values.size() == 1)) && strict_bracket().valid) missing.clear();
+    // A missing neighbor only matters where the existing files can't serve the
+    // time: outside their record intervals for nearest, or outside their
+    // record centers for linear, which never extrapolates. Inside, a guessed
+    // (mirrored) edge or center stands in for the neighbor's stamp.
+    if (!missing.empty() && strict_bracket().valid) missing.clear();
     if (!missing.empty() && taxmode == "limit") {
         out.status = TemplatedBracket::Status::Fatal;
         out.message = missing + ", which taxmode 'limit' needs to " + (linear ? "interpolate at" : "cover") +
