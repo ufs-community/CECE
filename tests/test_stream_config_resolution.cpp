@@ -412,6 +412,9 @@ TEST(StreamConfigResolution, FileListsNeedExactlyOneEntry) {
     configs.clear();
     TempFile multiple("cece_data:\n  streams:\n    - name: CO\n      file: [a.nc, b.nc]\n");
     EXPECT_THROW(StreamConfigTestAccess::Resolve(multiple.path, configs, gridspec), std::invalid_argument);
+
+    TempFile templated("cece_data:\n  streams:\n    - name: CO\n      file: [co_%y4.nc]\n");
+    EXPECT_THROW(StreamConfigTestAccess::Resolve(templated.path, configs, gridspec), std::invalid_argument);
 }
 
 TEST(StreamConfigResolution, RejectsInterpolationAlias) {

@@ -852,7 +852,7 @@ Configuration for data streams that read external emission inventories and auxil
 | Key | Type | Description |
 | --- | --- | --- |
 | `name` | String | Unique identifier for the data stream |
-| `file` | String | Path to NetCDF data file(s) |
+| `file` | String | Path to the NetCDF data file. May contain date tokens (`%y4`, `%m2`, `%d2`, `%h2`, `%n2`) for inventories split by date; see [Date tokens in file names](#date-tokens-in-file-names). |
 | `refresh_interval_seconds` | Integer | (Optional) Data ingestion interval in seconds. Must be a positive multiple of `timestep_seconds`. Default: `0` (use `timestep_seconds`, i.e., ingest every step). |
 | `cadence` | String | (Optional) How file records are addressed: `series` (default), `daily`, `monthly`, `hourly`, `weekly`, or `stepwise`. See [Record Selection](#record-selection-cadence). |
 | `kind` | String | (Optional) Data stream kind: `grid` (default) or `point` (in development). Gridded data uses spatial regridding. Point data ignores regridding. |
@@ -863,7 +863,7 @@ Configuration for data streams that read external emission inventories and auxil
 | `yearFirst` | Integer | First calendar year of data coverage in the file. Default: `0`. Only consulted on the arithmetic fallback path (`daily`/`monthly` cadence with an undecodable time axis). |
 | `yearLast` | Integer | Last calendar year of data coverage in the file. Default: `0`. Same applicability as `yearFirst`. |
 | `yearAlign` | Integer | Simulation year corresponding to the first file year. Default: `0` (no shift, simulation years map 1-to-1 onto file years). |
-| `taxmode` | String | Behavior when the simulation time falls outside the file's coverage: `cycle` (default, clamp to the closest covered year), `extend` (clamp to the nearest end), or `limit` (fail). |
+| `taxmode` | String | Behavior when the simulation time falls outside coverage: `cycle` (default, clamp to the closest covered year), `extend` (hold the nearest end), or `limit` (fail). |
 | `tintalgo` | String | Temporal interpolation: `linear` or `nearest`. Default: `nearest`. Ignored by the `stepwise` cadence. |
 | `time_label` | String | (Optional) Where each time coordinate sits in the interval its record describes: `auto` (default), `start`, `center`, or `end`. Applies to decoded time axes. See [Time Labels](#time-labels-time_label). |
 | `mapalgo` | String | Spatial regridding: `consd` (default), `bilinear`, `bicubic`, `nn`/`nearest`, or `passthrough`. First-order conservative methods normalize every weight by the destination cell area (`consd` semantics), so for a regional source domain with partially filled destination cells the global integral is preserved. `consf` (source-area normalization) and `redist` (decomposition redistribution) are not implemented and are rejected during method resolution. `passthrough` requires identical dimensions and ordered source/target coordinates, then copies without AXIS regridding. Sample methods use center coordinates; bilinear and bicubic require structured source stencils. Conservative methods require usable cell boundaries with compatible declared geometry models. For `kind: point`, the default and only permitted value is `passthrough`; point ingestion remains in development. |
@@ -960,6 +960,59 @@ Any other value is a configuration error.
 > means `series` (time-aware record selection), which is almost always what is
 > wanted. Set `cadence: stepwise` to opt back in to the old index-walking behavior.
 
+#### Date tokens in file names
+
+Set a stream's `file` to one path pattern for an inventory split by date. This
+works in both the standalone driver and coupled NUOPC runs. CECE fills
+`%y4`, `%m2`, `%d2`, `%h2`, and `%n2` with the zero-padded simulation year,
+month, day, hour, and minute, respectively. The finest token defines the
+file period. For example:
+
+```yaml
+cece_data:
+  streams:
+    - name: "SO2"
+      file: "/data/qfed/qfed2.emis_so2.006.%y4%m2%d2.nc4"
+      tintalgo: "linear"
+```
+
+For series records with a readable CF time axis, the stream behaves as if the
+existing files were concatenated into one: CECE opens the adjacent period's
+file when needed to bracket the simulation time. It also opens it, if it
+exists, where a record's interval edge (`nearest`) or center (`linear`) at the
+end of the existing files had to be guessed from the spacing inside them, so
+the neighbor's stamp can settle it. With `start` and `end` labels, a file's
+last (or first) record is centered halfway to the next (or previous) file's
+stamp, so with `linear` a file with a single such record may need both
+neighbors open at once. The files must share
+the same source grid, and their time axes must have compatible calendars and
+non-overlapping, ascending records. `tintalgo`, `taxmode` (default `cycle`),
+and `time_label` mean the same as for a fixed file name, so replacing a fixed
+file name with a pattern that expands to it gives the same results.
+
+The file for the simulation period must exist; CECE does not search for
+substitute dates. When an adjacent file is missing but the existing files can
+still serve the time, the guess stands in for it and nothing is reported:
+
+* With `nearest`, the time must lie within the existing files' record
+  intervals (see [Time Labels](#time-labels-time_label)).
+* With `linear`, it must lie between the existing files' first and last record
+  centers, since interpolation never extrapolates.
+
+So under `taxmode: limit`, a run needs exactly the files whose records cover
+it in that sense. Otherwise the missing file is needed: under `taxmode: limit`
+the run fails, naming it. Under `extend` or `cycle`, CECE warns once and uses
+the files that exist; when the time falls outside them, the current file is
+used alone under the stream's `taxmode`, exactly as if that file had been
+named directly.
+
+With `nearest`, a file holding a single record gets an interval from its joined
+neighbors, or else only from CF bounds under `time_label: auto`. Without one, it
+resolves to its record whatever the `taxmode`, as a fixed single-record file
+does. Nonzero
+`yearFirst`/`yearLast`/`yearAlign`, lists of patterns, and globs are not
+supported for date-templated streams.
+
 #### Local-weekday weekly profiles (`use_local_time`)
 
 A `weekly` stream normally reads one record for the whole globe, chosen by the UTC
@@ -1005,8 +1058,12 @@ missing or non-standard; the config values take precedence over the file's attri
 If the axis cannot be decoded and the cadence carries no granularity to fall back on
 (that is, plain `series` on a file with more than one record), the run fails with a
 message pointing at the three ways out: set `time_units`, use `cadence: daily`/`monthly`,
-or use `cadence: stepwise` to ignore time altogether. Files with a single record always
-resolve to record 0.
+or use `cadence: stepwise` to ignore time altogether. A file with a decodable single
+record resolves to record 0, except under `taxmode: limit`. There, `tintalgo: nearest`
+rejects times outside the record's interval when CF bounds give it under
+`time_label: auto`, and `tintalgo: linear` rejects any time but the record's center
+(the midpoint of its bounds under `auto`, otherwise its stamp) because it cannot
+extrapolate.
 
 #### Numeric types and packed data
 
@@ -1021,7 +1078,9 @@ file, and a variable without them is read unchanged.
 
 #### Interpolation
 
-`tintalgo: nearest` (the default) reads the single closest record. `tintalgo: linear`
+`tintalgo: nearest` (the default) reads the record whose interval contains the
+simulation time (see [Time Labels](#time-labels-time_label)); for evenly spaced records
+this is the closest record. `tintalgo: linear`
 reads the two bracketing records and blends them on the source grid before regridding.
 On the arithmetic fallback path, `monthly` uses the mid-month convention and `daily`
 uses the mid-day convention, so e.g. January 1 blends the December and January records.
@@ -1039,8 +1098,8 @@ driver brackets against interval centers rather than the raw stamps:
 | --- | --- |
 | `auto` (default) | Use the axis's CF `bounds` when it has them; otherwise infer from a monthly axis, where stamps that all fall on the first day of a month at 00:00 are read as `start` and stamps that all fall on a month's last day as `end`, or from a day-spaced axis, where stamps that all fall at 00:00 are read as `start` and stamps that all fall at 12:00 are already centers. Every other axis is left as `center`, with a warning. |
 | `start` | Each stamp opens the interval it labels. |
-| `center` | Each stamp is used as written. |
-| `end` | Each stamp closes the interval it labels. A monthly stamp of `2020-02-01T00:00` is the exclusive end of January. |
+| `center` | Each stamp is the middle of its interval, which reaches halfway to the neighboring stamps. Also suits instantaneous snapshots, each standing for the time nearest it. |
+| `end` | Each stamp closes the interval it labels. A monthly stamp of `2020-02-01T00:00` is the exclusive end of January; one on another day, such as `2020-01-31`, labels its whole month. |
 
 If the time variable advertises a CF `bounds` attribute, `auto` takes each record's
 interval straight from the bounds variable and infers nothing. An explicit `time_label`
@@ -1050,20 +1109,27 @@ Without bounds, `auto` only infers from monthly and daily axes, where the stamps
 themselves give the convention away. A daily axis cannot tell `start` from `end` — both
 land at midnight — so midnight stamps are assumed to be `start`, the far more common
 convention for daily means and scale factors. The driver logs that assumption once per
-axis; set `time_label: end` for a right-labelled daily file, or `time_label: center` for
-daily instantaneous snapshots. Sub-daily axes are left as written, also with a warning.
-Nothing is inferred there because a stamp on the hour is equally consistent with an
-interval start and with instantaneous data, and because a run whose timestep matches the
-record spacing lands on the stamps themselves, where both readings select the same
-record.
+axis; set `time_label: end` for a right-labelled daily file, or `time_label: center` if
+each stamp is the middle of its interval. Sub-daily axes are left as `center`, also with
+a warning. Nothing is inferred there because a stamp on the hour is equally consistent
+with an interval start and with an interval middle, and because a run whose timestep
+matches the record spacing lands on the stamps themselves, where both readings select
+the same record.
 
 `start` and `end` apply to any decoded axis. The opposite bound is the neighbouring
 record, so an hourly-mean file stamped on the hour brackets against half-hour centers.
-Monthly axes use calendar arithmetic instead, since month lengths vary.
+Monthly axes use calendar arithmetic instead, since month lengths vary. A stamp on the
+last day of a month labels the whole month under `end`, with its center halfway between
+the two month boundaries. For non-monthly axes, the end intervals mirror the spacing of
+the nearest pair of stamps.
 
-Labeling affects both nearest-record selection and `linear` weights. Without it, a file
-stamping December data `2020-12-01` would send a December 20 simulation time to the
-January record.
+Every record therefore covers an interval. `tintalgo: nearest` reads the record whose
+interval contains the simulation time, and `linear` interpolates between interval
+centers. Without labels, a file stamping December data `2020-12-01` would send a
+December 20 simulation time to the January record. A file holding a single record is
+the exception: one stamp shows no spacing (not even that the axis is monthly), so its
+interval is known only from CF bounds under `time_label: auto`. An explicit
+`time_label` overrides the bounds and leaves it without one.
 
 ### Temporal Alignment Semantics (`yearAlign`, `taxmode`)
 
@@ -1085,7 +1151,13 @@ coverage:
   48-record hourly file repeats every 48 hours and simulation hour 53 reads record 5.
 * **`extend`**: clamp to the nearest end of the file's coverage. Useful for running past
   the last year of an inventory.
-* **`limit`**: no record is resolved and the run fails.
+* **`limit`**: no record is resolved and the run fails. With `tintalgo: nearest` the file
+  covers its records' whole intervals (see [Time Labels](#time-labels-time_label)). For
+  example, a day-spaced file stamped at 00:00 without CF bounds, which `auto` reads as
+  `start`, covers each day from 00:00 to 24:00, so a run needs exactly the days it spans.
+  A single record without an interval resolves at any time.
+  `tintalgo: linear` cannot extrapolate, so it needs the time between the first and last
+  record centers, and a single record covers only its center.
 
 `yearFirst` and `yearLast` describe the file's year coverage. They are only consulted on
 the arithmetic fallback path; when the time axis is decodable the record times carry that
