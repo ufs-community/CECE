@@ -88,11 +88,12 @@ module cece_cap_mod
       integer(c_int), value :: path_len
     end subroutine
 
-    subroutine cece_run_log_setup(config_path, path_len) &
+    subroutine cece_run_log_setup(config_path, path_len, mpi_comm_f) &
                                   bind(C, name="cece_run_log_setup")
       import :: c_char, c_int
       character(kind=c_char), intent(in) :: config_path(*)
       integer(c_int), value :: path_len
+      integer(c_int), value :: mpi_comm_f
     end subroutine
 
     subroutine cece_sim_create_from_yaml(config_path, path_len, mpi_comm_f, out_sim, rc) &
@@ -441,6 +442,9 @@ contains
     character(len=ESMF_MAXSTR) :: key, std_name, units, item_name, diag_name
     character(len=700) :: msg
     character(len=512) :: alloc_err
+    integer :: mpi_comm_val
+    logical :: vm_ok
+    type(ESMF_VM) :: vm
 
     rc = ESMF_SUCCESS
     call ESMF_LogWrite('[Cap] InitializeAdvertise entered', ESMF_LOGMSG_INFO)
@@ -449,6 +453,31 @@ contains
     call cece_set_config_file_path(trim(g_config_file_path)//c_null_char, &
                                    int(len_trim(g_config_file_path), c_int))
 
+    ! Retrieve the raw ESMF VM MPI communicator (same handle the C++ driver
+    ! passes: an MPI_Comm_c2f value; 0 lets the facade default to
+    ! MPI_COMM_WORLD). VM loss is not fatal here — the facade falls back to
+    ! MPI_COMM_WORLD — so the standard rc check logs and recovers instead of
+    ! bailing out.
+    mpi_comm_val = 0
+    vm_ok = .false.
+    call ESMF_GridCompGet(comp, vm=vm, rc=rc)
+    if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+      line=__LINE__, file=__FILE__)) then
+      vm_ok = .false.
+      mpi_comm_val = 0
+      rc = ESMF_SUCCESS
+    else
+      call ESMF_VMGet(vm, mpiCommunicator=mpi_comm_val, rc=rc)
+      if (ESMF_LogFoundError(rcToCheck=rc, msg=ESMF_LOGERR_PASSTHRU, &
+        line=__LINE__, file=__FILE__)) then
+        vm_ok = .false.
+        mpi_comm_val = 0
+        rc = ESMF_SUCCESS
+      else
+        vm_ok = .true.
+      end if
+    end if
+
     ! Configure run logging (optional log file, per-rank stdout suppression) and
     ! print the startup banner. Shared with the standalone driver so behavior is
     ! identical regardless of how CECE is launched. The shared simulation core
@@ -456,7 +485,8 @@ contains
     ! idempotent, but the banner must appear before grid resolution, so the cap
     ! calls them here too.
     call cece_run_log_setup(trim(g_config_file_path)//c_null_char, &
-                            int(len_trim(g_config_file_path), c_int))
+                            int(len_trim(g_config_file_path), c_int), &
+                          & int(mpi_comm_val, c_int))
 
     ! Advertise the configured emission exports. CECE is the provider for its
     ! own export fields, so it offers the geometry ("will provide"); a peer

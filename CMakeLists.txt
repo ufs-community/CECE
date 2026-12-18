@@ -547,6 +547,7 @@ else()
 endif()
 
 target_link_libraries(cece_core PUBLIC HELM::LOGS)
+target_link_libraries(cece_core PRIVATE HELM::DAGR)
 
 if(netCDF_FOUND)
   target_link_libraries(cece_core PUBLIC netCDF::netcdf)

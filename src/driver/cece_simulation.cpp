@@ -138,7 +138,6 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(CeceInternalData
     // 1. Configuration path + run logging (shared with both drivers so the
     //    banner/log behavior is identical regardless of launch path).
     cece_set_config_file_path(config_path.c_str(), static_cast<int>(config_path.string().length()));
-    cece_run_log_setup(config_path.c_str(), static_cast<int>(config_path.string().length()));
 
     auto sim = std::unique_ptr<CeceSimulation>(new CeceSimulation());
     sim->config_path_ = config_path;
@@ -149,6 +148,7 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(CeceInternalData
 
     // 2. Phase 1: allocate internal structures (StackingEngine, DiagnosticManager).
     if (cece_data == nullptr) {
+        cece_run_log_setup(config_path.c_str(), static_cast<int>(config_path.string().length()), mpi_comm_f);
         cece_core_initialize_p1(&sim->core_data_ptr_, &rc);
         if (rc < 0) {
             return fail(rc, "cece_core_initialize_p1 failed with rc=" + std::to_string(rc));

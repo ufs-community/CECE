@@ -73,7 +73,7 @@ int main(int argc, char* argv[]) {
         // Configure run logging (optional log file, per-rank stdout suppression)
         // and print the startup banner. Shared with the NUOPC cap so behavior is
         // identical regardless of how CECE is launched.
-        cece_run_log_setup(config_file.c_str(), config_file.string().length());
+        cece_run_log_setup(config_file.c_str(), config_file.string().length(), MPI_Comm_c2f(MPI_COMM_WORLD));
 
         void* cece_data;
         int rc = 0;
@@ -198,7 +198,6 @@ int main(int argc, char* argv[]) {
             return finalize_rc;
         }
     }
-    Kokkos::finalize();
     MPI_Finalize();
     return 0;
 }

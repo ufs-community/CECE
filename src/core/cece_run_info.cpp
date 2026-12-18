@@ -19,6 +19,7 @@
 
 #include <conf/conf.hpp>
 #include <cstdlib>
+#include <dagr/logging.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -66,8 +67,9 @@ extern "C" {
  * @param config_path Path to the YAML control file.
  * @param path_len    Length of config_path (Fortran-friendly); pass 0 to use
  *                    the C string length.
+ * @param mpi_comm_f  Communicator to use to determine rank
  */
-void cece_run_log_setup(const char* config_path, int path_len) {
+void cece_run_log_setup(const char* config_path, int path_len, int mpi_comm_f) {
     std::string config_file = (path_len > 0) ? std::string(config_path, static_cast<std::size_t>(path_len)) : std::string(config_path);
     // Trim any trailing null/whitespace that may arrive from Fortran.
     while (!config_file.empty() && (config_file.back() == '\0' || config_file.back() == ' ')) {
@@ -77,9 +79,11 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     const bool mpi_live = cece::mpi_environment_ready();
     int my_rank = 0;
     int num_ranks = 1;
+    MPI_Comm mpi_comm_c;
     if (mpi_live) {
-        MPI_Comm_rank(MPI_COMM_WORLD, &my_rank);
-        MPI_Comm_size(MPI_COMM_WORLD, &num_ranks);
+        mpi_comm_c = MPI_Comm_f2c(mpi_comm_f);
+        MPI_Comm_rank(mpi_comm_c, &my_rank);
+        MPI_Comm_size(mpi_comm_c, &num_ranks);
     }
 
     // Load configuration (best effort; a parse failure should not be fatal here).
@@ -132,16 +136,24 @@ void cece_run_log_setup(const char* config_path, int path_len) {
 
     if (!config.driver_config.log_level.empty()) {
         const std::string log_level = cece::to_lower(config.driver_config.log_level);
+        dagr::Log_Level dagr_log_level = dagr::Log_Level::info;
         if (log_level == "error") {
             cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::ERROR);
+            dagr_log_level = dagr::Log_Level::error;
         } else if (log_level == "warning") {
             cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::WARNING);
+            dagr_log_level = dagr::Log_Level::warning;
         } else if (log_level == "info") {
             cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::INFO);
+            dagr_log_level = dagr::Log_Level::info;
         } else if (log_level == "debug") {
             cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::DEBUG);
+            dagr_log_level = dagr::Log_Level::debug;
         } else {
             CECE_LOG_ERROR("Unrecognized log_level: "s + config.driver_config.log_level);
+        }
+        if (mpi_live) {
+            dagr::configure_logging(mpi_comm_c, dagr_log_level);
         }
     }
 
