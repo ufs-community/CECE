@@ -169,14 +169,15 @@ void cece_set_config_file_path(const char* config_path, int path_len);
  * @brief Configure run logging and print the startup banner.
  *
  * Safe to call once early in initialization. Determines MPI rank/size from
- * MPI_COMM_WORLD (if MPI is initialized) and reads logging/grid/stream options
+ * mpi_comm_f (if MPI is initialized) and reads logging/grid/stream options
  * from the YAML configuration file.
  *
  * @param config_path Path to the YAML control file.
  * @param path_len    Length of config_path (Fortran-friendly); pass 0 to use
  *                    the C string length.
+ * @param mpi_comm_f  Communicator to use to determine rank
  */
-void cece_run_log_setup(const char* config_path, int path_len);
+void cece_run_log_setup(const char* config_path, int path_len, int mpi_comm_f);
 
 /**
  * @brief CECE Run phase.

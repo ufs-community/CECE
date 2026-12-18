@@ -19,16 +19,19 @@
 
 #include <conf/conf.hpp>
 #include <cstdlib>
+#include <dagr/logging.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
 
+#include "cece/cece_config.hpp"
 #include "cece/cece_fatal.hpp"
 #include "cece/cece_log_setup.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_mpi_env.hpp"
+#include "cece/cece_string_utils.hpp"
 
 #if defined(__has_include)
 #if __has_include(<Kokkos_Core.hpp>)
@@ -64,8 +67,9 @@ extern "C" {
  * @param config_path Path to the YAML control file.
  * @param path_len    Length of config_path (Fortran-friendly); pass 0 to use
  *                    the C string length.
+ * @param mpi_comm_f  Communicator to use to determine rank
  */
-void cece_run_log_setup(const char* config_path, int path_len) {
+void cece_run_log_setup(const char* config_path, int path_len, int mpi_comm_f) {
     std::string config_file = (path_len > 0) ? std::string(config_path, static_cast<std::size_t>(path_len)) : std::string(config_path);
     // Trim any trailing null/whitespace that may arrive from Fortran.
     while (!config_file.empty() && (config_file.back() == '\0' || config_file.back() == ' ')) {
@@ -75,30 +79,34 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     const bool mpi_live = cece::mpi_environment_ready();
     int my_rank = 0;
     int num_ranks = 1;
+    MPI_Comm mpi_comm_c;
     if (mpi_live) {
-        MPI_Comm_rank(MPI_COMM_WORLD, &my_rank);
-        MPI_Comm_size(MPI_COMM_WORLD, &num_ranks);
+        mpi_comm_c = MPI_Comm_f2c(mpi_comm_f);
+        MPI_Comm_rank(mpi_comm_c, &my_rank);
+        MPI_Comm_size(mpi_comm_c, &num_ranks);
     }
 
     // Load configuration (best effort; a parse failure should not be fatal here).
     bool config_ok = false;
-    conf::Config config = conf::Config::from_string("");  // empty placeholder
+    cece::CeceConfig config;
     try {
-        config = conf::Config::from_file(config_file);
+        config = cece::ParseConfig(config_file);
         config_ok = true;
     } catch (const std::exception&) {
         config_ok = false;
+        std::cout << RowLabel("Config") << "(could not be parsed for banner details)\n";
+    }
+
+    if (!config_ok) {
+        return;
     }
 
     // Determine optional log file path.
     fs::path log_file_path;
     if (config_ok) {
-        auto opt = config.try_string("driver.log_file");
-        if (!opt.has_value()) {
-            opt = config.try_string("output.log_file");
-        }
-        if (opt.has_value()) {
-            log_file_path = *opt;
+        auto opt = config.driver_config.log_file;
+        if (!opt.empty()) {
+            log_file_path = opt;
         }
     }
 
@@ -121,20 +129,36 @@ void cece_run_log_setup(const char* config_path, int path_len) {
             std::cout.rdbuf(tee_buf);
             stdout_redirected = true;
         } else {
-            CECE_LOG_WARNING("WARNING: Could not open log file '"s + log_file_path.string() + "' - continuing with console output only.\n"s);
+            CECE_LOG_WARNING("WARNING: Could not open log file '"s + log_file_path.string() + "' - continuing with console output only."s);
             delete log_file_stream;
+        }
+    }
+
+    if (!config.driver_config.log_level.empty()) {
+        const std::string log_level = cece::to_lower(config.driver_config.log_level);
+        dagr::Log_Level dagr_log_level = dagr::Log_Level::info;
+        if (log_level == "error") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::ERROR);
+            dagr_log_level = dagr::Log_Level::error;
+        } else if (log_level == "warning") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::WARNING);
+            dagr_log_level = dagr::Log_Level::warning;
+        } else if (log_level == "info") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::INFO);
+            dagr_log_level = dagr::Log_Level::info;
+        } else if (log_level == "debug") {
+            cece::CeceLogger::GetInstance().SetLogLevel(cece::LogLevel::DEBUG);
+            dagr_log_level = dagr::Log_Level::debug;
+        } else {
+            CECE_LOG_ERROR("Unrecognized log_level: "s + config.driver_config.log_level);
+        }
+        if (mpi_live) {
+            dagr::configure_logging(mpi_comm_c, dagr_log_level);
         }
     }
 
     // Capture the real stdout (rank-0 tee or console) for fatal-error reporting.
     cece::SetRealStdoutBuf(std::cout.rdbuf());
-
-    // Suppress routine stdout on non-root ranks.
-    if (!stdout_redirected && my_rank != 0) {
-        auto* cout_null_sink = new std::ofstream("/dev/null");
-        std::cout.rdbuf(cout_null_sink->rdbuf());
-        stdout_redirected = true;
-    }
 
     // Only rank 0 renders the banner (others are suppressed anyway).
     if (my_rank != 0) {
@@ -178,85 +202,77 @@ void cece_run_log_setup(const char* config_path, int path_len) {
     std::cout << RowLabel("Threads/task") << omp_threads << "\n";
     std::cout << RowLabel("Execution space") << exec_space << "\n";
 
-    if (config_ok) {
-        // Grid.
-        if (config.has("driver.grid")) {
-            std::string grid_name = config.get_or<std::string>("driver.grid.grid_name", "");
-            std::cout << RowLabel("Grid");
-            if (!grid_name.empty()) {
-                std::cout << grid_name;
-            } else {
-                std::cout << config.get_or("driver.grid.nx", 0) << " x " << config.get_or("driver.grid.ny", 0);
-            }
-            if (config.has("driver.grid.nz")) {
-                std::cout << " x " << config.get_or("driver.grid.nz", 1) << " (nz)";
-            }
-            std::cout << "\n";
+    // Grid.
+    if (true) {
+        const std::string& grid_name = config.driver_config.grid.grid_name;
+        std::cout << RowLabel("Grid");
+        if (!grid_name.empty()) {
+            std::cout << grid_name;
+        } else {
+            std::cout << config.driver_config.grid.nx << " x " << config.driver_config.grid.ny;
         }
-
-        // Simulation window.
-        if (config.has("driver")) {
-            std::string start = config.get_or<std::string>("driver.start_time", "");
-            std::string end = config.get_or<std::string>("driver.end_time", "");
-            int ts = config.get_or("driver.timestep_seconds", 0);
-            if (!start.empty() && !end.empty()) {
-                std::cout << RowLabel("Simulation window") << start << "  ->  " << end << "\n";
-            }
-            if (ts > 0) {
-                std::cout << RowLabel("Timestep") << ts << " s\n";
-            }
+        if (config.driver_config.grid.nz) {
+            std::cout << " x " << config.driver_config.grid.nz << " (nz)";
         }
+        std::cout << "\n";
+    }
 
-        // Species.
-        if (config.has("species")) {
-            std::cout << RowLabel("Species");
-            conf::Value species = config.at("species");
-            auto species_keys = species.keys();
-            bool first = true;
-            for (const auto& sp : species_keys) {
-                if (!first) std::cout << ", ";
-                std::cout << sp;
-                first = false;
-            }
-            std::cout << "\n";
+    // Simulation window.
+    if (true) {
+        const std::string& start = config.driver_config.start_time;
+        const std::string& end = config.driver_config.end_time;
+        int ts = config.driver_config.timestep_seconds;
+        if (!start.empty() && !end.empty()) {
+            std::cout << RowLabel("Simulation window") << start << "  ->  " << end << "\n";
         }
+        if (ts > 0) {
+            std::cout << RowLabel("Timestep") << ts << " s\n";
+        }
+    }
 
-        // Output fields. Entries are either a scalar field name or a map
-        // with "name" (and optional "attributes").
-        if (config.has("output.fields")) {
-            std::cout << RowLabel("Output fields");
-            conf::Value fields = config.at("output.fields");
-            bool first = true;
-            for (std::size_t i = 0; i < fields.size(); ++i) {
-                conf::Value f = fields[i];
-                if (!first) std::cout << ", ";
-                if (f.kind() == conf::Node_Kind::Map) {
-                    std::cout << f["name"].string_or("(unnamed)");
-                } else {
-                    std::cout << f.string_or("");
+    // Species.
+    if (config.species_layers.size() > 0) {
+        std::cout << RowLabel("Species");
+        const auto& species = config.species_layers;
+        bool first = true;
+        for (const auto& [sp, layer] : species) {
+            if (!first) std::cout << ", ";
+            std::cout << sp;
+            first = false;
+        }
+        std::cout << "\n";
+    }
+
+    // Output fields. Entries are either a scalar field name or a map
+    // with "name" (and optional "attributes").
+    if (config.output_config.fields.size() > 0) {
+        std::cout << RowLabel("Output fields");
+        const auto& fields = config.output_config.fields;
+        bool first = true;
+        for (const auto& f : fields) {
+            if (!first) std::cout << ", ";
+            std::cout << (f.name.empty() ? "(unnamed)" : f.name);
+            first = false;
+        }
+        std::cout << "\n";
+    }
+
+    // Input streams.
+    if (config.cece_data.streams.size() > 0) {
+        const auto& streams = config.cece_data.streams;
+        std::cout << RowLabel("Input streams") << streams.size() << "\n";
+        for (std::size_t i = 0; i < streams.size(); ++i) {
+            const auto& s = streams[i];
+            std::string name = (s.name.empty() ? "(unnamed)" : s.name);
+            const auto& file_paths = s.file_paths;
+            std::cout << "      - " << name;
+            if (file_paths.size() > 0) {
+                for (const auto& file_name : file_paths) {
+                    std::cout << "  <-  " << file_name;
                 }
-                first = false;
             }
             std::cout << "\n";
         }
-
-        // Input streams.
-        if (config.has("cece_data.streams")) {
-            conf::Value streams = config.at("cece_data.streams");
-            std::cout << RowLabel("Input streams") << streams.size() << "\n";
-            for (std::size_t i = 0; i < streams.size(); ++i) {
-                conf::Value s = streams[i];
-                std::string name = s["name"].string_or("(unnamed)");
-                fs::path file = s["file"].string_or("");
-                std::cout << "      - " << name;
-                if (!file.empty()) {
-                    std::cout << "  <-  " << file;
-                }
-                std::cout << "\n";
-            }
-        }
-    } else {
-        std::cout << RowLabel("Config") << "(could not be parsed for banner details)\n";
     }
 
     std::cout << "========================================================================\n";
