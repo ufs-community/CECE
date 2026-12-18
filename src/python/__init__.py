@@ -51,14 +51,12 @@ __all__ = [
     "compute",
     "finalize",
     "get_available_execution_spaces",
-    "get_diagnostics",
     "get_execution_space",
     "get_last_error",
     "initialize",
     "is_initialized",
     "load_config",
     "parse_earthaccess_streams",
-    "reset_diagnostics",
     "set_execution_space",
     "set_log_level",
     "validate_short_name",
@@ -465,10 +463,6 @@ def set_log_level(level: str) -> None:
     ValueError
         If ``level`` is not a recognized log level.
 
-    See Also
-    --------
-    get_diagnostics : Retrieve diagnostic information.
-
     Examples
     --------
     >>> cece.set_log_level("DEBUG")
@@ -477,31 +471,6 @@ def set_log_level(level: str) -> None:
     if level.upper() not in valid_levels:
         raise ValueError(f"Invalid log level: {level}. Must be one of {valid_levels}")
     _cece_core.set_log_level(level.upper())
-
-
-def get_diagnostics() -> dict:
-    """
-    Get performance and timing diagnostics.
-
-    Returns
-    -------
-    dict
-        Dictionary with ``timings`` and ``memory`` mappings keyed by component
-        name. Timing records contain total, average, minimum, and maximum
-        milliseconds plus call count. Memory records contain current and peak
-        bytes. Either mapping may be empty when no values have been recorded.
-    """
-    return _cece_core.get_diagnostics()
-
-
-def reset_diagnostics() -> None:
-    """
-    Clear accumulated diagnostic data.
-
-    Notes
-    -----
-    """
-    _cece_core.reset_diagnostics()
 
 
 def get_last_error() -> str | None:
