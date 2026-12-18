@@ -378,6 +378,7 @@ CECE includes a suite of process-based physics schemes for computing emissions f
 | Scheme | Description | Documentation |
 | --- | --- | --- |
 | DMS | Dimethyl sulfide sea-air exchange fluxes | [DMS](dms.md) |
+| DMS (GOCART2G) | GOCART2G DMS emissions (Liss & Merlivat 1986 transfer velocity) | [DMS GOCART](dms_gocart.md) |
 | Sea Salt (GEOS-12) | Size-resolved sea salt aerosol emissions (Gong 2003 + Jaeglé 2011 SST) | [Sea Salt](sea_salt.md) |
 | Dust (Ginoux Legacy) | Single-bin mineral dust emissions (Ginoux 2001) | [Dust](dust.md) |
 | Ginoux (GOCART2G) | Multi-bin dust emissions with Marticorena threshold | [Ginoux](ginoux.md) |
