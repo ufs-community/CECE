@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <netcdf.h>
-
 #include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <array>
@@ -20,15 +18,12 @@
 
 #include "cece/cece_fire_io.hpp"
 #include "cece/cece_fire_runtime.hpp"
+#include "cece_fire_amio.hpp"
 #include "conf/config.hpp"
 #include "conf/value.hpp"
 
 namespace cece {
 namespace {
-
-void NetcdfCheck(int status, std::string_view operation, const std::string& path) {
-    if (status != NC_NOERR) throw std::runtime_error(std::string(operation) + " in '" + path + "': " + nc_strerror(status));
-}
 
 std::string Text(const conf::Value& node, std::string_view field) {
     if (node.kind() != conf::Node_Kind::Scalar) throw std::invalid_argument(std::string(field) + " must be a nonempty string");
@@ -56,67 +51,17 @@ FireProfileIdentity ProfileIdentity(const conf::Value& node, std::string_view fi
     return result;
 }
 
-void RequireVariableDimensions(int file, int id, const std::string& path, std::string_view variable, std::initializer_list<int> expected) {
-    int rank = 0;
-    NetcdfCheck(nc_inq_varndims(file, id, &rank), "cannot read dimensions for variable '" + std::string(variable) + "'", path);
-    if (rank != static_cast<int>(expected.size())) {
-        throw std::invalid_argument("invalid dimension rank for '" + std::string(variable) + "' in '" + path + "'");
+std::vector<double> ReadDoubles(const fire_io::Input& file, std::string_view variable, std::size_t count,
+                                const std::vector<std::string>& expected) {
+    const auto lengths = file.RequireDimensions(std::string(variable), expected);
+    auto values = file.Read(std::string(variable), std::vector<std::size_t>(expected.size(), 0), lengths, expected);
+    if (values.size() != count) {
+        throw std::invalid_argument("variable '" + std::string(variable) + "' size disagrees with its grid dimensions in '" + file.Path() + "'");
     }
-    std::array<int, NC_MAX_VAR_DIMS> dimids{};
-    NetcdfCheck(nc_inq_vardimid(file, id, dimids.data()), "cannot read dimension IDs for variable '" + std::string(variable) + "'", path);
-    if (!std::equal(expected.begin(), expected.end(), dimids.begin())) {
-        throw std::invalid_argument("incorrect dimension order for '" + std::string(variable) + "' in '" + path + "'");
-    }
-}
-
-std::vector<double> ReadDoubles(int file, const std::string& path, std::string_view variable, std::size_t count,
-                                std::initializer_list<int> expected) {
-    int id = -1;
-    NetcdfCheck(nc_inq_varid(file, std::string(variable).c_str(), &id), "missing variable '" + std::string(variable) + "'", path);
-    RequireVariableDimensions(file, id, path, variable, expected);
-    int rank = 0;
-    NetcdfCheck(nc_inq_varndims(file, id, &rank), "cannot read dimensions for variable '" + std::string(variable) + "'", path);
-    if (rank < 1 || rank > NC_MAX_VAR_DIMS) {
-        throw std::invalid_argument("invalid dimension rank for '" + std::string(variable) + "' in '" + path + "'");
-    }
-    std::array<int, NC_MAX_VAR_DIMS> dimids{};
-    NetcdfCheck(nc_inq_vardimid(file, id, dimids.data()), "cannot read dimension IDs for variable '" + std::string(variable) + "'", path);
-    std::size_t variable_count = 1;
-    for (int dimension = 0; dimension < rank; ++dimension) {
-        std::size_t length = 0;
-        NetcdfCheck(nc_inq_dimlen(file, dimids[dimension], &length),
-                    "cannot read dimension for variable '" + std::string(variable) + "'", path);
-        if (length != 0 && variable_count > std::numeric_limits<std::size_t>::max() / length) {
-            throw std::invalid_argument("variable dimension overflow for '" + std::string(variable) + "' in '" + path + "'");
-        }
-        variable_count *= length;
-    }
-    if (variable_count != count) {
-        throw std::invalid_argument("variable '" + std::string(variable) + "' size disagrees with its grid dimensions in '" + path + "'");
-    }
-    std::vector<double> values(count);
-    std::vector<std::size_t> start(rank, 0);
-    std::vector<std::size_t> length(rank);
-    for (int dimension = 0; dimension < rank; ++dimension) {
-        NetcdfCheck(nc_inq_dimlen(file, dimids[dimension], &length[dimension]),
-                    "cannot read dimension for variable '" + std::string(variable) + "'", path);
-    }
-    NetcdfCheck(nc_get_vara_double(file, id, start.data(), length.data(), values.data()),
-                "cannot read variable '" + std::string(variable) + "'", path);
     if (!std::all_of(values.begin(), values.end(), [](double value) { return std::isfinite(value); })) {
-        throw std::invalid_argument("nonfinite values in '" + std::string(variable) + "' in '" + path + "'");
+        throw std::invalid_argument("nonfinite values in '" + std::string(variable) + "' in '" + file.Path() + "'");
     }
     return values;
-}
-
-std::string GlobalText(int file, const std::string& path, std::string_view attribute) {
-    std::size_t length = 0;
-    NetcdfCheck(nc_inq_attlen(file, NC_GLOBAL, std::string(attribute).c_str(), &length), "missing attribute '" + std::string(attribute) + "'", path);
-    std::string value(length, '\0');
-    NetcdfCheck(nc_get_att_text(file, NC_GLOBAL, std::string(attribute).c_str(), value.data()),
-                "cannot read attribute '" + std::string(attribute) + "'", path);
-    while (!value.empty() && value.back() == '\0') value.pop_back();
-    return value;
 }
 
 std::filesystem::path ManifestPath(const std::filesystem::path& manifest, const conf::Value& node) {
@@ -181,10 +126,6 @@ struct LoadedInterval {
 };
 
 struct IntervalDimensions {
-    int nx_id;
-    int ny_id;
-    int vertex_id;
-    int time_id;
     std::size_t nx;
     std::size_t ny;
     std::size_t cells;
@@ -575,42 +516,32 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         }
     }
 
-    IntervalDimensions ReadDimensions(int file, const std::string& path) const {
-        int nx_id = -1, ny_id = -1, vertex_id = -1, time_id = -1;
-        NetcdfCheck(nc_inq_dimid(file, "x", &nx_id), "missing x dimension", path);
-        NetcdfCheck(nc_inq_dimid(file, "y", &ny_id), "missing y dimension", path);
-        NetcdfCheck(nc_inq_dimid(file, "vertex", &vertex_id), "missing vertex dimension", path);
-        NetcdfCheck(nc_inq_dimid(file, "time", &time_id), "missing time dimension", path);
-        std::size_t nx = 0, ny = 0, vertices = 0, times = 0;
-        NetcdfCheck(nc_inq_dimlen(file, nx_id, &nx), "cannot read x dimension", path);
-        NetcdfCheck(nc_inq_dimlen(file, ny_id, &ny), "cannot read y dimension", path);
-        NetcdfCheck(nc_inq_dimlen(file, vertex_id, &vertices), "cannot read vertex dimension", path);
-        NetcdfCheck(nc_inq_dimlen(file, time_id, &times), "cannot read time dimension", path);
+    IntervalDimensions ReadDimensions(const fire_io::Input& file) const {
+        const auto nx = file.Dimension("x"), ny = file.Dimension("y");
+        const auto vertices = file.Dimension("vertex"), times = file.Dimension("time");
         if (nx == 0 || ny == 0 || nx > std::numeric_limits<std::size_t>::max() / ny ||
             nx * ny > std::numeric_limits<std::size_t>::max() / 4 || vertices != 4 || times != 1) {
             throw std::invalid_argument("prepared fire interval has invalid grid dimensions");
         }
-        return {nx_id, ny_id, vertex_id, time_id, nx, ny, nx * ny};
+        return {nx, ny, nx * ny};
     }
 
-    std::shared_ptr<const FireGrid> ReadGrid(int file, const std::string& path, const PreparedInterval& interval,
+    std::shared_ptr<const FireGrid> ReadGrid(const fire_io::Input& file, const PreparedInterval& interval,
                                              const IntervalDimensions& dimensions, std::vector<double>& coverage) const {
-        const auto lon = ReadDoubles(file, path, "longitude", dimensions.cells, {dimensions.ny_id, dimensions.nx_id});
-        const auto lat = ReadDoubles(file, path, "latitude", dimensions.cells, {dimensions.ny_id, dimensions.nx_id});
-        const auto lon_bounds = ReadDoubles(file, path, "longitude_bounds", dimensions.cells * 4,
-                                            {dimensions.ny_id, dimensions.nx_id, dimensions.vertex_id});
-        const auto lat_bounds = ReadDoubles(file, path, "latitude_bounds", dimensions.cells * 4,
-                                            {dimensions.ny_id, dimensions.nx_id, dimensions.vertex_id});
-        const auto area = ReadDoubles(file, path, "cell_area", dimensions.cells, {dimensions.ny_id, dimensions.nx_id});
-        coverage = ReadDoubles(file, path, "coverage_fraction", dimensions.cells, {dimensions.ny_id, dimensions.nx_id});
+        const auto lon = ReadDoubles(file, "longitude", dimensions.cells, {"y", "x"});
+        const auto lat = ReadDoubles(file, "latitude", dimensions.cells, {"y", "x"});
+        const auto lon_bounds = ReadDoubles(file, "longitude_bounds", dimensions.cells * 4, {"y", "x", "vertex"});
+        const auto lat_bounds = ReadDoubles(file, "latitude_bounds", dimensions.cells * 4, {"y", "x", "vertex"});
+        const auto area = ReadDoubles(file, "cell_area", dimensions.cells, {"y", "x"});
+        coverage = ReadDoubles(file, "coverage_fraction", dimensions.cells, {"y", "x"});
         if (!std::all_of(coverage.begin(), coverage.end(), [](double value) { return std::isfinite(value) && value >= 0 && value <= 1; })) {
             throw std::invalid_argument("prepared fire coverage_fraction is outside [0,1]");
         }
-        const auto grid_hash = GlobalText(file, path, "grid_sha256");
+        const auto grid_hash = file.GlobalText("grid_sha256");
         if (grid_hash != Text(interval.record["grid_sha256"], "manifest.interval.grid_sha256")) {
             throw std::invalid_argument("prepared interval grid hash disagrees with manifest");
         }
-        const auto convention_text = GlobalText(file, path, "longitude_convention");
+        const auto convention_text = file.GlobalText("longitude_convention");
         FireLongitudeConvention convention;
         if (convention_text == "0_to_360")
             convention = FireLongitudeConvention::ZeroTo360;
@@ -618,46 +549,19 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             convention = FireLongitudeConvention::Minus180To180;
         else
             throw std::invalid_argument("prepared fire interval has unsupported longitude convention");
-        const auto crs = GlobalText(file, path, "crs");
+        const auto crs = file.GlobalText("crs");
         std::vector<std::array<double, 4>> lon_corner(dimensions.cells), lat_corner(dimensions.cells);
         for (std::size_t cell = 0; cell < dimensions.cells; ++cell) {
             lon_corner[cell] = {lon_bounds[cell * 4], lon_bounds[cell * 4 + 1], lon_bounds[cell * 4 + 2], lon_bounds[cell * 4 + 3]};
             lat_corner[cell] = {lat_bounds[cell * 4], lat_bounds[cell * 4 + 1], lat_bounds[cell * 4 + 2], lat_bounds[cell * 4 + 3]};
         }
-        const auto grid_id = GlobalText(file, path, "grid_id");
+        const auto grid_id = file.GlobalText("grid_id");
         return std::make_shared<const FireGrid>(FireGridDefinition{grid_id, grid_hash, dimensions.nx, dimensions.ny, lon, lat, lon_corner,
                                                                    lat_corner, area, crs, convention});
     }
 
-    std::vector<FireQualityState> ReadQualityState(int file, const std::string& path, const IntervalDimensions& dimensions) const {
-        int quality_id = -1;
-        NetcdfCheck(nc_inq_varid(file, "quality_state", &quality_id), "missing quality_state variable", path);
-        RequireVariableDimensions(file, quality_id, path, "quality_state", {dimensions.ny_id, dimensions.nx_id});
-        int quality_rank = 0;
-        NetcdfCheck(nc_inq_varndims(file, quality_id, &quality_rank), "cannot read quality_state dimensions", path);
-        std::vector<int> quality_dimids(static_cast<std::size_t>(quality_rank));
-        NetcdfCheck(nc_inq_vardimid(file, quality_id, quality_dimids.data()), "cannot read quality_state dimensions", path);
-        std::size_t quality_count = 1;
-        for (const int dimid : quality_dimids) {
-            std::size_t length = 0;
-            NetcdfCheck(nc_inq_dimlen(file, dimid, &length), "cannot read quality_state dimension", path);
-            if (length != 0 && quality_count > std::numeric_limits<std::size_t>::max() / length) {
-                throw std::invalid_argument("quality_state dimension overflow");
-            }
-            quality_count *= length;
-        }
-        if (quality_rank < 1 || quality_count != dimensions.cells) {
-            throw std::invalid_argument("quality_state dimensions disagree with the prepared grid");
-        }
-        std::vector<signed char> values(dimensions.cells);
-        std::vector<std::size_t> start(quality_dimids.size(), 0);
-        std::vector<std::size_t> count(quality_dimids.size());
-        for (std::size_t dimension = 0; dimension < quality_dimids.size(); ++dimension) {
-            NetcdfCheck(nc_inq_dimlen(file, quality_dimids[dimension], &count[dimension]),
-                        "cannot read quality_state dimension", path);
-        }
-        NetcdfCheck(nc_get_vara_schar(file, quality_id, start.data(), count.data(), values.data()),
-                    "cannot read quality_state variable", path);
+    std::vector<FireQualityState> ReadQualityState(const fire_io::Input& file, const IntervalDimensions& dimensions) const {
+        const auto values = ReadDoubles(file, "quality_state", dimensions.cells, {"y", "x"});
         std::vector<FireQualityState> quality;
         quality.reserve(dimensions.cells);
         for (const auto value : values) {
@@ -675,17 +579,13 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         return quality;
     }
 
-    std::vector<double> ReadSpeciesMass(int file, const std::string& path, const IntervalDimensions& dimensions) const {
+    std::vector<double> ReadSpeciesMass(const fire_io::Input& file, const IntervalDimensions& dimensions) const {
         std::vector<double> masses;
         masses.reserve(config_.requested_species.size() * dimensions.cells);
         for (const auto species : config_.requested_species) {
             const auto variable = "fire_mass_" + std::string(FireSpeciesName(species));
-            int variable_id = -1;
-            if (nc_inq_varid(file, variable.c_str(), &variable_id) != NC_NOERR) {
-                throw std::invalid_argument("prepared fire interval is missing requested species '" + std::string(FireSpeciesName(species)) + "'");
-            }
-            const auto species_mass = ReadDoubles(file, path, variable, dimensions.cells,
-                                                  {dimensions.time_id, dimensions.ny_id, dimensions.nx_id});
+            file.Variable(variable);
+            const auto species_mass = ReadDoubles(file, variable, dimensions.cells, {"time", "y", "x"});
             if (!std::all_of(species_mass.begin(), species_mass.end(), [](double value) { return std::isfinite(value) && value >= 0; })) {
                 throw std::invalid_argument("prepared fire species contains nonfinite or negative mass");
             }
@@ -694,27 +594,27 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         return masses;
     }
 
-    void ValidateIntervalMetadata(int file, const std::string& path, const PreparedInterval& interval) const {
-        if (GlobalText(file, path, "source_manifest_id") != interval.source_id ||
-            GlobalText(file, path, "source_id") != Text(interval.record["product_id"], "interval.product_id") ||
-            GlobalText(file, path, "source_content_sha256") != interval.source_sha256 ||
-            GlobalText(file, path, "interval_start") != interval.start.ToString() ||
-            GlobalText(file, path, "interval_end") != interval.end.ToString() ||
-            GlobalText(file, path, "availability_cutoff") !=
+    void ValidateIntervalMetadata(const fire_io::Input& file, const PreparedInterval& interval) const {
+        if (file.GlobalText("source_manifest_id") != interval.source_id ||
+            file.GlobalText("source_id") != Text(interval.record["product_id"], "interval.product_id") ||
+            file.GlobalText("source_content_sha256") != interval.source_sha256 ||
+            file.GlobalText("interval_start") != interval.start.ToString() ||
+            file.GlobalText("interval_end") != interval.end.ToString() ||
+            file.GlobalText("availability_cutoff") !=
                 Time(interval.record["availability_cutoff"], "interval.availability_cutoff").ToString() ||
-            GlobalText(file, path, "cutoff_mode") != Text(interval.record["cutoff_mode"], "interval.cutoff_mode") ||
-            GlobalText(file, path, "product_id") != Text(interval.record["product_id"], "interval.product_id") ||
-            GlobalText(file, path, "product_version") != Text(interval.record["product_version"], "interval.product_version") ||
-            GlobalText(file, path, "algorithm_version") != Text(interval.record["algorithm_version"], "interval.algorithm_version") ||
-            GlobalText(file, path, "product_variant") != Text(interval.record["variant"], "interval.variant") ||
-            GlobalText(file, path, "product_time_allocation") !=
+            file.GlobalText("cutoff_mode") != Text(interval.record["cutoff_mode"], "interval.cutoff_mode") ||
+            file.GlobalText("product_id") != Text(interval.record["product_id"], "interval.product_id") ||
+            file.GlobalText("product_version") != Text(interval.record["product_version"], "interval.product_version") ||
+            file.GlobalText("algorithm_version") != Text(interval.record["algorithm_version"], "interval.algorithm_version") ||
+            file.GlobalText("product_variant") != Text(interval.record["variant"], "interval.variant") ||
+            file.GlobalText("product_time_allocation") !=
                 Text(manifest_["product_time_allocation"], "manifest.product_time_allocation")) {
             throw std::invalid_argument("prepared fire interval NetCDF identity disagrees with manifest/source metadata");
         }
         if (config_.product_time_allocation == FireTimeAllocation::Profile &&
-            (GlobalText(file, path, "product_time_profile_id") != temporal_profile_->identity.id ||
-             GlobalText(file, path, "product_time_profile_version") != temporal_profile_->identity.version ||
-             GlobalText(file, path, "product_time_profile_sha256") != temporal_profile_->identity.content_sha256)) {
+            (file.GlobalText("product_time_profile_id") != temporal_profile_->identity.id ||
+             file.GlobalText("product_time_profile_version") != temporal_profile_->identity.version ||
+             file.GlobalText("product_time_profile_sha256") != temporal_profile_->identity.content_sha256)) {
             throw std::invalid_argument("prepared fire interval records a different temporal profile than the configured profile");
         }
     }
@@ -746,24 +646,13 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         }
         const auto component_id = Text(interval.record["component_id"], "manifest.interval.component_id");
 
-        int file = -1;
-        NetcdfCheck(nc_open(path.c_str(), NC_NOWRITE, &file), "cannot open prepared interval", path.string());
-        struct Close {
-            explicit Close(int* file_ptr) : file(file_ptr) {}
-            Close(const Close&) = delete;
-            Close& operator=(const Close&) = delete;
-            int* file;
-            ~Close() {
-                if (*file >= 0) nc_close(*file);
-            }
-        } close{&file};
-
-        const auto dimensions = ReadDimensions(file, path.string());
+        fire_io::Input file(path.string());
+        const auto dimensions = ReadDimensions(file);
         std::vector<double> coverage;
-        auto grid = ReadGrid(file, path.string(), interval, dimensions, coverage);
-        auto quality = ReadQualityState(file, path.string(), dimensions);
-        ValidateIntervalMetadata(file, path.string(), interval);
-        auto masses = ReadSpeciesMass(file, path.string(), dimensions);
+        auto grid = ReadGrid(file, interval, dimensions, coverage);
+        auto quality = ReadQualityState(file, dimensions);
+        ValidateIntervalMetadata(file, interval);
+        auto masses = ReadSpeciesMass(file, dimensions);
         const auto cutoff = Time(interval.record["availability_cutoff"], "manifest.interval.availability_cutoff");
         FireIdentityMetadata identity{
             1,

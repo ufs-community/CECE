@@ -1,7 +1,7 @@
 [submodule "extern/helm"]
 	path = extern/helm
-	url = https://github.com/NOAA-EMC/HELM.git
-	branch = develop
+	url = https://github.com/drnimbusrain/HELM.git
+	branch = feature/amio-metadata-fire-emissions
 [submodule "extern/yaml-cpp"]
 	path = extern/yaml-cpp
 	url = https://github.com/jbeder/yaml-cpp.git

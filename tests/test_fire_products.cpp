@@ -597,6 +597,19 @@ TEST(test_fire_products, GbbepxAllFillCellsRemainUnavailableWithZeroCoverage) {
     EXPECT_EQ(normalized_quality[0], 3);
     EXPECT_DOUBLE_EQ(normalized_coverage[1], 1.0);
     EXPECT_EQ(normalized_quality[1], 2);
+
+    ASSERT_EQ(nc_open(path.c_str(), NC_WRITE, &temporary.file), NC_NOERR);
+    const std::array<std::size_t, 3> selected{0, 0, 1};
+    constexpr float positive = 0.00001F;
+    for (const int variable : emission_variables) ASSERT_EQ(nc_put_var1_float(temporary.file, variable, selected.data(), &positive), NC_NOERR);
+    ASSERT_EQ(nc_close(temporary.file), NC_NOERR);
+    temporary.file = -1;
+    auto options = ProductDecodeOptions("2022-07-04T00:00:00Z");
+    options.window = cece::FireProductDecodeWindow{1, 0, 1, 1};
+    const auto cropped = cece::DecodeGbbepxProductFile(path.string(), options);
+    ASSERT_EQ(cropped.Data().quality_state.size(), 1);
+    EXPECT_EQ(cropped.Data().quality_state[0], cece::FireQualityState::Observed);
+    EXPECT_DOUBLE_EQ(cropped.Data().source_values[SpeciesIndex(cropped, cece::FireBulkSpecies::CO)], static_cast<double>(positive));
 }
 
 TEST(test_fire_products, DecodesGbbepxV5r0UsingTheDailyV4GridAndSpeciesLayout) {

@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <gtest/gtest.h>
+#include <netcdf.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <limits>
 #include <vector>
 
 #include <mpi.h>
 
+#include "../src/driver/cece_fire_amio.hpp"
 #include "cece/cece_c_api.h"
 #include "cece/cece_fire_input.hpp"
 #include "cece/cece_fire_io.hpp"
@@ -87,6 +90,50 @@ struct ProviderFile {
         if (!output) throw std::runtime_error("Cannot write provider test file");
     }
 };
+
+TEST(test_fire_runtime, AmioFireReadsAreBoundedAndRankLocal) {
+    int rank = 0, size = 0;
+    ASSERT_EQ(MPI_Comm_rank(MPI_COMM_WORLD, &rank), MPI_SUCCESS);
+    ASSERT_EQ(MPI_Comm_size(MPI_COMM_WORLD, &size), MPI_SUCCESS);
+    constexpr std::size_t width = 700001;
+    for (int active_rank = 0; active_rank < size; ++active_rank) {
+        const auto read_file = [&] {
+            ProviderFile file;
+            int nc = -1, y = -1, x = -1, variable = -1;
+            ASSERT_EQ(nc_create(file.path.c_str(), NC_NETCDF4 | NC_CLOBBER, &nc), NC_NOERR);
+            ASSERT_EQ(nc_def_dim(nc, "y", 3, &y), NC_NOERR);
+            ASSERT_EQ(nc_def_dim(nc, "x", width, &x), NC_NOERR);
+            const std::array<int, 2> dims{y, x};
+            ASSERT_EQ(nc_def_var(nc, "values", NC_DOUBLE, 2, dims.data(), &variable), NC_NOERR);
+            ASSERT_EQ(nc_enddef(nc), NC_NOERR);
+            std::vector<double> expected(3 * width);
+            for (std::size_t i = 0; i < expected.size(); ++i) expected[i] = static_cast<double>(i + 17 * rank);
+            ASSERT_EQ(nc_put_var_double(nc, variable, expected.data()), NC_NOERR);
+            ASSERT_EQ(nc_close(nc), NC_NOERR);
+            cece::fire_io::Input input(file.path);
+            const auto actual = input.Read("values", {0, 1}, {3, width - 2}, {"y", "x"});
+            ASSERT_EQ(actual.size(), 3 * (width - 2));
+            for (std::size_t y_index = 0; y_index < 3; ++y_index) {
+                for (std::size_t x_index = 0; x_index < width - 2; ++x_index) {
+                    if (actual[y_index * (width - 2) + x_index] != expected[y_index * width + x_index + 1]) {
+                        ADD_FAILURE() << "incorrect value at " << y_index << ", " << x_index;
+                        break;
+                    }
+                }
+            }
+            EXPECT_THROW(input.Read("values", {0, 0}, {3, width + 1}, {"y", "x"}), std::invalid_argument);
+            EXPECT_THROW(input.Read("values", {0, 0}, {3, width}, {"x", "y"}), std::invalid_argument);
+        };
+        if (rank == active_rank) {
+            try {
+                read_file();
+            } catch (const std::exception& error) {
+                ADD_FAILURE() << error.what();
+            }
+        }
+        ASSERT_EQ(MPI_Barrier(MPI_COMM_WORLD), MPI_SUCCESS);
+    }
+}
 
 TEST(test_fire_runtime, ContentVerificationUsesKnownSha256AndReadsChangedFiles) {
     EXPECT_EQ(cece::FireContentSha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

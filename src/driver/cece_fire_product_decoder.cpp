@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <netcdf.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,181 +13,39 @@
 #include <vector>
 
 #include "cece/cece_fire_input.hpp"
+#include "cece_fire_amio.hpp"
 
 namespace cece {
 namespace {
 
 constexpr double kEarthRadiusM = 6371008.8;
 
-[[noreturn]] void NetcdfError(int status, std::string_view operation, const std::string& path) {
-    throw std::runtime_error("Fire product '" + path + "': " + std::string(operation) + ": " + nc_strerror(status));
-}
-
-class NetcdfFile {
+class NetcdfFile : public fire_io::Input {
    public:
-    explicit NetcdfFile(std::string path) : path_(std::move(path)) {
-        const int status = nc_open(path_.c_str(), NC_NOWRITE, &id_);
-        if (status != NC_NOERR) NetcdfError(status, "cannot open NetCDF", path_);
-    }
-
-    NetcdfFile(const NetcdfFile&) = delete;
-    NetcdfFile& operator=(const NetcdfFile&) = delete;
-
-    ~NetcdfFile() {
-        if (id_ >= 0) nc_close(id_);
-    }
-
-    const std::string& Path() const {
-        return path_;
-    }
-
-    int Variable(std::string_view name) const {
-        int id = -1;
-        const std::string key(name);
-        const int status = nc_inq_varid(id_, key.c_str(), &id);
-        if (status != NC_NOERR) NetcdfError(status, "cannot find variable '" + key + "'", path_);
-        return id;
-    }
-
-    std::size_t Dimension(std::string_view name) const {
-        int id = -1;
-        const std::string key(name);
-        const int status = nc_inq_dimid(id_, key.c_str(), &id);
-        if (status != NC_NOERR) NetcdfError(status, "cannot find dimension '" + key + "'", path_);
-        std::size_t length = 0;
-        const int length_status = nc_inq_dimlen(id_, id, &length);
-        if (length_status != NC_NOERR) NetcdfError(length_status, "cannot read dimension '" + key + "'", path_);
-        return length;
-    }
+    using fire_io::Input::Input;
 
     std::string GlobalText(std::string_view name) const {
-        return TextAttribute(NC_GLOBAL, name);
+        return TextAttribute({}, name);
     }
 
-    std::string TextAttribute(int variable, std::string_view name) const {
-        const std::string key(name);
-        nc_type type = NC_NAT;
-        std::size_t length = 0;
-        const int status = nc_inq_att(id_, variable, key.c_str(), &type, &length);
-        if (status != NC_NOERR) NetcdfError(status, "cannot find attribute '" + key + "'", path_);
-        if (type != NC_CHAR || length == 0) {
-            throw std::invalid_argument("Fire product '" + path_ + "': attribute '" + key + "' must be a nonempty string");
-        }
-        std::string value(length, '\0');
-        const int read_status = nc_get_att_text(id_, variable, key.c_str(), value.data());
-        if (read_status != NC_NOERR) NetcdfError(read_status, "cannot read attribute '" + key + "'", path_);
-        while (!value.empty() && value.back() == '\0') value.pop_back();
+    std::string TextAttribute(const std::string& variable, std::string_view name) const {
+        auto value = fire_io::Input::TextAttribute(variable, name);
+        if (value.empty()) throw std::invalid_argument("Fire product '" + Path() + "': attribute '" + std::string(name) + "' must be nonempty");
         return value;
     }
 
-    double NumericAttribute(int variable, std::string_view name) const {
-        const std::string key(name);
-        nc_type type = NC_NAT;
-        const int status = nc_inq_atttype(id_, variable, key.c_str(), &type);
-        if (status != NC_NOERR) NetcdfError(status, "cannot find attribute '" + key + "'", path_);
-        if (type == NC_CHAR || type == NC_STRING) {
-            throw std::invalid_argument("Fire product '" + path_ + "': attribute '" + key + "' must be numeric");
-        }
-        double value = 0;
-        const int read_status = nc_get_att_double(id_, variable, key.c_str(), &value);
-        if (read_status != NC_NOERR) NetcdfError(read_status, "cannot read attribute '" + key + "'", path_);
+    double NumericAttribute(const std::string& variable, std::string_view name) const {
+        const auto value = fire_io::Input::NumericAttribute(variable, name);
         if (!std::isfinite(value)) {
-            throw std::invalid_argument("Fire product '" + path_ + "': attribute '" + key + "' must be finite");
+            throw std::invalid_argument("Fire product '" + Path() + "': attribute '" + std::string(name) + "' must be finite");
         }
         return value;
     }
-
-    void RequireVariableDimensions(int variable, const std::vector<std::string>& expected) const {
-        int dimensions = 0;
-        int status = nc_inq_varndims(id_, variable, &dimensions);
-        if (status != NC_NOERR) NetcdfError(status, "cannot inspect variable dimensions", path_);
-        if (dimensions != static_cast<int>(expected.size())) {
-            throw std::invalid_argument("Fire product '" + path_ + "': variable dimensions do not match the supported product layout");
-        }
-        std::vector<int> dimension_ids(expected.size());
-        status = nc_inq_vardimid(id_, variable, dimension_ids.data());
-        if (status != NC_NOERR) NetcdfError(status, "cannot inspect variable dimension ids", path_);
-        for (std::size_t index = 0; index < expected.size(); ++index) {
-            char name[NC_MAX_NAME + 1]{};
-            status = nc_inq_dimname(id_, dimension_ids[index], name);
-            if (status != NC_NOERR) NetcdfError(status, "cannot inspect variable dimension names", path_);
-            if (expected[index] != name) {
-                throw std::invalid_argument("Fire product '" + path_ + "': variable dimension order is unsupported");
-            }
-        }
-    }
-
-    std::vector<double> Read(std::string_view name, const std::vector<std::size_t>& start, const std::vector<std::size_t>& count,
-                             const std::vector<std::string>& expected_dimensions) const {
-        const int variable = Variable(name);
-        RequireVariableDimensions(variable, expected_dimensions);
-        if (start.size() != count.size() || start.size() != expected_dimensions.size()) {
-            throw std::logic_error("Fire NetCDF reader received inconsistent hyperslab dimensions");
-        }
-        std::size_t size = 1;
-        for (const auto length : count) {
-            if (length == 0 || size > std::numeric_limits<std::size_t>::max() / length) {
-                throw std::invalid_argument("Fire product '" + path_ + "': data hyperslab is empty or too large");
-            }
-            size *= length;
-        }
-        std::vector<double> values(size);
-        const int status = nc_get_vara_double(id_, variable, start.data(), count.data(), values.data());
-        if (status != NC_NOERR) NetcdfError(status, "cannot read variable '" + std::string(name) + "'", path_);
-        return values;
-    }
-
-    std::vector<double> ReadVector(std::string_view name, std::size_t start, std::size_t count, std::string_view dimension) const {
-        return Read(name, {start}, {count}, {std::string(dimension)});
-    }
-
-    std::vector<double> ReadGrid(std::string_view name, std::size_t x_start, std::size_t y_start, std::size_t width, std::size_t height,
-                                 std::string_view y_dimension, std::string_view x_dimension) const {
-        return Read(name, {y_start, x_start}, {height, width}, {std::string(y_dimension), std::string(x_dimension)});
-    }
-
-    std::vector<double> ReadSpecies(std::string_view name, std::size_t y_start, std::size_t x_start, std::size_t width, std::size_t height,
-                                    std::string_view time_dimension, std::string_view y_dimension, std::string_view x_dimension) const {
-        return Read(name, {0, y_start, x_start}, {1, height, width},
-                    {std::string(time_dimension), std::string(y_dimension), std::string(x_dimension)});
-    }
-
-    double FillValue(int variable) const {
-        nc_type type = NC_NAT;
-        const int status = nc_inq_atttype(id_, variable, "_FillValue", &type);
-        if (status == NC_ENOTATT) {
-            throw std::invalid_argument("Fire product '" + path_ + "': mass variable is missing its _FillValue attribute");
-        }
-        if (status != NC_NOERR) NetcdfError(status, "cannot inspect _FillValue", path_);
-        if (type == NC_CHAR || type == NC_STRING) {
-            throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must be numeric");
-        }
-        std::size_t length = 0;
-        const int length_status = nc_inq_attlen(id_, variable, "_FillValue", &length);
-        if (length_status != NC_NOERR) NetcdfError(length_status, "cannot inspect _FillValue length", path_);
-        if (length != 1) throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must contain exactly one value");
-        double value = 0;
-        const int read_status = nc_get_att_double(id_, variable, "_FillValue", &value);
-        if (read_status != NC_NOERR) NetcdfError(read_status, "cannot read _FillValue", path_);
-        if (std::isinf(value)) throw std::invalid_argument("Fire product '" + path_ + "': _FillValue must not be infinite");
-        return value;
-    }
-
-    nc_type VariableType(int variable) const {
-        nc_type type = NC_NAT;
-        const int status = nc_inq_vartype(id_, variable, &type);
-        if (status != NC_NOERR) NetcdfError(status, "cannot inspect variable type", path_);
-        return type;
-    }
-
-   private:
-    std::string path_;
-    int id_ = -1;
 };
 
-bool IsFillValue(double value, double fill, nc_type variable_type) {
+bool IsFillValue(double value, double fill, amio_dtype_t variable_type) {
     if (std::isnan(fill)) return std::isnan(value);
-    if (variable_type == NC_FLOAT) {
+    if (variable_type == AMIO_DTYPE_F32) {
         const float float_value = static_cast<float>(value);
         const float float_fill = static_cast<float>(fill);
         return std::isfinite(value) && std::isfinite(float_fill) && float_value == float_fill;
@@ -415,8 +271,8 @@ void SetAvailability(FireProductEmissionsIntervalData& data) {
 }
 
 std::vector<double> ReadRaveField(const NetcdfFile& file, const std::string& name, const std::string& units, const GridWindow& window) {
-    const int variable = file.Variable(name);
-    file.RequireVariableDimensions(variable, {"time", "grid_yt", "grid_xt"});
+    const auto variable = file.Variable(name);
+    file.RequireDimensions(variable, {"time", "grid_yt", "grid_xt"});
     if (file.TextAttribute(variable, "units") != units) {
         throw std::invalid_argument("RAVE variable '" + name + "' must use units '" + units + "'");
     }
@@ -424,15 +280,15 @@ std::vector<double> ReadRaveField(const NetcdfFile& file, const std::string& nam
 }
 
 std::vector<double> ReadGbbepxField(const NetcdfFile& file, const std::string& name, const GridWindow& window) {
-    const int variable = file.Variable(name);
-    file.RequireVariableDimensions(variable, {"Time", "Latitude", "Longitude"});
+    const auto variable = file.Variable(name);
+    file.RequireDimensions(variable, {"Time", "Latitude", "Longitude"});
     if (file.TextAttribute(variable, "units") != "kg s-1 m-2") {
         throw std::invalid_argument("GBBEPx variable '" + name + "' must use units 'kg s-1 m-2'");
     }
     return file.ReadSpecies(name, window.y_start, window.x_start, window.width, window.height, "Time", "Latitude", "Longitude");
 }
 
-void ValidateWindowValues(const std::vector<double>& values, double fill_value, nc_type variable_type, std::string_view source,
+void ValidateWindowValues(const std::vector<double>& values, double fill_value, amio_dtype_t variable_type, std::string_view source,
                           std::vector<double>& output, std::vector<bool>& missing) {
     if (values.size() != output.size() || values.size() != missing.size()) {
         throw std::logic_error("Fire product field size does not match the selected grid window");
@@ -452,7 +308,7 @@ void ValidateWindowValues(const std::vector<double>& values, double fill_value, 
 
 std::vector<double> ReadRaveDiagnostic(const NetcdfFile& file, const std::string& name, const std::string& units, const GridWindow& window) {
     auto values = ReadRaveField(file, name, units, window);
-    const int variable = file.Variable(name);
+    const auto variable = file.Variable(name);
     const double fill = file.FillValue(variable);
     const auto variable_type = file.VariableType(variable);
     for (auto& value : values) {
@@ -466,8 +322,8 @@ std::vector<double> ReadRaveDiagnostic(const NetcdfFile& file, const std::string
 }
 
 std::vector<double> ReadGbbepxFrp(const NetcdfFile& file, const GridWindow& window) {
-    const int variable = file.Variable("MeanFRP");
-    file.RequireVariableDimensions(variable, {"Time", "Latitude", "Longitude"});
+    const auto variable = file.Variable("MeanFRP");
+    file.RequireDimensions(variable, {"Time", "Latitude", "Longitude"});
     if (file.TextAttribute(variable, "units") != "MW") {
         throw std::invalid_argument("GBBEPx MeanFRP diagnostic must use units 'MW'");
     }
@@ -530,7 +386,7 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
         const std::string base(species[index].first);
         const std::string variable = options.scaling == FireProductScalingKind::Applied ? base + "_scaled" : base;
         const auto values = ReadRaveField(file, variable, "kg", window);
-        const int variable_id = file.Variable(variable);
+        const auto variable_id = file.Variable(variable);
         const double fill = file.FillValue(variable_id);
         const auto variable_type = file.VariableType(variable_id);
         std::vector<bool> missing(cells, false);
@@ -606,7 +462,7 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     for (std::size_t index = 0; index < species.size(); ++index) {
         const std::string variable(species[index].first);
         const auto values = ReadGbbepxField(file, variable, window);
-        const int variable_id = file.Variable(variable);
+        const auto variable_id = file.Variable(variable);
         const double fill = file.FillValue(variable_id);
         const auto variable_type = file.VariableType(variable_id);
         for (std::size_t cell = 0; cell < cells; ++cell) {
