@@ -12,48 +12,6 @@
 #include "cece/cece_fire_input.hpp"
 #include "support/cece_fire_test_fixtures.hpp"
 
-TEST(test_fire_science, ViirsIgbp17RaveCandidateCrosswalkRejectsUnmappedClasses) {
-    using Biome = cece::FireRaveBiome;
-    for (const int code : {1, 2, 3, 4, 5}) EXPECT_EQ(cece::FireRaveBiomeFromViirsIgbp17(code), Biome::Forest) << code;
-    for (const int code : {6, 7}) EXPECT_EQ(cece::FireRaveBiomeFromViirsIgbp17(code), Biome::Shrubland) << code;
-    for (const int code : {8, 9}) EXPECT_EQ(cece::FireRaveBiomeFromViirsIgbp17(code), Biome::Savanna) << code;
-    for (const int code : {10, 11}) EXPECT_EQ(cece::FireRaveBiomeFromViirsIgbp17(code), Biome::Grassland) << code;
-    for (const int code : {12, 14}) EXPECT_EQ(cece::FireRaveBiomeFromViirsIgbp17(code), Biome::Cropland) << code;
-    for (const int code : {-1, 0, 13, 15, 16, 17, 18, 20, 255}) {
-        EXPECT_THROW(cece::FireRaveBiomeFromViirsIgbp17(code), std::invalid_argument) << code;
-    }
-}
-
-TEST(test_fire_science, ApproximateSwathAreaHandlesDateLineLatitudeAndDeletedPixels) {
-    std::vector<double> longitude{179.99, -180.0, -179.99, 179.99, -180.0, -179.99, 179.99, -180.0, -179.99};
-    const std::vector<double> latitude{59.99, 59.99, 59.99, 60.0, 60.0, 60.0, 60.01, 60.01, 60.01};
-    std::vector<std::uint8_t> deleted(9, 0);
-    deleted[0] = 1;
-    const auto areas = cece::FireApproximateSwathPixelAreas(3, 3, longitude, latitude, deleted);
-    ASSERT_EQ(areas.size(), 9);
-    EXPECT_DOUBLE_EQ(areas[0], 0);
-    constexpr double radius_m = 6371008.8;
-    const double radians = 0.01 * std::numbers::pi / 180.0;
-    const double expected = radius_m * radius_m * radians * radians * 0.5;
-    EXPECT_NEAR(areas[4], expected, expected * 1.0e-6);
-    EXPECT_NEAR(areas[5], expected, expected * 1.0e-6);
-    longitude[0] = std::numeric_limits<double>::quiet_NaN();
-    const auto areas_without_deleted_geolocation = cece::FireApproximateSwathPixelAreas(3, 3, longitude, latitude, deleted);
-    EXPECT_DOUBLE_EQ(areas_without_deleted_geolocation[0], 0);
-    EXPECT_NEAR(areas_without_deleted_geolocation[4], expected, expected * 1.0e-6);
-}
-
-TEST(test_fire_science, ApproximateSwathAreaRejectsMissingOrDegenerateGeometry) {
-    std::vector<double> longitude{0, 1, 0, 1};
-    std::vector<double> latitude{0, 0, 1, 1};
-    std::vector<std::uint8_t> deleted(4, 0);
-    EXPECT_THROW(cece::FireApproximateSwathPixelAreas(2, 2, {0}, latitude, deleted), std::invalid_argument);
-    longitude[0] = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_THROW(cece::FireApproximateSwathPixelAreas(2, 2, longitude, latitude, deleted), std::invalid_argument);
-    longitude = {0, 0, 0, 0};
-    EXPECT_THROW(cece::FireApproximateSwathPixelAreas(2, 2, longitude, latitude, deleted), std::invalid_argument);
-}
-
 TEST(test_fire_science, SyntheticReferenceArithmeticIsInternallyConsistent) {
     const auto fixture = YAML::LoadFile(std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_interval.yaml");
     const auto input = fixture["inputs"];

@@ -29,6 +29,15 @@ TARGET_ID = "CB6"
 TARGET_VERSION = "cb6r5_ae7_aq"
 
 
+class _YamlDumper(yaml.SafeDumper):
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        return super().increase_indent(flow, False)
+
+    def choose_scalar_style(self) -> str:
+        style = super().choose_scalar_style()
+        return '"' if style == "'" else style
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -42,8 +51,8 @@ def sha256_bytes(value: bytes) -> str:
 
 
 def yaml_bytes(value: Any) -> bytes:
-    return yaml.safe_dump(
-        value, sort_keys=False, allow_unicode=False, width=110
+    return yaml.dump(
+        value, Dumper=_YamlDumper, sort_keys=False, allow_unicode=False, width=100000
     ).encode("utf-8")
 
 

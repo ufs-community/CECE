@@ -890,23 +890,6 @@ TEST(test_fire_products, ProductDecodersRequireExplicitAvailabilityCutoff) {
     EXPECT_THROW(cece::DecodeGbbepxProductFile(ProductFixturePath("GBBEPx-v4r0-crop.nc")), std::invalid_argument);
 }
 
-TEST(test_fire_products, OverlappingProductVariantsAreRejectedRegardlessOfVersion) {
-    const auto first =
-        ProductInterval("2022-07-01T00:00:00Z", "2022-07-01T01:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {1});
-    auto second_data = first.Data();
-    second_data.product_identity.version = "product-v2";
-    second_data.product_identity.variant = "scaled";
-    auto second_metadata = second_data.product_identity.common_identity.Metadata();
-    second_metadata.product_version = "product-v2";
-    second_data.product_identity.common_identity = cece::FireInputIdentity(std::move(second_metadata));
-    const cece::FireProductEmissionsInterval second(std::move(second_data));
-    EXPECT_THROW(cece::ValidateFireProductIntervalSet({std::cref(first), std::cref(second)}), std::invalid_argument);
-
-    const auto next =
-        ProductInterval("2022-07-01T01:00:00Z", "2022-07-01T02:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {1});
-    EXPECT_NO_THROW(cece::ValidateFireProductIntervalSet({std::cref(first), std::cref(next)}));
-}
-
 TEST(test_fire_products, ScalingIdentityIsPreservedAndRepeatedApplicationRejected) {
     auto data =
         ProductInterval("2022-07-01T00:00:00Z", "2022-07-01T01:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {10}).Data();

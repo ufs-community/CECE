@@ -69,8 +69,4 @@ std::string fire_io::ReadTextFile(const std::string& path) {
     return result;
 }
 
-void FireIntervalProvider::StagePrepared(std::size_t slot, FireBulkInventory inventory, const FireCacheContext& context, const std::string& path) {
-    Stage(slot, std::move(inventory), context, FireInputProvider::Prepared, [&] { return FireFileSha256(path); });
-}
-
 }  // namespace cece

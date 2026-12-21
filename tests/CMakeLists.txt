@@ -944,6 +944,11 @@ if(Python3_Interpreter_FOUND)
     ""
   )
   cece_add_pytest(test_prepare_fire_inputs_python test_prepare_fire_inputs.py "")
+  cece_add_pytest(
+    test_stage_fire_test_fixtures_python
+    test_stage_fire_test_fixtures.py
+    "${PROJECT_SOURCE_DIR}/scripts"
+  )
   set_tests_properties(
     test_prepare_fire_inputs_python
     PROPERTIES ENVIRONMENT "CECE_FIRE_PRODUCT_NORMALIZER=$<TARGET_FILE:cece_fire_product_normalize>"

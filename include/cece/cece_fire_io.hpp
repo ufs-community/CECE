@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+/** @file cece_fire_io.hpp
+ * @brief Registration of driver-provided fire I/O.
+ */
 #pragma once
 
 namespace cece {
