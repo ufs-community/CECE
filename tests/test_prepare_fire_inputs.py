@@ -14,12 +14,18 @@ SCRIPT = ROOT / "scripts" / "prepare_fire_inputs.py"
 
 def _product_sample(filename):
     configured = os.environ.get("CECE_FIRE_TEST_DATA")
-    root = Path(configured) if configured is not None else ROOT / "tests/data/fire/product_samples"
+    root = (
+        Path(configured)
+        if configured is not None
+        else ROOT / "tests/data/fire/product_samples"
+    )
     sample = root / filename
     if not sample.is_file():
         if configured is not None:
             pytest.fail(f"Missing configured fire product fixture: {sample}")
-        pytest.skip(f"External fire product fixture not staged: {sample}; set CECE_FIRE_TEST_DATA")
+        pytest.skip(
+            f"External fire product fixture not staged: {sample}; set CECE_FIRE_TEST_DATA"
+        )
     return sample
 
 
@@ -317,6 +323,47 @@ def test_preflight_rejects_invalid_fill_policy(tmp_path, policy):
     assert "fill_policy" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("source_id", 42), ("adapter_id", None), ("product_version", "   ")],
+)
+def test_preflight_rejects_coerced_or_empty_source_metadata(tmp_path, field, value):
+    config_path, _, source = _write_inputs(tmp_path)
+    source[field] = value
+    config_path, _, _ = _write_inputs(tmp_path, source_entries=[source])
+
+    result = _run(tmp_path, config_path, "--preflight-only")
+
+    assert result.returncode == 2
+    assert (
+        f"source_manifest.sources[0].{field} must be a nonempty string" in result.stderr
+    )
+
+
+def test_preflight_reports_missing_source_metadata(tmp_path):
+    config_path, _, source = _write_inputs(tmp_path)
+    del source["algorithm_version"]
+    config_path, _, _ = _write_inputs(tmp_path, source_entries=[source])
+
+    result = _run(tmp_path, config_path, "--preflight-only")
+
+    assert result.returncode == 2
+    assert (
+        "source_manifest.sources[0].algorithm_version must be a nonempty string"
+        in result.stderr
+    )
+
+
+def test_preflight_accepts_additional_source_metadata(tmp_path):
+    config_path, _, source = _write_inputs(tmp_path)
+    source["additional_metadata"] = {"comment": "retained"}
+    config_path, _, _ = _write_inputs(tmp_path, source_entries=[source])
+
+    result = _run(tmp_path, config_path, "--preflight-only")
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_preflight_interprets_cece_driver_clock_without_zone_as_utc(tmp_path):
     config_path, _, _ = _write_inputs(tmp_path)
     config = yaml.safe_load(config_path.read_text())
@@ -429,6 +476,78 @@ def test_profile_rejects_already_resolved_or_incompatible_source_cadence(tmp_pat
 
     assert result.returncode == 2
     assert "cadence" in result.stderr.lower()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("offset_seconds", True),
+        ("duration_seconds", 1.5),
+        ("weight_per_second", True),
+        ("weight_per_second", float("inf")),
+        ("weight_per_second", -1),
+    ],
+)
+def test_profile_weights_require_strict_finite_numbers(tmp_path, field, value):
+    weight = {
+        "offset_seconds": 0,
+        "duration_seconds": 3600,
+        "weight_per_second": 1 / 3600,
+    }
+    weight[field] = value
+    config_path, _, _ = _write_inputs(
+        tmp_path,
+        fire_options={
+            "product_time_allocation": "profile",
+            "product_time_profile": "profile.yaml",
+        },
+        profile={
+            "schema_version": 1,
+            "profile_id": "hourly",
+            "version": "1",
+            "time_basis": "UTC",
+            "supported_source_cadence_seconds": 3600,
+            "weights": [weight],
+        },
+    )
+
+    result = _run(tmp_path, config_path, "--preflight-only")
+
+    assert result.returncode == 2
+    assert (
+        "product_time_profile.weights[0] requires nonnegative offset/rate and positive duration"
+        in result.stderr
+    )
+
+
+def test_profile_weights_accept_integer_rates(tmp_path):
+    config_path, _, _ = _write_inputs(
+        tmp_path,
+        fire_options={
+            "product_time_allocation": "profile",
+            "product_time_profile": "profile.yaml",
+        },
+        profile={
+            "schema_version": 1,
+            "profile_id": "hourly",
+            "version": "1",
+            "time_basis": "UTC",
+            "supported_source_cadence_seconds": 3600,
+            "weights": [
+                {
+                    "offset_seconds": 0,
+                    "duration_seconds": 1,
+                    "weight_per_second": 1,
+                    "comment": "additional metadata",
+                },
+                {"offset_seconds": 1, "duration_seconds": 3599, "weight_per_second": 0},
+            ],
+        },
+    )
+
+    result = _run(tmp_path, config_path, "--preflight-only")
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_host_supplied_cutoff_schedule_must_cover_every_model_interval(tmp_path):

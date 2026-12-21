@@ -99,9 +99,9 @@ The core also requires system OpenSSL development headers and `libcrypto` for SH
     ```
 
 ### Python Dependencies
-The physics scheme generator and other scripts require `jinja2`, `pyyaml`, and `pytest`.
+The physics scheme generator and other scripts require `jinja2`, `pyyaml`, `pydantic`, and `pytest`.
 ```bash
-python3 -m pip install jinja2 pyyaml pytest
+python3 -m pip install jinja2 pyyaml 'pydantic>=2.10,<3' pytest
 ```
 
 ### Pull Requests

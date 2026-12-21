@@ -834,6 +834,7 @@ if(Python3_Interpreter_FOUND)
     CECE_PYTHON_TEST_DEPS
     pytest
     PyYAML
+    "pydantic>=2.10,<3"
     matplotlib
     netCDF4
     numpy
@@ -943,15 +944,20 @@ if(Python3_Interpreter_FOUND)
     test_generate_fire_source_manifest.py
     ""
   )
-  cece_add_pytest(test_prepare_fire_inputs_python test_prepare_fire_inputs.py "")
+  cece_add_pytest(
+    test_prepare_fire_inputs_python
+    test_prepare_fire_inputs.py
+    "${PROJECT_SOURCE_DIR}/scripts"
+  )
   cece_add_pytest(
     test_stage_fire_test_fixtures_python
     test_stage_fire_test_fixtures.py
     "${PROJECT_SOURCE_DIR}/scripts"
   )
-  set_tests_properties(
+  set_property(
+    TEST
     test_prepare_fire_inputs_python
-    PROPERTIES ENVIRONMENT "CECE_FIRE_PRODUCT_NORMALIZER=$<TARGET_FILE:cece_fire_product_normalize>"
+    APPEND PROPERTY ENVIRONMENT "CECE_FIRE_PRODUCT_NORMALIZER=$<TARGET_FILE:cece_fire_product_normalize>"
   )
   cece_add_pytest(
     test_utcoffset_generator_python

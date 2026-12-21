@@ -35,7 +35,7 @@ The workflow is: local product files -> source manifest -> preflight -> normaliz
 
 ### 1. Build CECE
 
-Configure CECE as described in the [developer quick start](developer_guide.md#quick-start). Python 3.10 or later and PyYAML are also required.
+Configure CECE as described in the [developer quick start](developer_guide.md#quick-start). Python 3.10 or later, PyYAML, and Pydantic 2 are also required. Install the Python tool dependencies with `python -m pip install -e .`.
 
 ```bash
 cmake --build build --target cece_fire_product_normalize cece_standalone_driver
@@ -382,7 +382,7 @@ The option parser checks declarations only; the prepared runtime separately veri
 
 ## Source-manifest preflight
 
-[`prepare_fire_inputs.py`](../scripts/prepare_fire_inputs.py) can validate a product-mode source manifest before any normalized output directory exists. It reuses the Python CECE configuration validator, verifies local file SHA256 values, checks declared acquisition/availability cutoffs and source priorities, and validates configured cutoff schedules and temporal-profile compatibility. Preflight does not contact remote URIs or download sample granules.
+[`prepare_fire_inputs.py`](../scripts/prepare_fire_inputs.py) can validate a product-mode source manifest before any normalized output directory exists. It reuses the Python CECE configuration validator, verifies local file SHA256 values, checks declared acquisition/availability cutoffs and source priorities, and validates configured cutoff schedules and temporal-profile compatibility. Pydantic validates source metadata and individual temporal weights; the remaining preparation checks are unchanged. Preflight does not contact remote URIs or download sample granules.
 
 Run it with `--preflight-only` to check metadata without creating output. The non-preflight path requires the built normalizer executable. It supports local bulk RAVE v2r0 and GBBEPx v4r0/v5r0 inputs, validates source-manifest declarations against product metadata, preserves source intervals, and writes one normalized NetCDF file per source interval. Files are staged and checksummed before the manifest is atomically committed; failures remove newly committed intervals and preserve any previous manifest and files. Each interval file keeps the decoded source identity and delivery ID separate from its source-manifest ID. Remote acquisition and target-specific products are not supported. The prepared runtime consumes the normalized manifest, but still requires a compatible mapping profile and a supported rectilinear CECE target grid. Component biome/composition identities are required only by composition-specific mappings; the Phase 3 invariant product examples do not require them. FRP derivation still requires its applicable biome/composition identities. This does not imply chemistry certification.
 

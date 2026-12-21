@@ -23,6 +23,17 @@ from enum import Enum, unique
 from pathlib import Path
 from typing import Any
 
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    StrictFloat,
+    StrictInt,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
 try:
     from enum import StrEnum
 except ImportError:
@@ -1190,6 +1201,55 @@ class DataStreamConfig:
         return result
 
 
+class _GridCoordinateOverflow(ValueError):
+    """Preserve first-error ordering while Pydantic validates later fields."""
+
+
+class _GridValidation(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    grid_name: str
+    nx: StrictInt
+    ny: StrictInt
+    nz: StrictInt
+    lon_min: StrictInt | StrictFloat
+    lon_max: StrictInt | StrictFloat
+    lat_min: StrictInt | StrictFloat
+    lat_max: StrictInt | StrictFloat
+
+    @field_validator("grid_name", mode="before")
+    @classmethod
+    def validate_grid_name(cls, value: Any) -> str:
+        return _validate_string(value, "driver.grid.grid_name", allow_empty=True)
+
+    @field_validator("nx", "ny", "nz", mode="before")
+    @classmethod
+    def validate_dimension(cls, value: Any, info: ValidationInfo) -> int:
+        value = _validate_integer(value, f"driver.grid.{info.field_name}")
+        if value < 1:
+            raise ValueError(f"driver.grid.{info.field_name} must be >= 1")
+        return value
+
+    @field_validator("lon_min", "lon_max", "lat_min", "lat_max", mode="before")
+    @classmethod
+    def validate_coordinate(cls, value: Any, info: ValidationInfo) -> Any:
+        try:
+            _validate_finite_number(value, f"driver.grid.{info.field_name}")
+        except OverflowError as error:
+            raise _GridCoordinateOverflow(str(error)) from error
+        return value
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> _GridValidation:
+        if self.lon_min >= self.lon_max:
+            raise ValueError("driver.grid.lon_min must be less than lon_max")
+        if self.lat_min >= self.lat_max:
+            raise ValueError("driver.grid.lat_min must be less than lat_max")
+        if self.lat_min < -90 or self.lat_max > 90:
+            raise ValueError("driver.grid latitude bounds must be within [-90, 90]")
+        return self
+
+
 @dataclass
 class GridConfig:
     grid_name: str = ""
@@ -1202,19 +1262,32 @@ class GridConfig:
     lat_max: float = 67.5
 
     def validate(self) -> None:
-        _validate_string(self.grid_name, "driver.grid.grid_name", allow_empty=True)
-        for key in ("nx", "ny", "nz"):
-            _validate_integer(getattr(self, key), f"driver.grid.{key}")
-            if getattr(self, key) < 1:
-                raise ValueError(f"driver.grid.{key} must be >= 1")
-        for key in ("lon_min", "lon_max", "lat_min", "lat_max"):
-            _validate_finite_number(getattr(self, key), f"driver.grid.{key}")
-        if self.lon_min >= self.lon_max:
-            raise ValueError("driver.grid.lon_min must be less than lon_max")
-        if self.lat_min >= self.lat_max:
-            raise ValueError("driver.grid.lat_min must be less than lat_max")
-        if self.lat_min < -90 or self.lat_max > 90:
-            raise ValueError("driver.grid latitude bounds must be within [-90, 90]")
+        try:
+            _GridValidation.model_validate({
+                key: getattr(self, key)
+                for key in (
+                    "grid_name",
+                    "nx",
+                    "ny",
+                    "nz",
+                    "lon_min",
+                    "lon_max",
+                    "lat_min",
+                    "lat_max",
+                )
+            })
+        except ValidationError as error:
+            first = error.errors(include_url=False)[0]
+            cause = first.get("ctx", {}).get("error")
+            if isinstance(cause, _GridCoordinateOverflow) and isinstance(
+                cause.__cause__, OverflowError
+            ):
+                raise cause.__cause__ from error
+            if isinstance(cause, ValueError):
+                raise cause from error
+            raise ValueError(
+                f"driver.grid.{'.'.join(map(str, first['loc']))}: {first['msg']}"
+            ) from error
 
     @classmethod
     def from_dict(
@@ -2837,7 +2910,10 @@ class CeceConfig:
             nuopc = capture(
                 "nuopc",
                 lambda: NuopcConfig.from_value(
-                    values["nuopc"], species_keys, input_keys, fire_enabled=bool(fire_schemes)
+                    values["nuopc"],
+                    species_keys,
+                    input_keys,
+                    fire_enabled=bool(fire_schemes),
                 ),
             )
             if nuopc is not None:

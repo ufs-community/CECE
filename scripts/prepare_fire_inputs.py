@@ -20,12 +20,21 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlparse
 
 import yaml
-
 from generate_fire_source_manifest import file_hash
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 
 class PreparationError(ValueError):
@@ -85,10 +94,66 @@ def _text(value: Any, context: str) -> str:
     return value
 
 
+class _SourceHeader(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    fill_policy: Literal["unavailable", "assume_zero"] = "unavailable"
+    source_id: str
+    adapter_id: str
+    product_version: str
+    algorithm_version: str
+    variant: str
+    chemistry_state: str
+    acquired_at: str
+    available_at: str
+
+    @field_validator("fill_policy", mode="before")
+    @classmethod
+    def validate_fill_policy(cls, value: Any, info: ValidationInfo) -> str:
+        if not isinstance(info.context, dict):
+            raise TypeError("source validation requires a source index")
+        if not isinstance(value, str) or value not in {"unavailable", "assume_zero"}:
+            raise PreparationError(
+                f"source_manifest.sources[{info.context['index']}].fill_policy must be unavailable or assume_zero"
+            )
+        return value
+
+    @field_validator(
+        "source_id",
+        "adapter_id",
+        "product_version",
+        "algorithm_version",
+        "variant",
+        "chemistry_state",
+        "acquired_at",
+        "available_at",
+        mode="before",
+    )
+    @classmethod
+    def validate_text(cls, value: Any, info: ValidationInfo) -> str:
+        if not isinstance(info.context, dict):
+            raise TypeError("source validation requires a source index")
+        return _text(
+            value, f"source_manifest.sources[{info.context['index']}].{info.field_name}"
+        )
+
+
+class _TemporalWeight(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    offset_seconds: Annotated[StrictInt, Field(ge=0)]
+    duration_seconds: Annotated[StrictInt, Field(gt=0)]
+    weight_per_second: Annotated[
+        StrictInt | StrictFloat, Field(ge=0, allow_inf_nan=False)
+    ]
+
+
 def _utc(value: Any, context: str) -> datetime:
     text = _text(value, context)
     if not _UTC_RE.fullmatch(text):
-        raise PreparationError(f"{context} must use ISO 8601 YYYY-MM-DDTHH:MM:SSZ format")
+        raise PreparationError(
+            f"{context} must use ISO 8601 YYYY-MM-DDTHH:MM:SSZ format"
+        )
     try:
         parsed = datetime.strptime(text, _UTC_FORMAT).replace(tzinfo=timezone.utc)
     except ValueError as error:
@@ -144,7 +209,9 @@ def _load_fire_config(config_path: Path) -> tuple[dict[str, Any], dict[str, Any]
         raise PreparationError(f"invalid CECE configuration: {error}") from error
     if not validation.is_valid:
         raise PreparationError(f"invalid CECE configuration: {validation}")
-    fire_schemes = [scheme for scheme in parsed_config.physics_schemes if scheme.name == "fire"]
+    fire_schemes = [
+        scheme for scheme in parsed_config.physics_schemes if scheme.name == "fire"
+    ]
     if len(fire_schemes) != 1:
         raise PreparationError(
             "CECE config must contain exactly one fire physics scheme"
@@ -186,31 +253,29 @@ def _validate_source_entry(  # noqa: C901, PLR0915
     entry: Any, index: int, manifest_path: Path
 ) -> dict[str, Any]:
     source = _mapping(entry, f"source_manifest.sources[{index}]")
-    fill_policy = source.get("fill_policy", "unavailable")
-    if not isinstance(fill_policy, str) or fill_policy not in {"unavailable", "assume_zero"}:
+    try:
+        header = _SourceHeader.model_validate(source, context={"index": index})
+    except ValidationError as error:
+        first = error.errors(include_url=False)[0]
+        cause = first.get("ctx", {}).get("error")
+        if isinstance(cause, PreparationError):
+            raise cause from error
+        if first["type"] == "missing":
+            raise PreparationError(
+                f"source_manifest.sources[{index}].{first['loc'][0]} must be a nonempty string"
+            ) from error
         raise PreparationError(
-            f"source_manifest.sources[{index}].fill_policy must be unavailable or assume_zero"
-        )
-    for key in (
-        "source_id",
-        "adapter_id",
-        "product_version",
-        "algorithm_version",
-        "variant",
-        "chemistry_state",
-        "acquired_at",
-        "available_at",
-    ):
-        _text(source.get(key), f"source_manifest.sources[{index}].{key}")
-    if source["chemistry_state"] not in {"bulk", "target_specific"}:
+            f"source_manifest.sources[{index}].{first['loc'][0]}: {first['msg']}"
+        ) from error
+    if header.chemistry_state not in {"bulk", "target_specific"}:
         raise PreparationError(
-            f"source {source['source_id']!r}: chemistry_state must be bulk or target_specific"
+            f"source {header.source_id!r}: chemistry_state must be bulk or target_specific"
         )
     acquired_at = _utc(
-        source["acquired_at"], f"source_manifest.sources[{index}].acquired_at"
+        header.acquired_at, f"source_manifest.sources[{index}].acquired_at"
     )
     available_at = _utc(
-        source["available_at"], f"source_manifest.sources[{index}].available_at"
+        header.available_at, f"source_manifest.sources[{index}].available_at"
     )
     if available_at < acquired_at:
         raise PreparationError(
@@ -476,24 +541,15 @@ def _validate_temporal_profile(  # noqa: C901
     cursor = 0
     for index, value in enumerate(weights):
         weight = _mapping(value, f"product_time_profile.weights[{index}]")
-        rate = weight.get("weight_per_second")
-        duration = weight.get("duration_seconds")
-        offset = weight.get("offset_seconds")
-        if (
-            isinstance(rate, bool)
-            or not isinstance(rate, (int, float))
-            or not math.isfinite(rate)
-            or rate < 0
-            or isinstance(duration, bool)
-            or not isinstance(duration, int)
-            or duration < 1
-            or isinstance(offset, bool)
-            or not isinstance(offset, int)
-            or offset < 0
-        ):
+        try:
+            validated = _TemporalWeight.model_validate(weight)
+        except ValidationError as error:
             raise PreparationError(
                 f"product_time_profile.weights[{index}] requires nonnegative offset/rate and positive duration"
-            )
+            ) from error
+        rate = validated.weight_per_second
+        duration = validated.duration_seconds
+        offset = validated.offset_seconds
         integrated_weight += rate * duration
         if offset != cursor or offset + duration > cadence:
             raise PreparationError(
