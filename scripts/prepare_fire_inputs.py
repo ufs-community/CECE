@@ -25,6 +25,8 @@ from urllib.parse import parse_qsl, urlparse
 
 import yaml
 
+from generate_fire_source_manifest import file_hash
+
 
 class PreparationError(ValueError):
     """Invalid configuration or unsupported source metadata."""
@@ -53,11 +55,11 @@ def _construct_unique_mapping(
 _UniqueKeyLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
 )
-_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-_UTC_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_UTC_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _DRIVER_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
-_DRIVER_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\Z")
+_DRIVER_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
 
 def _load_yaml(path: Path) -> Any:
@@ -111,14 +113,10 @@ def _driver_utc(value: Any, context: str) -> datetime:
 
 
 def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     try:
-        with path.open("rb") as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(block)
+        return file_hash(path)
     except OSError as error:
         raise OutputError(f"cannot read local source {path}: {error}") from error
-    return digest.hexdigest()
 
 
 def _resolve_path(value: str, context: str) -> Path:
@@ -1032,7 +1030,7 @@ def _normalize(  # noqa: C901, PLR0915
                 "cutoff_mode": options["cutoff_mode"],
                 "grid_sha256": normalizer_metadata["grid_sha256"],
                 "species": species,
-                "available_species": species,
+                "available_species": list(species),
                 "unavailable_species": unavailable_species,
                 "units": "kg/cell/interval",
                 "path": relative_path,

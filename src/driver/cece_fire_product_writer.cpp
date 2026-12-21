@@ -188,21 +188,6 @@ std::string QuantityKindName(FireProductQuantityKind kind) {
     throw std::invalid_argument("fire product has an invalid source quantity kind");
 }
 
-std::string QualityName(FireQualityState state) {
-    switch (state) {
-        case FireQualityState::Observed:
-            return "observed";
-        case FireQualityState::Reconstructed:
-            return "reconstructed";
-        case FireQualityState::ValidZero:
-            return "valid_zero";
-        case FireQualityState::Unavailable:
-            return "unavailable";
-        default:
-            throw std::invalid_argument("fire product contains a non-normalizable quality state");
-    }
-}
-
 }  // namespace
 
 void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product, const FireNormalizedProductWriteOptions& options,

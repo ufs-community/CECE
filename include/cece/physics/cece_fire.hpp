@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+/** @file cece_fire.hpp
+ * @brief Fire physics scheme, chemistry profiles, and mapping.
+ */
 #pragma once
 
 #include <cstdint>
@@ -135,11 +138,17 @@ struct FireTargetSpecificInventory {
 /// Fire physics scheme consuming staged inventories and exporting surface flux.
 class FireScheme final : public BasePhysicsScheme {
    public:
+    /// Initialize scheme options and diagnostic declarations.
     void Initialize(const conf::Value& config, CeceDiagnosticManager* diag_manager) override;
+    /// Attach the initialized component's runtime adapter and cutoff policy.
     void ConfigureRuntime(FireRuntimeAdapter& adapter, const FireConfig& config);
+    /// Prepare and stage the inventory for a clock interval.
     void PrepareStep(const PhysicsStepContext& context) override;
+    /// Commit the successfully exported interval.
     void CommitStep() override;
+    /// Abort a prepared interval without advancing its watermark.
     void AbortStep() noexcept override;
+    /// Map the staged inventory and write surface fluxes.
     void Run(CeceImportState& import_state, CeceExportState& export_state) override;
 
     /// Return mapped export field names and requested native diagnostics.
@@ -154,6 +163,7 @@ class FireScheme final : public BasePhysicsScheme {
     void StageBorrowedTargetSpecificInventory(const FireTargetSpecificInventory& inventory);
     /// Discard any staged inventory without consuming it.
     void DiscardStagedInventory() noexcept;
+    /// Release staged inventories and detach the runtime adapter.
     void Finalize() override;
 
    private:

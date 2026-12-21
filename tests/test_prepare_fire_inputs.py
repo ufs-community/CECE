@@ -168,6 +168,39 @@ def _write_actual_product_inputs(
     return config_path
 
 
+def test_normalized_manifest_species_lists_are_not_yaml_aliases(tmp_path, monkeypatch):
+    source = tmp_path / "source.nc"
+    source.write_bytes(b"synthetic source")
+    config_path = _write_actual_product_inputs(
+        tmp_path,
+        source,
+        adapter="rave-v2r0",
+        product_id="RAVE-HrlyEmiss-13km",
+        version="v2r0",
+        start="2026-07-01T00:00:00Z",
+        end="2026-07-01T01:00:00Z",
+        created="2026-07-01T02:02:02Z",
+        run_end="2026-07-01T01:00:00Z",
+    )
+    normalizer = tmp_path / "normalizer"
+    normalizer.write_text(
+        "#!/usr/bin/env python3\n"
+        "import pathlib, sys\n"
+        "pathlib.Path(sys.argv[sys.argv.index('--output') + 1]).write_bytes(b'normalized')\n"
+        "print('grid_sha256=' + 'a' * 64)\n"
+    )
+    normalizer.chmod(0o755)
+    monkeypatch.setenv("CECE_FIRE_PRODUCT_NORMALIZER", str(normalizer))
+
+    result = _run(tmp_path, config_path)
+
+    assert result.returncode == 0, result.stderr
+    text = (tmp_path / "fire-output/manifest.yaml").read_text()
+    interval = yaml.safe_load(text)["intervals"][0]
+    assert interval["available_species"] == interval["species"]
+    assert "species: *id" not in text
+
+
 @pytest.mark.parametrize(
     "filename,product_name,adapter,product_id,version,start,end,created,start_arg,end_arg",
     [
@@ -558,7 +591,8 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
 
     assert result.returncode == 0, result.stderr
     output = tmp_path / "fire-output"
-    manifest = yaml.safe_load((output / "manifest.yaml").read_text())
+    manifest_text = (output / "manifest.yaml").read_text()
+    manifest = yaml.safe_load(manifest_text)
     assert manifest["product_adapter"] == adapter
     assert len(manifest["intervals"]) == 1
     interval = manifest["intervals"][0]
@@ -569,6 +603,8 @@ def test_live_preparation_writes_real_product_interval_and_manifest(
     assert interval["interval_start"] == start
     assert interval["interval_end"] == end
     assert len(interval["species"]) == expected_species
+    assert interval["available_species"] == interval["species"]
+    assert "species: *id" not in manifest_text
     if variant == "scaled":
         assert interval["scaling_state"] == "applied"
         assert (

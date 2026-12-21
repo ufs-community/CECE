@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+/** @file cece_fire_runtime.hpp
+ * @brief Adapter interface and registration for fire runtime input.
+ */
 #pragma once
 
 #include <cstdint>
@@ -58,7 +61,9 @@ using FireRuntimeAdapterFactory = std::function<std::unique_ptr<FireRuntimeAdapt
 
 /// Load and validate a target profile outside the core library.
 using FireTargetProfileLoader = std::function<FireTargetProfile(const std::string&, const std::string&, const std::string&)>;
+/// Register the driver-provided target profile loader.
 void RegisterFireTargetProfileLoader(FireTargetProfileLoader loader);
+/// Load a target profile using the registered loader.
 FireTargetProfile LoadRegisteredFireTargetProfile(const std::string& path, const std::string& target_id, const std::string& target_version);
 
 /// Register one adapter factory for a provider.

@@ -33,14 +33,6 @@ class NetcdfFile : public fire_io::Input {
         if (value.empty()) throw std::invalid_argument("Fire product '" + Path() + "': attribute '" + std::string(name) + "' must be nonempty");
         return value;
     }
-
-    double NumericAttribute(const std::string& variable, std::string_view name) const {
-        const auto value = fire_io::Input::NumericAttribute(variable, name);
-        if (!std::isfinite(value)) {
-            throw std::invalid_argument("Fire product '" + Path() + "': attribute '" + std::string(name) + "' must be finite");
-        }
-        return value;
-    }
 };
 
 bool IsFillValue(double value, double fill, amio_dtype_t variable_type) {
@@ -68,15 +60,6 @@ GridWindow ResolveWindow(const std::optional<FireProductDecodeWindow>& requested
         throw std::invalid_argument("Fire product decode window is empty or outside the source grid");
     }
     return window;
-}
-
-void RequireUnits(const NetcdfFile& file, std::string_view variable_name, std::string_view expected) {
-    const auto variable = file.Variable(variable_name);
-    const auto units = file.TextAttribute(variable, "units");
-    if (units != expected) {
-        throw std::invalid_argument("Fire product '" + file.Path() + "': variable '" + std::string(variable_name) + "' has unsupported units '" +
-                                    units + "'");
-    }
 }
 
 std::vector<double> Coordinates(const NetcdfFile& file, std::string_view name, std::size_t start, std::size_t count, std::string_view dimension) {
