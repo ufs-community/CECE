@@ -24,6 +24,7 @@
 
 #include "cece/cece_c_api.h"
 #include "cece/cece_fatal.hpp"
+#include "cece/cece_fire_io.hpp"
 #include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_simulation.hpp"
@@ -194,23 +195,25 @@ void cece_sim_create_from_yaml(const char* config_path, int path_len, int mpi_co
         set_out(rc, -1);
         return;
     }
-    // Initialize Kokkos for cece::GridSpec::from_yaml
-    // TODO: Work out how to call GridSpec::from_yaml with output from this function
-    cece_set_config_file_path(config_path, path_len);
-    cece::CeceInternalData* cece_data;
-    cece_core_initialize_p1(reinterpret_cast<void**>(&cece_data), rc);
-    if (*rc != 0) {
-        int tmp_rc = *rc;
-        cece_core_finalize(static_cast<void*>(cece_data), rc);
-        *rc = tmp_rc;
-        return;
-    }
-
     // Standalone (no parent grid) branch: resolve the grid from YAML with the
     // exact same code the C++ driver runs, then build the simulation on it.
     // Keeping both steps behind one C entry lets the cap reach parity by
     // construction without marshalling coordinate buffers through Fortran.
+    cece::CeceInternalData* cece_data = nullptr;
     try {
+        cece::RegisterFireProfileLoader();
+        cece::RegisterPreparedFireRuntimeAdapter();
+        cece_set_config_file_path(config_path, path_len);
+        cece_core_initialize_p1(reinterpret_cast<void**>(&cece_data), rc);
+        if (*rc != 0) {
+            const int tmp_rc = *rc;
+            if (cece_data != nullptr) {
+                cece_core_finalize(static_cast<void*>(cece_data), rc);
+            }
+            *rc = tmp_rc;
+            return;
+        }
+
         const fs::path path = cstr_to_string(config_path, path_len);
         conf::Config config = conf::Config::from_file(path);
         const cece::GridSpec spec = cece::GridSpec::from_yaml(path, config);
@@ -230,7 +233,9 @@ void cece_sim_create_from_yaml(const char* config_path, int path_len, int mpi_co
         cece_sim_create(cece_data, path.c_str(), static_cast<int>(path.string().length()), &c_grid, mpi_comm_f, out_sim, rc);
     } catch (const std::exception& e) {
         cece::LogFatal(std::string("[SIM FATAL] cece_sim_create_from_yaml grid resolution failed: ") + e.what());
-        cece_core_finalize(static_cast<void*>(cece_data), rc);
+        if (cece_data != nullptr) {
+            cece_core_finalize(static_cast<void*>(cece_data), rc);
+        }
         set_out(rc, -1);
         set_out(out_sim, nullptr);
     }

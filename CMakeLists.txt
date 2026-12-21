@@ -87,6 +87,9 @@ endif()
 
 include(FetchContent)
 
+# Fire input integrity uses the system cryptographic implementation, also offline.
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
 # Master switch for the FetchContent fallbacks. When OFF, every dependency must
 # resolve via find_package() and configure never reaches for the network.
 option(CECE_FETCH_DEPS "Allow FetchContent fallbacks when find_package() fails" ON)
@@ -453,6 +456,7 @@ set(
   CECE_CORE_SRCS
   src/core/cece_band_decomposition.cpp
   src/core/cece_clock.cpp
+  src/core/cece_fire_input.cpp
   src/core/cece_config_parser.cpp
   src/core/cece_compute.cpp
   src/core/cece_local_time.cpp
@@ -472,6 +476,8 @@ set(
   src/core/physics/cece_seasalt_geos12.cpp
   src/core/physics/cece_k14.cpp
   src/core/physics/cece_volcano.cpp
+  src/core/cece_fire_runtime.cpp
+  src/core/physics/cece_fire.cpp
   src/core/physics/cece_speciation_config.cpp
   src/core/physics/cece_speciation_engine.cpp
   src/core/physics/cece_canopy_model.cpp
@@ -547,6 +553,7 @@ else()
 endif()
 
 target_link_libraries(cece_core PUBLIC HELM::LOGS)
+target_link_libraries(cece_core PRIVATE OpenSSL::Crypto HELM::AXIS)
 
 if(netCDF_FOUND)
   target_link_libraries(cece_core PUBLIC netCDF::netcdf)
@@ -571,6 +578,11 @@ add_library(
   SHARED
   src/driver/cece_helm_graph.cpp
   src/driver/cece_grid_geometry.cpp
+  src/driver/cece_fire_prepared_runtime.cpp
+  src/driver/cece_fire_file.cpp
+  src/driver/cece_fire_profiles.cpp
+  src/driver/cece_fire_product_decoder.cpp
+  src/driver/cece_fire_product_writer.cpp
   src/driver/cece_regridder_utils.cpp
   src/driver/cece_standalone_writer.cpp
   src/driver/cece_core_local_time_init.cpp
@@ -595,6 +607,7 @@ target_link_libraries(
   cece_driver
   PUBLIC cece_core amio_core HELM::SPAN blend axis HELM::DAGR HELM::HALO HELM::TICK conf
 )
+target_link_libraries(cece_driver PRIVATE OpenSSL::Crypto)
 
 # --- Backward-Compatibility target aliases ---
 add_library(cece INTERFACE)
@@ -767,6 +780,10 @@ target_link_libraries(
     yaml-cpp
     MPI::MPI_CXX
 )
+
+add_executable(cece_fire_product_normalize src/driver/cece_fire_product_normalize.cpp)
+target_link_libraries(cece_fire_product_normalize PRIVATE cece_driver)
+install(TARGETS cece_fire_product_normalize RUNTIME DESTINATION bin)
 
 if(TARGET test_driver_integration_end_to_end)
   string(JOIN " " _cece_diagnostics_mpi_preflags ${MPIEXEC_PREFLAGS})
