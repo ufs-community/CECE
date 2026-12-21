@@ -151,8 +151,8 @@ TimeAxis read_time_axis(amio_dataset_handle dataset, const std::string& time_var
 void warn_auto_time_label_once(const TimeAxis& axis, const std::string& time_label, const std::string& context);
 
 /// Re-express @p axis (values and bounds) in @p units, keeping its calendar, so
-/// axes read from different files can be concatenated. False when either units
-/// string is not decodable.
+/// axes read from different files can be concatenated. False, leaving @p axis
+/// unchanged, when either units string is not decodable or a value is out of range.
 bool rebase_time_axis(TimeAxis& axis, const std::string& units);
 
 /// Where the simulation time falls on a decoded axis after time_label is

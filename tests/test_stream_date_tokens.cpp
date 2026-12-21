@@ -519,6 +519,22 @@ TEST_F(StreamDateTokens, BothNeighborsStayOpenAcrossSteps) {
     }
 }
 
+// End-labeled hourly records: 23:30 is the last center of the first day's
+// file, so nothing joins the next day before midnight. After midnight the
+// first day's file is still needed and stays open rather than being reopened.
+TEST_F(StreamDateTokens, PreviousFileStaysOpenIntoTheNextPeriod) {
+    for (int d = 0; d < 2; ++d) ASSERT_TRUE(WriteStamps(scratch_ / ("daily_" + std::string(kDays[d]) + ".nc"), d, Hours(d, 1, 24)));
+    Run("into_next_period", "daily_%y4%m2%d2.nc", "2019-03-21T23:00:00", "2019-03-22T00:30:00", "", "end");
+    ASSERT_EQ(exit_status_, 0) << Log("into_next_period");
+    const std::string log = Log("into_next_period");
+    for (int d = 0; d < 2; ++d) {
+        const std::string open = "AMIO: open '" + (scratch_ / ("daily_" + std::string(kDays[d]) + ".nc")).string() + "'";
+        size_t opens = 0;
+        for (size_t pos = log.find(open); pos != std::string::npos; pos = log.find(open, pos + 1)) ++opens;
+        EXPECT_EQ(opens, 1u) << kDays[d] << "\n" << log;
+    }
+}
+
 // The current day's file is there, but 23:30 lies past its last hourly
 // record's interval, so nearest needs the missing next day and limit names it.
 TEST_F(StreamDateTokens, NearestUnderLimitNamesAMissingNeighborItNeeds) {

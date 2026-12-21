@@ -65,6 +65,18 @@ std::string file_revision(const fs::path& path) {
     return path.string() + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(modified.time_since_epoch().count()));
 }
 
+// A date-templated stream's pattern names no single file, so there is nothing to stat.
+std::string source_file_revision(const StreamConfig& cfg) {
+    return cfg.templated ? cfg.input_file_path.string() + "|templated" : file_revision(cfg.input_file_path);
+}
+
+// The files of a date-templated stream that may bracket @p now: the previous, current and next period's.
+std::vector<fs::path> templated_window(const std::string& pattern, const TokenDate& now) {
+    const TokenPeriod period = date_token_period(pattern);
+    return {expand_date_tokens(pattern, shift_token_period(now, period, -1)), expand_date_tokens(pattern, now),
+            expand_date_tokens(pattern, shift_token_period(now, period, 1))};
+}
+
 // Reimplemented on halo::allreduce<int> (Decision C): the size>1 branch reduces
 // the single-element 0/1 readiness flag with MPI_MIN through the orchestrator's
 // long-lived halo_comm_ wrapper (passed in as halo_comm) rather than a
@@ -504,7 +516,7 @@ std::string CeceDriverOrchestrator::GeometryPlanKey(const StreamConfig& cfg) con
         canonical_method = cfg.mapalgo;
     }
 
-    const std::string source_file_signature = file_revision(cfg.input_file_path);
+    const std::string source_file_signature = source_file_revision(cfg);
     const std::string geometry_cache_key = HandleKey(cfg) + "|" + cfg.input_gridspec_file.string() + "|" + cfg.source_geometry.longitude_variable +
                                            "|" + cfg.source_geometry.latitude_variable + "|" +
                                            std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));
@@ -797,6 +809,7 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     const TokenDate now{sim_dt.year, sim_dt.month, sim_dt.day, sim_dt.hour, sim_dt.minute};
     const std::string pattern = cfg.input_file_path.string();
     const TokenPeriod period = date_token_period(pattern);
+    const std::vector<fs::path> window = templated_window(pattern, now);
     const auto slot = [](int direction) { return direction < 0 ? 0 : 1; };
     bool joined[2] = {false, false};
     bool absent[2] = {false, false};
@@ -823,8 +836,7 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
         // Keep this time's whole window open: a resolution may join one side and
         // then the other, and closing the first-joined neighbor's opposite here
         // would reopen it every step. Leftovers are closed at the end.
-        EvictTemplatedFiles(cfg, {expand_date_tokens(pattern, shift_token_period(now, period, -1)), current_path,
-                                  expand_date_tokens(pattern, shift_token_period(now, period, 1))});
+        EvictTemplatedFiles(cfg, window);
         const detail::TimeAxis* neighbor = LoadTemplatedAxis(cfg, path, failure_detail);
         if (neighbor == nullptr) {
             out.status = TemplatedBracket::Status::Fatal;
@@ -877,15 +889,16 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
 
     const std::string taxmode = cfg.taxmode.empty() ? "cycle" : to_lower(cfg.taxmode);
     const bool linear = to_lower(cfg.tintalgo) == "linear";
-    const auto strict_bracket = [&] {
-        return detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, "limit", cfg.time_label,
-                                           merged.bounds);
-    };
+    // Where the joined files place the time without wrapping or holding an end.
+    const RecordBracket strict = (!missing.empty() || segments.size() > 1)
+                                     ? detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, "limit",
+                                                                   cfg.time_label, merged.bounds)
+                                     : RecordBracket{};
     // A missing neighbor only matters where the existing files can't serve the
     // time: outside their record intervals for nearest, or outside their
     // record centers for linear, which never extrapolates. Inside, a guessed
     // (mirrored) edge or center stands in for the neighbor's stamp.
-    if (!missing.empty() && strict_bracket().valid) missing.clear();
+    if (!missing.empty() && strict.valid) missing.clear();
     if (!missing.empty() && taxmode == "limit") {
         out.status = TemplatedBracket::Status::Fatal;
         out.message = missing + ", which taxmode 'limit' needs to " + (linear ? "interpolate at" : "cover") +
@@ -897,7 +910,7 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     // to the current file alone, exactly as for a fixed file name.
     std::vector<fs::path> keep;
     for (const auto& segment : segments) keep.push_back(segment.path);
-    if (!missing.empty() && segments.size() > 1 && strict_bracket().out_of_range) {
+    if (!missing.empty() && segments.size() > 1 && strict.out_of_range) {
         merged = *current;
         segments = {{current_path, static_cast<int>(current->values.size())}};
     }
@@ -905,7 +918,7 @@ TemplatedBracket CeceDriverOrchestrator::ResolveTemplatedBracket(const StreamCon
     // Joined files are not a cycle: where they cover the time, their records
     // decide, as in the concatenated file. Outside, or with the current file
     // alone, taxmode applies exactly as for a fixed file name.
-    RecordBracket bracket = segments.size() > 1 ? strict_bracket() : RecordBracket{};
+    RecordBracket bracket = segments.size() > 1 ? strict : RecordBracket{};
     if (!bracket.valid) {
         bracket = detail::bracket_from_coords(merged.values, merged.units, merged.calendar, sim_dt, cfg.tintalgo, 0, cfg.taxmode, cfg.time_label,
                                               merged.bounds);
@@ -956,8 +969,6 @@ void CeceDriverOrchestrator::EvictTemplatedFiles(const StreamConfig& cfg, const 
                 amio_handles_.erase(handle);
                 CECE_LOG_INFO("[DRIVER] AMIO: close '" + it->first + "'");
             }
-        }
-        if (!stay_open) {
             const std::string prefix = it->second.handle_key + "|";
             std::erase_if(file_nt_cache_, [&](const auto& entry) { return entry.first.starts_with(prefix); });
             std::erase_if(var_shape_cache_, [&](const auto& entry) { return entry.first.starts_with(prefix); });
@@ -1598,6 +1609,13 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
         // simulation time. Handles are per expanded file; the regrid plan stays
         // keyed by the template because every file shares one source grid.
         if (cfg.templated) {
+            // An unparseable time would expand to year 0 and report a missing file instead.
+            if (!collective_all_ready(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, sim_dt.valid, "simulation time for '" + var_name + "'",
+                                      failure_detail)) {
+                LogFatal("[DRIVER FATAL] Unparseable simulation time '" + time_iso8601 + "' for field '" + var_name +
+                         "'; cannot expand the date tokens in '" + cfg.input_file_path.string() + "'.");
+                return false;
+            }
             input_file_path =
                 expand_date_tokens(cfg.input_file_path.string(), TokenDate{sim_dt.year, sim_dt.month, sim_dt.day, sim_dt.hour, sim_dt.minute});
         }
@@ -1656,7 +1674,9 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
         if (cfg.templated) {
             auto& files = templated_streams_[plan_handle_key].files;
             if (!files.contains(input_file_path.string())) {
-                EvictTemplatedFiles(cfg, {});
+                // Entering a new period: the previous period's file may still bracket the time.
+                EvictTemplatedFiles(cfg, templated_window(cfg.input_file_path.string(),
+                                                          TokenDate{sim_dt.year, sim_dt.month, sim_dt.day, sim_dt.hour, sim_dt.minute}));
                 files.try_emplace(input_file_path.string(), TemplatedFile{handle_key, {}});
             }
         }
@@ -1774,7 +1794,7 @@ bool CeceDriverOrchestrator::AdvanceTime(const std::string& time_iso8601, void* 
             const bool all_plans_ready = collective_all_ready(halo_comm_ ? &*halo_comm_ : nullptr, comm_c_, local_plan_ready,
                                                               "regrid-plan readiness for '" + var_name + "'", failure_detail);
             if (all_plans_ready && candidate_plan.has_value()) {
-                const std::string source_file_signature = file_revision(cfg.input_file_path);
+                const std::string source_file_signature = source_file_revision(cfg);
                 const std::string geometry_cache_key = plan_handle_key + "|" + cfg.input_gridspec_file.string() + "|" +
                                                        cfg.source_geometry.longitude_variable + "|" + cfg.source_geometry.latitude_variable + "|" +
                                                        std::to_string(static_cast<int>(cfg.source_geometry.reconstruction));

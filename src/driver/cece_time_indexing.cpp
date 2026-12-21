@@ -13,6 +13,7 @@
 #include <string>
 #include <tick/tick.hpp>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "cece/cece_amio_utils.hpp"
@@ -1220,8 +1221,12 @@ bool rebase_time_axis(TimeAxis& axis, const std::string& units) {
             const std::int64_t leftover = rem - floor_div(rem, nanos_per_unit) * nanos_per_unit;
             return static_cast<double>(whole_units) + static_cast<double>(leftover) / static_cast<double>(nanos_per_unit);
         };
-        for (double& value : axis.values) value = convert(value);
-        for (double& value : axis.bounds) value = convert(value);
+        std::vector<double> values(axis.values.size());
+        std::vector<double> bounds(axis.bounds.size());
+        std::transform(axis.values.begin(), axis.values.end(), values.begin(), convert);
+        std::transform(axis.bounds.begin(), axis.bounds.end(), bounds.begin(), convert);
+        axis.values = std::move(values);
+        axis.bounds = std::move(bounds);
         axis.units = units;
         return true;
     } catch (const std::exception&) {

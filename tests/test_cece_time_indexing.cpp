@@ -1936,6 +1936,17 @@ TEST(CeceMergedAxis, RebaseExpressesAnotherFilesAxisInCommonUnits) {
     undecodable.values = {0.0};
     undecodable.units = "months since 2019-01-01";
     EXPECT_FALSE(rebase_time_axis(undecodable, "hours since 2019-03-21 00:00:00"));
+
+    // A value out of range fails the whole rebase and leaves the axis as it was.
+    TimeAxis out_of_range;
+    out_of_range.values = {0.0, 1.0e12};
+    out_of_range.bounds = {0.0, 1.0, 1.0e12, 1.0e12 + 1.0};
+    out_of_range.units = "hours since 2019-03-22 00:00:00";
+    const TimeAxis original = out_of_range;
+    EXPECT_FALSE(rebase_time_axis(out_of_range, "hours since 2019-03-21 00:00:00"));
+    EXPECT_EQ(out_of_range.values, original.values);
+    EXPECT_EQ(out_of_range.bounds, original.bounds);
+    EXPECT_EQ(out_of_range.units, original.units);
 }
 
 TEST(CeceMergedAxis, RebaseHandlesReferencesMoreThan292YearsApart) {
