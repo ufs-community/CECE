@@ -26,6 +26,7 @@ def test_precommit_validates_configs_not_fire_manifests():
     )
     pattern = re.compile(hook["files"])
     assert pattern.search("examples/cece_config_fire_rave_cb6_native.yaml")
+    assert pattern.search("examples/cece_config_lightning_diagnostics.yaml")
     assert pattern.search("docs/fire.md")
     assert not pattern.search("examples/fire_sources/rave_v2r0.yaml")
     assert not pattern.search("examples/fire_inputs/rave/manifest.yaml")
