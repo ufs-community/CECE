@@ -588,6 +588,25 @@ class DataStreamKind(StrEnum):
     POINT = "point"
 
 
+# Date tokens a stream file name may contain (CATChem / MAPL ExtData spelling).
+_DATE_TOKENS = ("%y4", "%m2", "%d2", "%h2", "%n2")
+
+
+def _unknown_date_token(path: str) -> str:
+    """Return the first ``%`` sequence in ``path`` that is not a date token, or ``""``."""
+    pos = path.find("%")
+    while pos != -1:
+        token = path[pos : pos + 3]
+        if token not in _DATE_TOKENS:
+            return token
+        pos = path.find("%", pos + 3)
+    return ""
+
+
+def _has_date_tokens(path: str) -> bool:
+    return any(token in path for token in _DATE_TOKENS)
+
+
 _STREAM_ENUM_VALUES = {
     "taxmode": {"cycle", "extend", "limit"},
     "tintalgo": {"linear", "nearest"},
@@ -633,7 +652,9 @@ class DataStreamConfig:
     taxmode : str, optional
         Behavior when the simulation time falls outside the file's coverage.
         One of ``"cycle"`` (wrap), ``"extend"`` (clamp to the nearest end),
-        or ``"limit"`` (fail). Default is ``"cycle"``.
+        or ``"limit"`` (fail). Default is ``"cycle"``. A file name with date
+        tokens (``%y4``, ``%m2``, ``%d2``, ``%h2``, ``%n2``) applies it to the
+        files that exist around the simulation time, joined in time order.
     tintalgo : str, optional
         Time interpolation algorithm. One of ``"linear"``, ``"nearest"``.
         Default is ``"nearest"``.
@@ -719,6 +740,7 @@ class DataStreamConfig:
         _validate_string_list(self.file_paths, "file")
         for path in self.file_paths:
             _validate_string(path, "file path")
+        self._validate_date_tokens()
         if not isinstance(self.variables, list) or any(
             not isinstance(variable, DataVariableConfig) for variable in self.variables
         ):
@@ -810,6 +832,27 @@ class DataStreamConfig:
             if self.format:
                 raise ValueError("format is not permitted on grid streams")
 
+    def _validate_date_tokens(self) -> None:
+        for path in self.file_paths:
+            unknown = _unknown_date_token(path)
+            if unknown:
+                raise ValueError(
+                    f"unknown date token '{unknown}' in file '{path}' "
+                    f"(supported tokens: {' '.join(_DATE_TOKENS)})"
+                )
+            if not _has_date_tokens(path):
+                continue
+            if len(self.file_paths) != 1:
+                raise ValueError(
+                    "date tokens require a single file string, not a file list"
+                )
+            if self.yearFirst or self.yearLast or self.yearAlign:
+                raise ValueError(
+                    "yearFirst/yearLast/yearAlign are not supported with date "
+                    f"tokens in file '{path}'; the file is chosen by the "
+                    "simulation date"
+                )
+
     def _validate_local_time(self) -> None:
         if not isinstance(self.use_local_time, bool):
             raise ValueError("use_local_time must be a boolean")
@@ -871,6 +914,12 @@ class DataStreamConfig:
             not isinstance(path, str) for path in files
         ):
             raise ValueError(f"{where}.file must be a string or list of strings")
+        if isinstance(values.get("file"), list) and any(
+            _has_date_tokens(path) for path in files
+        ):
+            raise ValueError(
+                f"{where}.file: date tokens require a single file string, not a file list"
+            )
         raw_variables = values.get("variables", [])
         if raw_variables is None:
             raw_variables = []
@@ -1783,6 +1832,12 @@ class CeceConfig:
         """
         if isinstance(file_paths, str):
             file_paths = [file_paths]
+        elif isinstance(file_paths, list) and any(
+            isinstance(path, str) and _has_date_tokens(path) for path in file_paths
+        ):
+            raise ValueError(
+                "date tokens require a single file string, not a file list"
+            )
         if isinstance(variables, Mapping):
             variables = [
                 DataVariableConfig(file=key, model=value)

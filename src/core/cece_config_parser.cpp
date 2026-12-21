@@ -8,6 +8,7 @@
 #include <string>
 
 #include "cece/cece_config.hpp"
+#include "cece/cece_date_tokens.hpp"
 #include "cece/cece_geometry_config.hpp"
 #include "cece/cece_string_utils.hpp"
 #include "conf/config.hpp"
@@ -340,6 +341,11 @@ CeceConfig ParseConfig(const fs::path& filename) {
                 if (to_lower(stream.tintalgo) != "nearest") {
                     throw std::invalid_argument(where + ": use_local_time requires tintalgo: nearest.");
                 }
+            }
+            for (const auto& path : stream.file_paths) {
+                validate_stream_file_pattern(path, stream.yearFirst, stream.yearLast, stream.yearAlign,
+                                             "cece_data.streams[" + std::to_string(i) + "] ('" + stream.name + "')",
+                                             files.kind() == conf::Node_Kind::Sequence);
             }
             config.cece_data.streams.push_back(std::move(stream));
         }
