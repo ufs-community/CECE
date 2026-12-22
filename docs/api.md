@@ -4,33 +4,25 @@ The following sections provide detailed documentation for the CECE C++ API, gene
 
 ## Core Classes
 
-::: doxy.cece.Class
-    name: cece::PhysicsScheme
+- \ref cece::PhysicsScheme
 
-::: doxy.cece.Class
-    name: cece::CeceDiagnosticManager
+- \ref cece::CeceDiagnosticManager
 
-::: doxy.cece.Class
-    name: cece::PhysicsFactory
+- \ref cece::PhysicsFactory
 
 ## Configuration Structures
 
-::: doxy.cece.Class
-    name: cece::CeceConfig
+- \ref cece::CeceConfig
 
-::: doxy.cece.Class
-    name: cece::PhysicsSchemeConfig
+- \ref cece::PhysicsSchemeConfig
 
-::: doxy.cece.Class
-    name: cece::EmissionLayer
+- \ref cece::EmissionLayer
 
 ## Data Structures
 
-::: doxy.cece.Class
-    name: cece::CeceImportState
+- \ref cece::CeceImportState
 
-::: doxy.cece.Class
-    name: cece::CeceExportState
+- \ref cece::CeceExportState
 
 ## Python API
 
