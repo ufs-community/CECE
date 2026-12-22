@@ -167,6 +167,7 @@ cece_add_gtest(test_clock_operations_unit NO_CECE)
 cece_add_gtest(
   test_driver_integration_end_to_end
   NO_CECE
+  MPI_LAUNCHER
   PROPERTIES ENVIRONMENT "${CECE_TEST_MPI_ROOT_ENVIRONMENT}"
 )
 if(netCDF_FOUND)
@@ -826,6 +827,11 @@ if(Python3_Interpreter_FOUND)
     matplotlib
     netCDF4
     numpy
+    earthaccess
+    xarray
+    h5netcdf
+    h5py
+    dask
   )
 
   # Prefetch the venv + packages at configure time: configure typically runs
@@ -942,6 +948,16 @@ if(Python3_Interpreter_FOUND)
     test_validate_cece_config_python
     test_validate_cece_config.py
     "${PROJECT_SOURCE_DIR}/scripts"
+  )
+  cece_add_pytest(
+    test_earthaccess_lightning_python
+    test_earthaccess_lightning.py
+    "${PROJECT_SOURCE_DIR}/scripts"
+  )
+  cece_add_pytest(
+    test_lightning_diagnostics_example_python
+    test_lightning_diagnostics_example.py
+    "${PROJECT_SOURCE_DIR}/tools"
   )
   cece_add_pytest(
     test_verify_submodules_python
