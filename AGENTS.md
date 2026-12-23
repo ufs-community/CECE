@@ -18,6 +18,8 @@ CECE (Community Emissions Computing Engine) is a C++20, Kokkos-based emissions c
 | Drivers and NUOPC cap | `src/main.cpp`, `src/driver/nuopc/cece_cap.F90` | Keep mode-specific setup and ESMF state translation at the entry points. Put shared lifecycle sequencing in `src/driver/cece_simulation.cpp` and keep the C declarations and Fortran bindings aligned when changing the `cece_sim_*` interface. |
 | Python bindings | `src/python/` | Reuse the C++ implementation and preserve exception translation. Preserve buffer ownership, lifetime, layout, and memory-space semantics when sharing or copying NumPy buffers. Release the GIL for native work that does not access Python objects. |
 
+When a HELM limitation blocks CECE work, identify the responsible HELM library and propose an upstream bug report or feature request before adding a CECE workaround. Describe the missing or incorrect behavior, how it affects CECE, and what change in HELM would address it. If CECE needs a temporary workaround, explain why, keep it narrowly scoped, and document when it can be removed.
+
 ## Implementation rules
 
 - Keep host-only containers, filesystem paths, host service objects, heap allocation, and virtual dispatch out of device code.
