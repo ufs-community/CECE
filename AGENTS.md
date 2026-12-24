@@ -22,6 +22,7 @@ When a HELM limitation blocks CECE work, identify the responsible HELM library a
 
 ## Implementation rules
 
+- Reuse existing C and C++ code where possible. When multiple callers need the same implementation, factor it into an appropriate shared header or library.
 - Keep host-only containers, filesystem paths, host service objects, heap allocation, and virtual dispatch out of device code.
 - Ensure Views are accessible from the execution space that uses them. Use host mirrors and explicit copies or existing synchronization mechanisms when crossing memory spaces.
 - Use `std::filesystem::path` for host-side paths. Convert to strings at API boundaries that require them.
