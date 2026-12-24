@@ -63,7 +63,7 @@ ctest --test-dir build -N -R '^test_driver_nuopc_parity$'
 ctest --test-dir build -R '^test_driver_nuopc_parity$' --output-on-failure
 ```
 
-Run the default pre-commit hooks. Run the manual C++ similarity hook when reviewing duplicated C or C++ code.
+Run the default pre-commit hooks. Run the manual C++ similarity hook to highlight duplicated C or C++ code.
 
 ```bash
 pre-commit run --all-files
