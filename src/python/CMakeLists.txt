@@ -109,6 +109,10 @@ setup(
         'numpy>=1.20',
         'pyyaml>=5.4',
     ],
+    extras_require={
+        'geo': ['xarray>=2024.1', 'pandas'],
+        'test': ['pytest', 'PyYAML', 'matplotlib', 'netCDF4', 'numpy', 'xarray', 'pandas', 'hypothesis'],
+    },
     zip_safe=False,
 )
 "

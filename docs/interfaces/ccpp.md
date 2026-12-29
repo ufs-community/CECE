@@ -80,7 +80,9 @@ ctest --test-dir build -R ccpp_generated_suite --output-on-failure
 it does not substitute scheme science or the CCPP framework. The fixture uses the
 actual pinned validator and cap generator, compiles generated caps and executes a
 suite. `xmllint` is required. Cross-interface pytest compares all 36 MEGAN3 fluxes
-and soil NO with Python at relative tolerance 2e-12 and absolute tolerance 1e-27.
+and soil NO with Python at relative tolerance 1e-6 (the `kind_phys=c_float` host
+rounding bound; forcing is round-tripped through float32 and the MEGAN effective
+histories are aligned with `tests/ccpp/host.F90`) and absolute tolerance 1e-27.
 
 This establishes generated-framework compatibility, not a completed UFS system
 integration or real atmospheric SCM case certification. Those require the selected

@@ -84,7 +84,8 @@ contains
     character(c_char) :: error(512), cleanup_error(512), actual_name(128)
     character(len=128) :: actual
     real(c_double), allocatable :: staged(:,:)
-    integer :: i, j
+    integer :: i, j, alloc_stat
+    character(len=256) :: alloc_msg
     errmsg = ''
     errflg = 0
     if (ncol <= 0 .or. nlev <= 0 .or. extent <= 0) then
@@ -136,12 +137,18 @@ contains
       end do
       if (rc == 0) rc = step_c(handle, time, dt, error, 512_c_int)
       if (rc == 0) then
-        allocate(staged(size(outputs,1),size(outputs,2)))
-        do i = 1, size(output_names)
-          rc = get_c(handle, trim(output_names(i))//c_null_char, staged(:,i), &
-                     int(size(outputs,1),c_size_t), error, 512_c_int)
-          if (rc /= 0) exit
-        end do
+        allocate(staged(size(outputs,1),size(outputs,2)), stat=alloc_stat, errmsg=alloc_msg)
+        if (alloc_stat /= 0) then
+          rc = -1
+          error = c_null_char
+          call copy_error('CECE output staging allocation failed: '//trim(alloc_msg),error)
+        else
+          do i = 1, size(output_names)
+            rc = get_c(handle, trim(output_names(i))//c_null_char, staged(:,i), &
+                       int(size(outputs,1),c_size_t), error, 512_c_int)
+            if (rc /= 0) exit
+          end do
+        end if
       end if
       cleanup_rc = destroy_c(handle, cleanup_error, 512_c_int)
       if (rc == 0 .and. cleanup_rc /= 0) then

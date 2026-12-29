@@ -23,3 +23,14 @@ datasets:
       MYRC: 1.0
       OCIM: 1.0
       OMON: 1.0
+  SEASALT:
+    seas1:
+      seas1: 1.0
+    seas2:
+      seas2: 1.0
+    seas3:
+      seas3: 1.0
+    seas4:
+      seas4: 1.0
+    seas5:
+      seas5: 1.0

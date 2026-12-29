@@ -51,6 +51,8 @@ def test_configured_simulation_runs_to_completion(tmp_path):
             column.set_inputs({'base_anthropogenic_nox': 2.})
             assert column.step(time='2020-01-01T00:00:00Z', dt=60).nox.item() == 4.
     """).replace("CONFIG", repr(str(config)))
+    # Subprocess: only one full simulation may be active per process and MPI
+    # is one-shot, so successive simulations must not pollute this process.
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -115,7 +117,9 @@ def test_simulation_accepts_external_surface_inputs(tmp_path):
             labeled.source.attrs['units'] = 'kg m-2 s-1'
             model.set_inputs(labeled, mapping={'source': 'CO_anthro'})
             result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
-            np.testing.assert_allclose(result.CO.values[:, :, 0], field)
+            # Output fields use (latitude, longitude, level); the labeled
+            # input above carried field.T in (latitude, longitude) order.
+            np.testing.assert_allclose(result.CO.values[:, :, 0], field.T)
     """).replace("CONFIG", repr(str(config)))
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -294,3 +298,101 @@ def test_axis_and_cece_share_kokkos_runtime(axis_first, tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _bare_simulation():
+    from cece.simulation import Simulation
+
+    return object.__new__(Simulation)
+
+
+def test_unlabeled_external_field_uses_latitude_longitude_order():
+    import numpy as np
+
+    sim = _bare_simulation()
+    sim._shape = (4, 3, 2)  # native (nx, ny, nz)
+    values = np.arange(12.0).reshape(3, 4)  # public (ny, nx)
+    prepared = sim._prepare_external_field("source", "field", values)
+    np.testing.assert_array_equal(prepared, np.asfortranarray(values.T))
+    with pytest.raises(ValueError, match="expected"):
+        sim._prepare_external_field("source", "field", values.T)
+    profile = np.arange(24.0).reshape(3, 4, 2)
+    prepared_profile = sim._prepare_external_field("source", "field", profile)
+    np.testing.assert_array_equal(
+        prepared_profile, np.asfortranarray(profile.transpose(1, 0, 2))
+    )
+
+
+def test_simulation_coordinate_validation_uses_tolerance():
+    xr = pytest.importorskip("xarray")
+    import numpy as np
+
+    sim = _bare_simulation()
+    sim._grid = cece.Grid.structured(longitude=[0.0, 90.0], latitude=[-45.0, 45.0])
+    accepted = xr.DataArray(
+        np.zeros((2, 2)),
+        dims=("latitude", "longitude"),
+        coords={
+            "latitude": np.array([-45.0, 45.0], dtype=np.float32),
+            "longitude": np.array([0.0, 90.0], dtype=np.float32) + 5e-11,
+        },
+    )
+    sim._validate_horizontal_coordinates("source", accepted)
+    rejected = xr.DataArray(
+        np.zeros((2, 2)),
+        dims=("latitude", "longitude"),
+        coords={
+            "latitude": [-45.0, 45.0],
+            "longitude": [0.0, 90.0 + 1e-6],
+        },
+    )
+    with pytest.raises(ValueError, match="do not match"):
+        sim._validate_horizontal_coordinates("source", rejected)
+
+
+def test_staged_alias_and_canonical_names_share_one_slot(tmp_path):
+    original = Path(__file__).parent / "data" / "test_driver_mesh_config.yaml"
+    data = yaml.safe_load(original.read_text())
+    data["meteorology"] = {"CO_anthro": "EXT_CO"}
+    data["output"] = {"enabled": False, "fields": ["CO"]}
+    config = tmp_path / "simulation-alias.yaml"
+    config.write_text(yaml.safe_dump(data))
+    script = textwrap.dedent("""
+        import cece
+        import numpy as np
+        first = np.full((4, 4), 1.0)
+        second = np.full((4, 4), 2.0)
+        with cece.Model.from_config(CONFIG) as model:
+            model.set_inputs({'CO_anthro': first})
+            model.set_inputs({'EXT_CO': second})
+            result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
+            np.testing.assert_allclose(result.CO.values[:, :, 0], second)
+        with cece.Model.from_config(CONFIG) as model:
+            model.set_inputs({'EXT_CO': second})
+            model.set_inputs({'CO_anthro': first})
+            result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
+            np.testing.assert_allclose(result.CO.values[:, :, 0], first)
+        with cece.Model.from_config(CONFIG) as model:
+            model.set_inputs({'CO_anthro': first, 'EXT_CO': second})
+            result = model.step(time='2020-01-01T00:00:00Z', dt=3600)
+            np.testing.assert_allclose(result.CO.values[:, :, 0], second)
+    """).replace("CONFIG", repr(str(config)))
+    # Subprocess: one active simulation per process (see above).
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_null_stream_config_is_empty_not_an_error():
+    from cece.simulation import _stream_import_fields
+
+    assert _stream_import_fields({"cece_data": None}) == set()
+    assert _stream_import_fields({"cece_data": {"streams": None}}) == set()
+    sim = _bare_simulation()
+    sim._config_data = {"cece_data": None}
+    sim._validate_input_ownership({"field": None})

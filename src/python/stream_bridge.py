@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-# Support both package (relative) and direct-module import
+# Support both package (relative) and direct-module import. The fallback is
+# load-bearing: tests/scripts load this file by path (spec_from_file_location)
+# without a package context, where relative imports fail. Remove it only once
+# those consumers import through the cece package.
 try:
     from .earthaccess_resolver import EarthAccessStreamConfig, EarthAccessStreamResolver
     from .preparation import select_time

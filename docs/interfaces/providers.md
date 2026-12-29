@@ -2,8 +2,16 @@
 
 `DatasetSource` accepts a caller-supplied xarray Dataset. `MonetioSource`
 uses `monetio.load(source, files=..., **reader_options)` from the MONETIO v1
-revision identified in [compatibility.md](compatibility.md). MONETIO and its
-reader-specific dependencies are optional; the adapter imports it when opened.
+revision recorded as `monetio_v1_commit` in
+[compatibility-lock.json](../../tests/data/interfaces/compatibility-lock.json).
+MONETIO and its reader-specific dependencies are optional; the adapter imports
+it when opened.
+
+EarthAccess streaming is separate from these providers: `cece.stream_bridge`
+resolves NASA Earthdata collections and injects fields into a simulation
+import state at a requested time, rather than serving `read(time, selection)`
+calls to a `Model`. Use `cece.sources` for model-attached providers and the
+stream bridge for configured native simulations fed by EarthAccess data.
 
 ```python
 from cece.sources import DatasetSource

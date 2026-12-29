@@ -17,30 +17,33 @@
 
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 
 #include "cece/cece_config.hpp"
+#include "cece/cece_data_ingestor.hpp"
 #include "cece/cece_driver_facade.hpp"
 
 using namespace cece;
+namespace fs = std::filesystem;
 
 // ---------------------------------------------------------------------------
 // Helper: Write test config files
 // ---------------------------------------------------------------------------
 
-static void WriteConfigFile(const std::string& path, const std::string& content) {
+static void WriteConfigFile(const fs::path& path, const std::string& content) {
     std::ofstream f(path);
     f << content;
     f.close();
 }
 
-static void DeleteFile(const std::string& path) {
+static void DeleteFile(const fs::path& path) {
     std::remove(path.c_str());
 }
 
-static void ExpectConfigInvalidArgument(const std::string& path, const std::string& content, const std::string& expected_message) {
+static void ExpectConfigInvalidArgument(const fs::path& path, const std::string& content, const std::string& expected_message) {
     WriteConfigFile(path, content);
     try {
         (void)ParseConfig(path);
@@ -50,7 +53,7 @@ static void ExpectConfigInvalidArgument(const std::string& path, const std::stri
     }
 }
 
-static void ExpectFacadeInvalidArgument(const std::string& path, const std::string& content, const std::string& expected_message) {
+static void ExpectFacadeInvalidArgument(const fs::path& path, const std::string& content, const std::string& expected_message) {
     WriteConfigFile(path, content);
     constexpr double coordinate = 0.0;
     try {
@@ -78,7 +81,7 @@ class DriverConfigurationTest : public ::testing::Test {
         DeleteFile(test_config_file);
     }
 
-    std::string test_config_file;
+    fs::path test_config_file;
 };
 
 TEST_F(DriverConfigurationTest, DefaultDriverConfiguration) {
@@ -896,7 +899,7 @@ class DriverConfigCInterfaceTest : public ::testing::Test {
         DeleteFile(test_config_file);
     }
 
-    std::string test_config_file;
+    fs::path test_config_file;
 };
 
 TEST_F(DriverConfigCInterfaceTest, ValidConfiguration) {
@@ -928,8 +931,8 @@ physics_schemes:
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, 0) << "Expected successful config read";
     EXPECT_EQ(timestep_seconds, 3600);
@@ -966,8 +969,8 @@ physics_schemes:
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for timestep_seconds = 0";
 }
@@ -1001,8 +1004,8 @@ physics_schemes:
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for negative timestep_seconds";
 }
@@ -1023,8 +1026,8 @@ grid_ny: 4
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for nx = 0";
 }
@@ -1045,8 +1048,8 @@ grid_ny: -1
     int nx = 0, ny = 0;
     int rc = 0;
 
-    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.length(), start_time, sizeof(start_time), end_time, sizeof(end_time),
-                                &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
+    cece_core_get_driver_config(test_config_file.c_str(), test_config_file.string().length(), start_time, sizeof(start_time), end_time,
+                                sizeof(end_time), &timestep_seconds, gridspec_file, sizeof(gridspec_file), &nx, &ny, &rc);
 
     EXPECT_EQ(rc, -1) << "Expected validation error for negative ny";
 }
@@ -1247,4 +1250,161 @@ TEST_F(DriverConfigurationTest, StreamLocalTimeRejectsInvalidCombinations) {
     // EarthAccess streams never reach the local-time path, so the flag must not be silently ignored.
     WriteConfigFile(test_config_file, config_with_stream("true", "      source: earthaccess\n      cadence: weekly\n      use_local_time: true\n"));
     EXPECT_THROW(ParseConfig(test_config_file), std::invalid_argument);
+}
+
+TEST_F(DriverConfigurationTest, PointStreamValidConfig) {
+    WriteConfigFile(test_config_file, R"(
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: volcano_rc
+physics_schemes: []
+)");
+    const CeceConfig config = ParseConfig(test_config_file);
+    ASSERT_EQ(config.cece_data.streams.size(), 1);
+    EXPECT_EQ(config.cece_data.streams[0].kind, "point");
+    EXPECT_EQ(config.cece_data.streams[0].format, "volcano_rc");
+    EXPECT_EQ(config.cece_data.streams[0].mapalgo, "passthrough");
+    CeceDataIngestor ingestor;
+    EXPECT_NE(ingestor.SerializeStreamESMFConfig(config.cece_data).find("mapalgo01: passthrough"), std::string::npos);
+    EXPECT_NE(ingestor.SerializeStreamYaml(config.cece_data).find("map_algo: \"passthrough\""), std::string::npos);
+}
+
+TEST_F(DriverConfigurationTest, PointStreamAcceptsExplicitPassthrough) {
+    WriteConfigFile(test_config_file, R"(
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: point_nc
+      mapalgo: PASSTHROUGH
+physics_schemes: []
+)");
+    const CeceConfig config = ParseConfig(test_config_file);
+    ASSERT_EQ(config.cece_data.streams.size(), 1);
+    EXPECT_EQ(config.cece_data.streams[0].mapalgo, "passthrough");
+}
+
+TEST_F(DriverConfigurationTest, PointStreamRejectsMapalgo) {
+    ExpectConfigInvalidArgument(test_config_file, R"(
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: volcano_rc
+      mapalgo: consd
+physics_schemes: []
+)",
+                                "cece_data.streams[0]: mapalgo must be passthrough on point streams.");
+}
+
+TEST_F(DriverConfigurationTest, PointStreamRejectsMeshfile) {
+    for (const std::string value : {"mesh.nc", "null"}) {
+        ExpectConfigInvalidArgument(test_config_file, R"(
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: volcano_rc
+      meshfile: )" + value + R"(
+physics_schemes: []
+)",
+                                    "cece_data.streams[0]: meshfile must be empty on point streams.");
+    }
+}
+
+TEST_F(DriverConfigurationTest, PointStreamAcceptsEmptyMeshfile) {
+    WriteConfigFile(test_config_file, R"(
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: volcano_rc
+      meshfile: ""
+physics_schemes: []
+)");
+    const CeceConfig config = ParseConfig(test_config_file);
+    ASSERT_EQ(config.cece_data.streams.size(), 1);
+    EXPECT_TRUE(config.cece_data.streams[0].meshfile.empty());
+}
+
+TEST_F(DriverConfigurationTest, PointStreamRejectsUseLocalTime) {
+    ExpectConfigInvalidArgument(test_config_file, R"(
+local_time:
+  enabled: true
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: volcano_rc
+      use_local_time: true
+physics_schemes: []
+)",
+                                "cece_data.streams[0]: use_local_time is not supported on point streams.");
+}
+
+TEST_F(DriverConfigurationTest, PointStreamRejectsInvalidKind) {
+    ExpectConfigInvalidArgument(test_config_file, R"(
+driver:
+  timestep: 3600
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: points
+      format: volcano_rc
+physics_schemes: []
+)",
+                                "cece_data.streams[0]: invalid kind 'points'. Must be 'grid' or 'point'.");
+}
+
+TEST_F(DriverConfigurationTest, PointStreamRejectsInvalidFormat) {
+    ExpectConfigInvalidArgument(test_config_file, R"(
+driver:
+  timestep: 3600
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+      format: invalid_format
+physics_schemes: []
+)",
+                                "cece_data.streams[0]: point stream requires format 'point_nc' or 'volcano_rc'.");
+}
+
+TEST_F(DriverConfigurationTest, PointStreamRequiresFormat) {
+    ExpectConfigInvalidArgument(test_config_file, R"(
+driver:
+  timestep: 3600
+cece_data:
+  streams:
+    - name: point_volcano
+      file: volc.nc
+      kind: point
+physics_schemes: []
+)",
+                                "cece_data.streams[0]: point stream requires format 'point_nc' or 'volcano_rc'.");
+}
+
+TEST_F(DriverConfigurationTest, GridStreamRejectsFormat) {
+    ExpectConfigInvalidArgument(test_config_file, R"(
+driver:
+  timestep: 3600
+cece_data:
+  streams:
+    - name: grid_stream
+      file: grid.nc
+      kind: grid
+      format: point_nc
+physics_schemes: []
+)",
+                                "cece_data.streams[0]: format is not permitted on grid streams.");
 }

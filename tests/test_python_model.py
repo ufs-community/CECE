@@ -1,6 +1,5 @@
 """Scientific and lifecycle acceptance for the persistent Python model."""
 
-import gc
 import json
 
 import cece
@@ -21,7 +20,6 @@ def test_columns_run_physics_and_do_not_accumulate_previous_outputs():
         model.set_inputs({"base_anthropogenic_nox": np.array([2.0, 3.0, 5.0])})
         second = model.step(time="2022-01-01T01:00:00Z", dt=3600)
         np.testing.assert_array_equal(second.nox.values[:, 0], [6.0, 9.0, 15.0])
-    gc.collect()
     np.testing.assert_array_equal(first.nox.values[:, 0], [3.0, 6.0, 12.0])
 
 
@@ -125,6 +123,86 @@ def test_megan3_batch_matches_independent_columns_and_responds_to_forcing():
         batch.set_inputs(data)
         night = batch.step(time=3600, dt=3600)
         assert np.all(night.MEGAN_ISOP.values < actual.MEGAN_ISOP.values)
+
+
+def test_megan3_nighttime_solar_cosine_is_accepted():
+    with cece.Model(["megan3"], grid=cece.Grid.point(0, 30)) as model:
+        data = megan_inputs(1)
+        with pytest.raises(ValueError, match=r"\[-1, 1\]"):
+            model.set_inputs({**data, "solar_cosine": np.array([-1.1])})
+        data["solar_cosine"] = np.array([-0.25])
+        model.set_inputs(data)
+        result = model.step(time=0, dt=3600)
+        assert np.isfinite(result.MEGAN_ISOP.values).all()
+
+
+def test_field_domains_are_enforced():
+    with cece.Model(["megan3"], grid=cece.Grid.point(0, 30)) as model:
+        data = megan_inputs(1)
+        for field, bad in (
+            ("temperature", 0.0),
+            ("temperature", -5.0),
+            ("leaf_area_index", -0.1),
+            ("par_direct", -1.0),
+            ("AEF_ISOP", -1.0),
+            ("soil_moisture_root", 1.1),
+        ):
+            with pytest.raises(ValueError, match=r"positive|nonnegative|\[0, 1\]"):
+                model.set_inputs({**data, field: np.array([bad])})
+        # validate_inputs shares the same Python-layer checks.
+        with pytest.raises(ValueError, match="positive"):
+            model.validate_inputs({"temperature": np.array([-1.0])})
+        # Boundary-valid values still run: freezing soil, zero LAI/PAR.
+        data["temperature"] = np.array([250.0])
+        data["leaf_area_index"] = np.array([0.0])
+        data["par_direct"] = np.array([0.0])
+        model.set_inputs(data)
+        assert np.isfinite(model.step(time=0, dt=3600).MEGAN_ISOP.values).all()
+
+
+def test_bdsnp_field_domains_are_enforced():
+    with cece.Model(
+        ["bdsnp"],
+        grid=cece.Grid.point(0, 30),
+        options={"bdsnp": {"soil_no_method": "yl95"}},
+    ) as model:
+        with pytest.raises(ValueError, match="positive"):
+            model.set_inputs({
+                "soil_temperature": np.array([-1.0]),
+                "soil_moisture": np.array([0.2]),
+            })
+        with pytest.raises(ValueError, match=r"\[0, 1\]"):
+            model.set_inputs({
+                "soil_temperature": np.array([250.0]),
+                "soil_moisture": np.array([1.1]),
+            })
+        model.set_inputs({
+            "soil_temperature": np.array([250.0]),
+            "soil_moisture": np.array([0.2]),
+        })
+        assert model.step(time=0, dt=3600).soil_nox_emissions.item() == pytest.approx(
+            0.0
+        )
+
+
+def test_external_input_is_not_returned_as_output():
+    from pathlib import Path
+
+    from cece import _cece_core
+
+    data = Path(cece.__file__).parent / "data" / "speciation"
+    options = (
+        f'mechanism_file: "{data / "spc_cb6.yaml"}"\n'
+        f'speciation_file: "{data / "map_cb6.yaml"}"\n'
+    )
+    _cece_core.initialize_kokkos()
+    runtime = _cece_core.SchemeRuntime([("megan3", options)], 1, 1)
+    try:
+        runtime.set_field("soil_nox_emissions", np.zeros((1, 1), order="F"))
+        with pytest.raises(cece.CeceConfigError, match="externally supplied"):
+            runtime.get_field("soil_nox_emissions")
+    finally:
+        runtime.close()
 
 
 def test_megan_requires_explicit_soil_no_policy():
@@ -272,6 +350,8 @@ def test_caller_units_survive_physics_and_restart():
         attrs={"units": "kg m-2 s-1"},
     )
     with cece.Model(["native_example"], grid=grid) as model:
+        # The caller-unit source is recorded per descriptor, not hardcoded.
+        assert model._caller_units == {"nox": "base_anthropogenic_nox"}
         model.set_inputs({"base_anthropogenic_nox": source})
         assert model.step(time=0, dt=1).nox.attrs["units"] == "kg m-2 s-1"
         state = model.state_dict()

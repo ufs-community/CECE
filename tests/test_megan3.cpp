@@ -1197,11 +1197,11 @@ TEST_F(Megan3SchemeTest, BdsnpToMegan3Pipeline) {
 // ============================================================================
 
 TEST_F(Megan3SchemeTest, GocartUsesExplicitTerpenoidClasses) {
-    const std::string src_dir = CECE_SOURCE_DIR;
+    const fs::path src_dir = CECE_SOURCE_DIR;
     for (const auto* name : {"MEGAN_LIMO", "MEGAN_MTPA", "MEGAN_MTPO"}) export_state.fields[name] = create_dv(name, 0.0);
     auto run = [&](const std::string& extra) {
-        const std::string text = "mechanism_file: \"" + src_dir + "/data/speciation/spc_gocart.yaml\"\nspeciation_file: \"" + src_dir +
-                                 "/data/speciation/map_gocart.yaml\"\n" + extra;
+        const std::string text = "mechanism_file: \"" + src_dir.string() + "/data/speciation/spc_gocart.yaml\"\nspeciation_file: \"" +
+                                 src_dir.string() + "/data/speciation/map_gocart.yaml\"\n" + extra;
         auto config = conf::Config::from_string(text);
         Megan3Scheme scheme;
         scheme.Initialize(config.root(), nullptr);

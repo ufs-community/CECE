@@ -227,6 +227,7 @@ class _StubImportState:
 
 def _make_import_state():
     if _CECE_CORE_AVAILABLE:
+        _cece_core.initialize_kokkos()
         return _cece_core.CeceImportState()
     return _StubImportState()
 

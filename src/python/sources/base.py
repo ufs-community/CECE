@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Mapping, Sequence
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+
 from ..preparation import select_time
+
+if TYPE_CHECKING:
+    from typing import Self
+
+    import numpy as np
+    import pandas as pd
+    import xarray as xr
 
 
 class DatasetSource:
@@ -21,7 +32,13 @@ class DatasetSource:
         Maximum distance for nearest-time selection of timed data.
     """
 
-    def __init__(self, dataset, *, variables, tolerance):
+    def __init__(
+        self,
+        dataset: xr.Dataset,
+        *,
+        variables: Sequence[str],
+        tolerance: str | timedelta | pd.Timedelta,
+    ) -> None:
         self._dataset = dataset
         self.variables = tuple(variables)
         if not self.variables:
@@ -29,7 +46,7 @@ class DatasetSource:
         self.tolerance = tolerance
         self._closed = False
 
-    def open(self):
+    def open(self) -> DatasetSource:
         """Return this source if it has not been closed.
 
         Returns
@@ -41,16 +58,26 @@ class DatasetSource:
             raise RuntimeError("Source is closed")
         return self
 
-    def read(self, time, selection=None):
+    def read(
+        self,
+        time: datetime | np.datetime64 | str,
+        selection: Mapping[Hashable, Hashable | Sequence[Hashable] | slice]
+        | None = None,
+    ) -> xr.Dataset:
         """Select variables and a bounded time from the dataset.
 
         Parameters
         ----------
         time : datetime-like
             Requested valid time.
-        selection : mapping, optional
-            Coordinate labels passed to xarray selection; ensemble and
-            recognized forecast dimensions must be selected explicitly.
+        selection : Mapping[Hashable, Hashable | Sequence[Hashable] | slice], optional
+            Coordinate labels passed to xarray selection. The ``time`` key is
+            rejected (time is selected through ``time`` and the source
+            tolerance). When present in the dataset, the ``member``,
+            ``ensemble``, ``number``, ``realization``,
+            ``forecast_reference_time``, ``cycle``, ``step`` and
+            ``lead_time`` dimensions must all be selected explicitly;
+            unresolved dimensions are never averaged.
 
         Returns
         -------
@@ -93,14 +120,14 @@ class DatasetSource:
             )
         return select_time(data, time, tolerance=self.tolerance)
 
-    def close(self):
+    def close(self) -> None:
         """Close the owned dataset; repeated calls have no effect."""
         if not self._closed:
             self._dataset.close()
             self._closed = True
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self.open()
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: object) -> None:
         self.close()

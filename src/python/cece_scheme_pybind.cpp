@@ -15,8 +15,7 @@ void BindSchemeRuntime(py::module_& module) {
         .def_readonly("output", &cece::SchemeFieldSpec::output);
     py::class_<cece::SchemeDescriptor>(module, "SchemeDescriptor")
         .def_readonly("name", &cece::SchemeDescriptor::name)
-        .def_readonly("fields", &cece::SchemeDescriptor::fields)
-        .def_readonly("evolving_history", &cece::SchemeDescriptor::evolving_history);
+        .def_readonly("fields", &cece::SchemeDescriptor::fields);
     module.def(
         "describe_scheme", [](const std::string& name, const std::string& yaml, int levels) { return cece::DescribeScheme({name, yaml}, levels); },
         py::arg("name"), py::arg("options_yaml") = "{}", py::arg("nlev") = 1);

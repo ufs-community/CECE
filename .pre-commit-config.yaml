@@ -74,6 +74,13 @@ repos:
         additional_dependencies: [PyYAML]
         files: ^(examples/.*\.ya?ml|scripts/examples/.*\.ya?ml|tests/(data/)?[^/]*\.ya?ml|README\.md|docs/.*\.md)$
 
+      - id: numpydoc-validation
+        name: numpydoc validation
+        entry: numpydoc lint --ignore SA01,EX01,ES01,GL08
+        language: python
+        additional_dependencies: [numpydoc-validation]
+        files: ^src/python/(model|simulation|preparation|field_adapter)\.py$|^src/python/sources/[^/]+\.py$
+
       - id: no-yaml-cpp
         name: Avoid yaml-ccp
         description: Avoid yaml-cpp calls in CECE code

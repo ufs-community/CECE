@@ -2,6 +2,40 @@
 
 from __future__ import annotations
 
+import contextlib
+
+
+def _utc_naive(timestamp):
+    if timestamp.tzinfo is not None:
+        return timestamp.tz_convert("UTC").tz_localize(None)
+    return timestamp
+
+
+def _match_axis_tz(requested, axis_tz):
+    if requested.tzinfo is not None and axis_tz is None:
+        return _utc_naive(requested)
+    if requested.tzinfo is None and axis_tz is not None:
+        return requested.tz_localize(axis_tz)
+    return requested
+
+
+def _select_scalar_time(dataset, coord, time, tolerance):
+    import numpy as np
+    import pandas as pd
+
+    if tolerance is None:
+        raise ValueError("An explicit nearest-time tolerance is required")
+    limit = pd.Timedelta(tolerance)
+    if pd.isna(limit) or limit < pd.Timedelta(0):
+        raise ValueError("Time tolerance must be finite and nonnegative")
+    observed = _utc_naive(pd.Timestamp(np.asarray(dataset[coord].values).item()))
+    requested = _utc_naive(pd.Timestamp(time))
+    if pd.isna(observed) or pd.isna(requested):
+        raise ValueError("Forecast valid time and requested time must be finite")
+    if abs(observed - requested) > limit:
+        raise ValueError(f"No time within tolerance {limit} of {time}")
+    return dataset
+
 
 def select_time(dataset, time, *, tolerance):
     """Select the nearest time within an explicit tolerance; leave static data alone.
@@ -33,30 +67,15 @@ def select_time(dataset, time, *, tolerance):
     if "time" not in dataset.dims and "time" not in dataset.coords:
         if "validDate" not in dataset.coords:
             return dataset
-        import numpy as np
-        import pandas as pd
-
         valid = dataset.coords["validDate"]
         if valid.ndim != 0:
             raise ValueError(
                 "Forecast validDate must be a scalar or prepared as a time axis"
             )
-        if tolerance is None:
-            raise ValueError("An explicit nearest-time tolerance is required")
-        limit = pd.Timedelta(tolerance)
-        if pd.isna(limit) or limit < pd.Timedelta(0):
-            raise ValueError("Time tolerance must be finite and nonnegative")
-        observed = pd.Timestamp(np.asarray(valid.values).item())
-        requested = pd.Timestamp(time)
-        if pd.isna(observed) or pd.isna(requested):
-            raise ValueError("Forecast valid time and requested time must be finite")
-        if observed.tzinfo is not None:
-            observed = observed.tz_convert("UTC").tz_localize(None)
-        if requested.tzinfo is not None:
-            requested = requested.tz_convert("UTC").tz_localize(None)
-        if abs(observed - requested) > limit:
-            raise ValueError(f"No time within tolerance {limit} of {time}")
-        return dataset
+        return _select_scalar_time(dataset, "validDate", time, tolerance)
+    axis = dataset.coords["time"]
+    if axis.ndim == 0:
+        return _select_scalar_time(dataset, "time", time, tolerance)
     if tolerance is None:
         raise ValueError("An explicit nearest-time tolerance is required")
     import pandas as pd
@@ -64,8 +83,9 @@ def select_time(dataset, time, *, tolerance):
     limit = pd.Timedelta(tolerance)
     if pd.isna(limit) or limit < pd.Timedelta(0):
         raise ValueError("Time tolerance must be finite and nonnegative")
+    requested = _match_axis_tz(pd.Timestamp(time), getattr(axis.dtype, "tz", None))
     try:
-        return dataset.sel(time=time, method="nearest", tolerance=limit)
+        return dataset.sel(time=requested, method="nearest", tolerance=limit)
     except KeyError as exc:
         raise ValueError(f"No time within tolerance {limit} of {time}") from exc
 
@@ -170,17 +190,16 @@ def regrid_rectilinear(field, target_grid, *, method):
                 "Regridding requires the AXIS Python package from HELM"
             ) from exc
         target = xr.Dataset(coords=target_grid.coordinates())
-        regridder = axis.Regridder(
-            source.to_dataset(name="_cece_field"),
-            target,
-            method="nearest",
-            unmapped="error",
-            norm_type="dstarea",
-        )
-        try:
+        with contextlib.closing(
+            axis.Regridder(
+                source.to_dataset(name="_cece_field"),
+                target,
+                method="nearest",
+                unmapped="error",
+                norm_type="dstarea",
+            )
+        ) as regridder:
             result = np.asarray(regridder(source).values).copy()
-        finally:
-            regridder.close()
     return xr.DataArray(
         result.reshape(target_grid.shape),
         dims=target_grid.dims,
@@ -295,17 +314,16 @@ def sample_point(field, *, longitude, latitude, max_distance_km):
         )
     lat = np.asarray(field.latitude.values, dtype=float)
     lon = np.asarray(field.longitude.values, dtype=float)
-    latitude, longitude, max_distance_km = (
-        float(latitude),
-        float(longitude),
-        float(max_distance_km),
-    )
+    latitude = float(latitude)
+    longitude = float(longitude)
+    max_distance_km = float(max_distance_km)
     if (
         not np.isfinite(latitude)
         or abs(latitude) > 90
         or not np.isfinite(longitude)
         or not np.isfinite(max_distance_km)
         or max_distance_km < 0
+        or max_distance_km > 21_000
         or not lat.size
         or not lon.size
         or not np.isfinite(lat).all()
@@ -313,18 +331,18 @@ def sample_point(field, *, longitude, latitude, max_distance_km):
         or np.any(np.abs(lat) > 90)
     ):
         raise ValueError(
-            "Point sampling requires finite valid coordinates and nonnegative distance"
+            "Point sampling requires finite valid coordinates and a distance between 0 and 21000 km"
         )
     delta_lon = np.deg2rad((lon - longitude + 180.0) % 360.0 - 180.0)
     lat_rad = np.deg2rad(lat)
     target_lat = np.deg2rad(latitude)
-    hav = (
+    haversine_sq = (
         np.sin((lat_rad[:, None] - target_lat) / 2.0) ** 2
         + np.cos(lat_rad[:, None])
         * np.cos(target_lat)
         * np.sin(delta_lon[None, :] / 2.0) ** 2
     )
-    distances = 2.0 * 6371.0 * np.arcsin(np.sqrt(np.clip(hav, 0.0, 1.0)))
+    distances = 2.0 * 6371.0 * np.arcsin(np.sqrt(np.clip(haversine_sq, 0.0, 1.0)))
     iy, ix = np.unravel_index(np.argmin(distances), distances.shape)
     distance = float(distances[iy, ix])
     if distance > max_distance_km:

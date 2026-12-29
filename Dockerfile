@@ -2,6 +2,9 @@
 # Dockerfile
 # CECE Development and Verification Environment (optionally with ESMF & NUOPC)
 # Based on Ubuntu 24.04 with GCC-13, OpenMPI, NetCDF-C, NetCDF-Fortran, Kokkos 5.1.1, RapidCheck, and KokkosKernels
+# NOTE: this image builds/installs dependencies only; it does not build CECE
+# itself. Configure and build CECE from a mounted checkout (see
+# docs/interfaces/ccpp.md for the Python/CCPP recipe).
 FROM ubuntu:24.04
 
 # Set to ON to build ESMF (with NUOPC support)
@@ -78,7 +81,7 @@ RUN git clone https://github.com/emil-e/rapidcheck.git /tmp/rapidcheck \
     && rm -rf /tmp/rapidcheck
 
 # 5. Clone and install KokkosKernels
-RUN git clone --depth 1 https://github.com/kokkos/kokkos-kernels.git /tmp/kokkos-kernels \
+RUN git clone --depth 1 -b 5.1.1 https://github.com/kokkos/kokkos-kernels.git /tmp/kokkos-kernels \
     && cd /tmp/kokkos-kernels \
     && cmake -B build \
       -DCMAKE_INSTALL_PREFIX=/usr/local \

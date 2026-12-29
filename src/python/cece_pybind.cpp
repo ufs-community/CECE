@@ -1,13 +1,16 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <pybind11/stl/filesystem.h>
 
 #include <Kokkos_Core.hpp>
+#include <memory>
 
 #include "cece/cece_compute.hpp"
 #include "cece/cece_config.hpp"
 #include "cece/cece_config_validator.hpp"
 #include "cece/cece_logger.hpp"
+#include "cece/cece_performance_diagnostics.hpp"
 #include "cece/cece_stacking_engine.hpp"
 #include "cece/cece_state.hpp"
 #include "conf/config.hpp"
@@ -64,7 +67,7 @@ struct PyStateResolverMaps {
 
 class PyCeceStateResolver : private PyStateResolverMaps, public cece::CeceStateResolver {
    public:
-    PyCeceStateResolver(const cece::CeceImportState& imp, const cece::CeceExportState& exp, std::unordered_map<std::string, std::string> met_map,
+    PyCeceStateResolver(const cece::CeceImportState& imp, cece::CeceExportState& exp, std::unordered_map<std::string, std::string> met_map,
                         std::unordered_map<std::string, std::string> sf_map = {}, std::unordered_map<std::string, std::string> mask_map = {})
         : PyStateResolverMaps{std::move(met_map), std::move(sf_map), std::move(mask_map)}, cece::CeceStateResolver(imp, exp, met, sf, mask) {}
 };
@@ -341,8 +344,9 @@ PYBIND11_MODULE(_cece_core, m) {
                 // Retain a Kokkos view reference, not just the raw pointer. This
                 // keeps the allocation alive even after the state/map is destroyed.
                 using HostView = decltype(host_view);
-                auto* owner = new HostView(host_view);
-                py::capsule capsule(owner, [](void* pointer) { delete static_cast<HostView*>(pointer); });
+                auto owner = std::make_unique<HostView>(host_view);
+                py::capsule capsule(static_cast<void*>(owner.get()), [](void* pointer) { delete static_cast<HostView*>(pointer); });
+                owner.release();
 
                 // Return py::array_t with shape/strides pointing to host view data
                 // Kokkos LayoutLeft = Fortran column-major order
@@ -350,7 +354,11 @@ PYBIND11_MODULE(_cece_core, m) {
                 std::vector<ssize_t> strides = {static_cast<ssize_t>(sizeof(double)), static_cast<ssize_t>(sizeof(double) * nx),
                                                 static_cast<ssize_t>(sizeof(double) * nx * ny)};
 
-                return py::array_t<double>(shape, strides, host_view.data(), capsule);
+                auto result = py::array_t<double>(shape, strides, host_view.data(), capsule);
+                // The array aliases mutable host storage; exposing it writable
+                // would silently desynchronize host/device state.
+                result.attr("setflags")(py::cast(false));
+                return result;
             },
             py::arg("name"), "Get a 3D field as a NumPy array (zero-copy from Kokkos host view).")
         .def(
@@ -377,7 +385,7 @@ PYBIND11_MODULE(_cece_core, m) {
     // --- CeceStateResolver Binding ---
 
     py::class_<PyCeceStateResolver, cece::FieldResolver>(m, "CeceStateResolver")
-        .def(py::init<const cece::CeceImportState&, const cece::CeceExportState&, std::unordered_map<std::string, std::string>,
+        .def(py::init<const cece::CeceImportState&, cece::CeceExportState&, std::unordered_map<std::string, std::string>,
                       std::unordered_map<std::string, std::string>, std::unordered_map<std::string, std::string>>(),
              py::arg("import_state"), py::arg("export_state"), py::arg("met_mapping"),
              py::arg("sf_mapping") = std::unordered_map<std::string, std::string>{},
@@ -484,6 +492,36 @@ PYBIND11_MODULE(_cece_core, m) {
             }
         },
         "Get the current CECE log level as a string.");
+
+    m.def(
+        "get_diagnostics",
+        []() {
+            const auto& diagnostics = cece::PerformanceDiagnostics::GetInstance();
+            py::dict timings;
+            for (const auto& [name, timing] : diagnostics.Timings()) {
+                py::dict record;
+                record["total_time_ms"] = timing.total_time_ms;
+                record["call_count"] = timing.call_count;
+                record["average_time_ms"] = timing.GetAverageTime();
+                record["min_time_ms"] = timing.min_time_ms;
+                record["max_time_ms"] = timing.max_time_ms;
+                timings[py::str(name)] = std::move(record);
+            }
+            py::dict memory;
+            for (const auto& [name, values] : diagnostics.Memory()) {
+                py::dict record;
+                record["current_memory_bytes"] = values.current_memory_bytes;
+                record["peak_memory_bytes"] = values.peak_memory_bytes;
+                memory[py::str(name)] = std::move(record);
+            }
+            py::dict result;
+            result["timings"] = std::move(timings);
+            result["memory"] = std::move(memory);
+            return result;
+        },
+        "Return timing and memory diagnostics grouped by component name.");
+
+    m.def("reset_diagnostics", []() { cece::PerformanceDiagnostics::GetInstance().Clear(); }, "Clear all accumulated timing and memory diagnostics.");
 
     // --- Execution Space Bindings ---
 

@@ -37,3 +37,12 @@ def test_point_sampling_rejects_missing_field_and_unsupported_shape():
         sample_point(field, longitude=0.0, latitude=-10.0, max_distance_km=500.0)
     with pytest.raises(ValueError, match="distance"):
         sample_point(field, longitude=60.0, latitude=0.0, max_distance_km=1.0)
+    valid = xr.DataArray(
+        [[1.0, 2.0], [3.0, 4.0]],
+        dims=("latitude", "longitude"),
+        coords={"latitude": [-10.0, 10.0], "longitude": [0.0, 120.0]},
+    )
+    with pytest.raises(ValueError, match="21000"):
+        sample_point(valid, longitude=0.0, latitude=0.0, max_distance_km=21001.0)
+    result = sample_point(valid, longitude=0.0, latitude=0.0, max_distance_km=20015.0)
+    assert result.dims == ("column",)
