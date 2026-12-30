@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "cece_fire_amio.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -12,6 +10,7 @@
 #include <vector>
 
 #include "cece/cece_fire_input.hpp"
+#include "cece_fire_amio.hpp"
 
 namespace cece {
 namespace {
@@ -155,7 +154,7 @@ class AmioOutput {
         amio_dtype_t type;
         std::vector<std::size_t> extents;
     };
-    static constexpr std::size_t kStagingBytes = 16 * 1024 * 1024;
+    static constexpr std::size_t kStagingBytes = 16L * 1024L * 1024L;
     std::string path_;
     YAML::Node manifest_;
     std::vector<std::pair<std::string, std::size_t>> dimensions_;
@@ -207,8 +206,8 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
     const auto& metadata = data.product_identity.common_identity.Metadata();
     const auto& grid = metadata.grid_definition->Definition();
     if (grid.nx == 0 || grid.ny == 0 || grid.nx > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        grid.ny > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
-        grid.nx > std::numeric_limits<std::size_t>::max() / grid.ny || grid.nx * grid.ny != grid.area_m2.size()) {
+        grid.ny > static_cast<std::size_t>(std::numeric_limits<int>::max()) || grid.nx > std::numeric_limits<std::size_t>::max() / grid.ny ||
+        grid.nx * grid.ny != grid.area_m2.size()) {
         throw std::invalid_argument("normalized fire product has an invalid grid shape");
     }
     const std::size_t cells = grid.nx * grid.ny;
@@ -229,13 +228,16 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
     const std::array<int, 2> time_bounds_dims{time_dim, time_bound_dim};
     const std::array<int, 3> species_dims{time_dim, y_dim, x_dim};
     const int time_var = DefineVariable(file, "time", AMIO_DTYPE_F64, std::vector<int>(time_dims.begin(), time_dims.end()));
-    const int time_bounds_var = DefineVariable(file, "time_bounds", AMIO_DTYPE_F64, std::vector<int>(time_bounds_dims.begin(), time_bounds_dims.end()));
+    const int time_bounds_var =
+        DefineVariable(file, "time_bounds", AMIO_DTYPE_F64, std::vector<int>(time_bounds_dims.begin(), time_bounds_dims.end()));
     const int longitude_var = DefineVariable(file, "longitude", AMIO_DTYPE_F64, std::vector<int>(horizontal_dims.begin(), horizontal_dims.end()));
     const int latitude_var = DefineVariable(file, "latitude", AMIO_DTYPE_F64, std::vector<int>(horizontal_dims.begin(), horizontal_dims.end()));
-    const int longitude_bounds_var = DefineVariable(file, "longitude_bounds", AMIO_DTYPE_F64, std::vector<int>(bounds_dims.begin(), bounds_dims.end()));
+    const int longitude_bounds_var =
+        DefineVariable(file, "longitude_bounds", AMIO_DTYPE_F64, std::vector<int>(bounds_dims.begin(), bounds_dims.end()));
     const int latitude_bounds_var = DefineVariable(file, "latitude_bounds", AMIO_DTYPE_F64, std::vector<int>(bounds_dims.begin(), bounds_dims.end()));
     const int area_var = DefineVariable(file, "cell_area", AMIO_DTYPE_F64, std::vector<int>(horizontal_dims.begin(), horizontal_dims.end()));
-    const int coverage_var = DefineVariable(file, "coverage_fraction", AMIO_DTYPE_F64, std::vector<int>(horizontal_dims.begin(), horizontal_dims.end()));
+    const int coverage_var =
+        DefineVariable(file, "coverage_fraction", AMIO_DTYPE_F64, std::vector<int>(horizontal_dims.begin(), horizontal_dims.end()));
     const int quality_var = DefineVariable(file, "quality_state", AMIO_DTYPE_I8, std::vector<int>(horizontal_dims.begin(), horizontal_dims.end()));
     const int crs_var = DefineVariable(file, "crs", AMIO_DTYPE_I32, {});
 
@@ -263,8 +265,7 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
     if (data.fill_policy != FireProductFillPolicy::Unavailable && data.fill_policy != FireProductFillPolicy::AssumeZero) {
         throw std::invalid_argument("unsupported fire product fill policy");
     }
-    TextAttribute(file, kGlobal, "product_fill_policy",
-                  data.fill_policy == FireProductFillPolicy::AssumeZero ? "assume_zero" : "unavailable");
+    TextAttribute(file, kGlobal, "product_fill_policy", data.fill_policy == FireProductFillPolicy::AssumeZero ? "assume_zero" : "unavailable");
     TextAttribute(file, kGlobal, "scaling_state", data.scaling_state.kind == FireProductScalingKind::Applied ? "applied" : "unscaled");
     if (data.scaling_state.profile) {
         TextAttribute(file, kGlobal, "scaling_profile_id", data.scaling_state.profile->id);

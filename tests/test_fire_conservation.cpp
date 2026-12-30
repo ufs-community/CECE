@@ -325,10 +325,17 @@ TEST(test_fire_conservation, LocalSolarProfileShiftsAllocationByCellLongitude) {
 }
 
 TEST(test_fire_conservation, LocalSolarProfileZeroWeightAcrossMidnight) {
-    const auto source = std::make_shared<const cece::FireGrid>(
-        cece::FireGridDefinition{"local-solar-midnight", std::string(64, 'b'), 1, 1, {180}, {0},
-                                 {{{179, 180, 180, 179}}}, {{{-1, -1, 1, 1}}}, {25}, "EPSG:4326",
-                                 cece::FireLongitudeConvention::Minus180To180});
+    const auto source = std::make_shared<const cece::FireGrid>(cece::FireGridDefinition{"local-solar-midnight",
+                                                                                        std::string(64, 'b'),
+                                                                                        1,
+                                                                                        1,
+                                                                                        {180},
+                                                                                        {0},
+                                                                                        {{{179, 180, 180, 179}}},
+                                                                                        {{{-1, -1, 1, 1}}},
+                                                                                        {25},
+                                                                                        "EPSG:4326",
+                                                                                        cece::FireLongitudeConvention::Minus180To180});
     auto data = Inventory(source, {100, 100}, {1}).Data();
     auto metadata = data.identity.Metadata();
     metadata.interval_start = cece::FireUtcTime("2022-07-01T00:00:00Z");
@@ -338,11 +345,12 @@ TEST(test_fire_conservation, LocalSolarProfileZeroWeightAcrossMidnight) {
     data.identity = cece::FireInputIdentity(std::move(metadata));
     const cece::FireBulkInventory inventory(std::move(data));
     const cece::FireTemporalAllocationProfile profile{{"midnight", "1", std::string(64, 'f')},
-                                                      cece::FireTemporalProfileTimeBasis::LocalSolar, 86400,
+                                                      cece::FireTemporalProfileTimeBasis::LocalSolar,
+                                                      86400,
                                                       {{0, 21600, 0}, {21600, 64800, 1.0000005 / 43200}, {64800, 86400, 0}}};
-    const auto result = cece::FireAllocateConservativeMass(
-        inventory, source, MakeMatrix({1}, {0}, {0}, {1}, {1}, {25}, {25}), Norm::DstArea,
-        cece::FireUtcTime("2022-07-01T11:30:00Z"), cece::FireUtcTime("2022-07-01T12:30:00Z"), cece::FireTimeAllocation::Profile, profile);
+    const auto result = cece::FireAllocateConservativeMass(inventory, source, MakeMatrix({1}, {0}, {0}, {1}, {1}, {25}, {25}), Norm::DstArea,
+                                                           cece::FireUtcTime("2022-07-01T11:30:00Z"), cece::FireUtcTime("2022-07-01T12:30:00Z"),
+                                                           cece::FireTimeAllocation::Profile, profile);
     for (double mass : result.mass_kg) EXPECT_DOUBLE_EQ(mass, 0);
 }
 

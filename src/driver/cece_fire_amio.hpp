@@ -59,7 +59,9 @@ class Input {
         }
     }
 
-    const std::string& Path() const { return path_; }
+    const std::string& Path() const {
+        return path_;
+    }
 
     std::string Variable(std::string_view name) const {
         std::string variable(name);
@@ -97,8 +99,7 @@ class Input {
             std::vector<char> name(length + 1);
             Check(amio_get_variable_dimension(dataset_, variable.c_str(), i, name.data(), name.size(), &length, &extent),
                   "reading dimension name for '" + variable + "'");
-            if (expected[i] != name.data() || extent < 0 ||
-                static_cast<std::uint64_t>(extent) > std::numeric_limits<std::size_t>::max()) {
+            if (expected[i] != name.data() || extent < 0 || static_cast<std::uint64_t>(extent) > std::numeric_limits<std::size_t>::max()) {
                 throw std::invalid_argument("incorrect dimension for '" + variable + "' in '" + path_ + "'");
             }
             extents.push_back(static_cast<std::size_t>(extent));
@@ -106,14 +107,15 @@ class Input {
         return extents;
     }
 
-    std::string GlobalText(std::string_view name) const { return TextAttribute({}, name); }
+    std::string GlobalText(std::string_view name) const {
+        return TextAttribute({}, name);
+    }
 
     std::string TextAttribute(const std::string& variable, std::string_view name) const {
         const std::string key(name);
         amio_stored_attribute_type_t type{};
         std::size_t count = 0;
-        Check(amio_get_attribute_info(dataset_, variable.c_str(), key.c_str(), &type, &count),
-              "reading attribute '" + key + "' in '" + path_ + "'");
+        Check(amio_get_attribute_info(dataset_, variable.c_str(), key.c_str(), &type, &count), "reading attribute '" + key + "' in '" + path_ + "'");
         if (type != AMIO_ATTR_TEXT) throw std::invalid_argument("attribute '" + key + "' must be text in '" + path_ + "'");
         if (count == 0) return {};
         std::size_t length = 0;
@@ -130,8 +132,7 @@ class Input {
         const std::string key(name);
         amio_stored_attribute_type_t type{};
         std::size_t count = 0;
-        Check(amio_get_attribute_info(dataset_, variable.c_str(), key.c_str(), &type, &count),
-              "reading attribute '" + key + "' in '" + path_ + "'");
+        Check(amio_get_attribute_info(dataset_, variable.c_str(), key.c_str(), &type, &count), "reading attribute '" + key + "' in '" + path_ + "'");
         if (type == AMIO_ATTR_TEXT || type == AMIO_ATTR_STRING || count != 1) {
             throw std::invalid_argument("attribute '" + key + "' must be a scalar number in '" + path_ + "'");
         }
@@ -168,8 +169,8 @@ class Input {
                     {std::string(time_dimension), std::string(y_dimension), std::string(x_dimension)});
     }
 
-    std::vector<double> Read(const std::string& variable, const std::vector<std::size_t>& start,
-                             const std::vector<std::size_t>& count, const std::vector<std::string>& axes) const {
+    std::vector<double> Read(const std::string& variable, const std::vector<std::size_t>& start, const std::vector<std::size_t>& count,
+                             const std::vector<std::string>& axes) const {
         const auto dimensions = RequireDimensions(variable, axes);
         if (start.size() != dimensions.size() || count.size() != dimensions.size()) {
             throw std::logic_error("inconsistent fire input selection");
@@ -188,7 +189,7 @@ class Input {
         if (shape.rank < 1 || shape.rank > AMIO_MAX_RANK) {
             throw std::invalid_argument("unsupported fire input rank for '" + variable + "'");
         }
-        const bool time_axis = dimensions.size() == static_cast<std::size_t>(shape.rank + 1);
+        const bool time_axis = dimensions.size() == static_cast<std::size_t>(shape.rank) + 1;
         if ((!time_axis && dimensions.size() != static_cast<std::size_t>(shape.rank)) ||
             (time_axis && (timesteps <= 0 || count[0] != 1 || start[0] >= static_cast<std::size_t>(timesteps)))) {
             throw std::invalid_argument("unsupported fire input time dimension for '" + variable + "'");
@@ -252,7 +253,9 @@ class Input {
         return output;
     }
 
-    amio_dtype_t VariableType(const std::string& variable) const { return types_.at(variable); }
+    amio_dtype_t VariableType(const std::string& variable) const {
+        return types_.at(variable);
+    }
 
    private:
     static constexpr int kStagingBytes = 16 * 1024 * 1024;

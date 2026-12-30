@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <gtest/gtest.h>
+#include <mpi.h>
 #include <netcdf.h>
 #include <unistd.h>
 
@@ -8,8 +9,6 @@
 #include <fstream>
 #include <limits>
 #include <vector>
-
-#include <mpi.h>
 
 #include "../src/driver/cece_fire_amio.hpp"
 #include "cece/cece_c_api.h"
@@ -133,9 +132,8 @@ TEST(test_fire_runtime, AmioNormalizedWriterIsRankLocal) {
             cece::FireProductEmissionsIntervalData data({"source", "product-1", "unscaled", inventory.Data().identity});
             data.species = {cece::FireBulkSpecies::CO};
             for (const auto species : cece::kFireBulkSpecies) {
-                data.species_availability.emplace(species, species == cece::FireBulkSpecies::CO
-                                                               ? cece::FireProductSpeciesAvailability::Available
-                                                               : cece::FireProductSpeciesAvailability::Unavailable);
+                data.species_availability.emplace(species, species == cece::FireBulkSpecies::CO ? cece::FireProductSpeciesAvailability::Available
+                                                                                                : cece::FireProductSpeciesAvailability::Unavailable);
             }
             data.quantity_semantics.emplace(cece::FireBulkSpecies::CO,
                                             cece::FireProductQuantitySemantics{cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval"});
@@ -264,16 +262,22 @@ TEST(test_fire_runtime, OmittedRequestedSpeciesUsesCanonicalDefault) {
     const auto path = std::string(CECE_SOURCE_DIR) + "/tests/data/fire/synthetic_target_profile.yaml";
     auto defaults = conf::Config::from_string("target_id: SYNTHETIC\ntarget_version: test-v1\nfire_mapping_file: " + path + "\n");
     EXPECT_NO_THROW(scheme.Initialize(defaults.root(), nullptr));
-    auto empty = conf::Config::from_string("target_id: SYNTHETIC\ntarget_version: test-v1\nfire_mapping_file: " + path +
-                                           "\nrequested_species: []\n");
+    auto empty = conf::Config::from_string("target_id: SYNTHETIC\ntarget_version: test-v1\nfire_mapping_file: " + path + "\nrequested_species: []\n");
     EXPECT_THROW(scheme.Initialize(empty.root(), nullptr), std::invalid_argument);
 }
 
 TEST(test_fire_runtime, TargetSpecificExportsOnlyLocalBandAndClearsUpperLevels) {
-    auto grid = std::make_shared<const cece::FireGrid>(
-        cece::FireGridDefinition{"band-grid", std::string(64, 'b'), 1, 2, {0, 0}, {-1, 1},
-                                 {{{-1, 1, 1, -1}, {-1, 1, 1, -1}}}, {{{-2, -2, 0, 0}, {0, 0, 2, 2}}},
-                                 {25, 50}, "EPSG:4326", cece::FireLongitudeConvention::Minus180To180});
+    auto grid = std::make_shared<const cece::FireGrid>(cece::FireGridDefinition{"band-grid",
+                                                                                std::string(64, 'b'),
+                                                                                1,
+                                                                                2,
+                                                                                {0, 0},
+                                                                                {-1, 1},
+                                                                                {{{-1, 1, 1, -1}, {-1, 1, 1, -1}}},
+                                                                                {{{-2, -2, 0, 0}, {0, 0, 2, 2}}},
+                                                                                {25, 50},
+                                                                                "EPSG:4326",
+                                                                                cece::FireLongitudeConvention::Minus180To180});
     auto metadata = ProviderInventory().Data().identity.Metadata();
     metadata.grid_definition = grid;
     cece::FireScheme scheme;
@@ -300,10 +304,17 @@ TEST(test_fire_runtime, TwoRankFireExportsUseEachRanksLocalBand) {
     MPI_Comm_size(MPI_COMM_WORLD, &size);
     ASSERT_LE(size, 2);
 
-    auto grid = std::make_shared<const cece::FireGrid>(
-        cece::FireGridDefinition{"mpi-band-grid", std::string(64, 'b'), 1, 2, {0, 0}, {-1, 1},
-                                 {{{-1, 1, 1, -1}, {-1, 1, 1, -1}}}, {{{-2, -2, 0, 0}, {0, 0, 2, 2}}},
-                                 {25, 50}, "EPSG:4326", cece::FireLongitudeConvention::Minus180To180});
+    auto grid = std::make_shared<const cece::FireGrid>(cece::FireGridDefinition{"mpi-band-grid",
+                                                                                std::string(64, 'b'),
+                                                                                1,
+                                                                                2,
+                                                                                {0, 0},
+                                                                                {-1, 1},
+                                                                                {{{-1, 1, 1, -1}, {-1, 1, 1, -1}}},
+                                                                                {{{-2, -2, 0, 0}, {0, 0, 2, 2}}},
+                                                                                {25, 50},
+                                                                                "EPSG:4326",
+                                                                                cece::FireLongitudeConvention::Minus180To180});
     auto metadata = ProviderInventory().Data().identity.Metadata();
     metadata.grid_definition = grid;
 
@@ -558,10 +569,9 @@ TEST(test_fire_runtime, CoreAbortsPreparedFireWhenLaterPhysicsSchemeThrows) {
     failing_config.refresh_interval_seconds = 3600;
     state.config.physics_schemes.push_back(failing_config);
     state.active_schemes.push_back(std::make_unique<ThrowingPhysicsScheme>());
-    state.clock = std::make_unique<cece::CeceClock>(
-        "2022-07-01T00:00:00", "2022-07-01T01:00:00", 3600,
-        std::vector<cece::ClockComponent>{{cece::ComponentType::kPhysicsScheme, "fire", 3600},
-                                          {cece::ComponentType::kPhysicsScheme, "failing", 3600}});
+    state.clock = std::make_unique<cece::CeceClock>("2022-07-01T00:00:00", "2022-07-01T01:00:00", 3600,
+                                                    std::vector<cece::ClockComponent>{{cece::ComponentType::kPhysicsScheme, "fire", 3600},
+                                                                                      {cece::ComponentType::kPhysicsScheme, "failing", 3600}});
 
     int rc = 0;
     cece_core_run(&state, 0, 0, &rc);

@@ -962,9 +962,9 @@ if(Python3_Interpreter_FOUND)
     "${PROJECT_SOURCE_DIR}/scripts"
   )
   set_property(
-    TEST
-    test_prepare_fire_inputs_python
-    APPEND PROPERTY ENVIRONMENT "CECE_FIRE_PRODUCT_NORMALIZER=$<TARGET_FILE:cece_fire_product_normalize>"
+    TEST test_prepare_fire_inputs_python
+    APPEND
+    PROPERTY ENVIRONMENT "CECE_FIRE_PRODUCT_NORMALIZER=$<TARGET_FILE:cece_fire_product_normalize>"
   )
   cece_add_pytest(
     test_utcoffset_generator_python

@@ -89,7 +89,7 @@ void ExecuteStackingEngine(cece::CeceInternalData& d, int hour, int day_of_week,
 }
 
 void ExecuteClockComponent(cece::CeceInternalData& d, const cece::ClockComponent* comp, const cece::StepResult& step, bool& ingested,
-                          std::vector<cece::PhysicsScheme*>& prepared_schemes) {
+                           std::vector<cece::PhysicsScheme*>& prepared_schemes) {
     switch (comp->type) {
         case cece::ComponentType::kDataStream: {
             if (!ingested) {

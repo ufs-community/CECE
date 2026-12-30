@@ -7,8 +7,8 @@
 #include <axis/topology/structured_grid.hpp>
 #include <cmath>
 #include <filesystem>
-#include <list>
 #include <limits>
+#include <list>
 #include <map>
 #include <mutex>
 #include <numbers>
@@ -52,8 +52,7 @@ FireProfileIdentity ProfileIdentity(const conf::Value& node, std::string_view fi
     return result;
 }
 
-std::vector<double> ReadDoubles(const fire_io::Input& file, std::string_view variable, std::size_t count,
-                                const std::vector<std::string>& expected) {
+std::vector<double> ReadDoubles(const fire_io::Input& file, std::string_view variable, std::size_t count, const std::vector<std::string>& expected) {
     const auto lengths = file.RequireDimensions(std::string(variable), expected);
     auto values = file.Read(std::string(variable), std::vector<std::size_t>(expected.size(), 0), lengths, expected);
     if (values.size() != count) {
@@ -147,8 +146,8 @@ constexpr std::size_t kMaxCachedIntervals = 2;
 
 bool SameGridGeometry(const FireGridDefinition& lhs, const FireGridDefinition& rhs) {
     return lhs.nx == rhs.nx && lhs.ny == rhs.ny && lhs.longitude_deg == rhs.longitude_deg && lhs.latitude_deg == rhs.latitude_deg &&
-           lhs.longitude_bounds_deg == rhs.longitude_bounds_deg && lhs.latitude_bounds_deg == rhs.latitude_bounds_deg &&
-           lhs.area_m2 == rhs.area_m2 && lhs.crs == rhs.crs && lhs.longitude_convention == rhs.longitude_convention;
+           lhs.longitude_bounds_deg == rhs.longitude_bounds_deg && lhs.latitude_bounds_deg == rhs.latitude_bounds_deg && lhs.area_m2 == rhs.area_m2 &&
+           lhs.crs == rhs.crs && lhs.longitude_convention == rhs.longitude_convention;
 }
 
 class PreparedProductAdapter final : public FireRuntimeAdapter {
@@ -255,8 +254,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             supported_seconds += overlap_end.EpochSeconds() - overlap_start.EpochSeconds();
             cursor = overlap_end;
         }
-        if (cursor != request.interval_end ||
-            supported_seconds != request.interval_end.EpochSeconds() - request.interval_start.EpochSeconds()) {
+        if (cursor != request.interval_end || supported_seconds != request.interval_end.EpochSeconds() - request.interval_start.EpochSeconds()) {
             throw std::runtime_error("prepared fire source intervals do not completely cover the requested model interval");
         }
         return selected;
@@ -264,6 +262,7 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
 
     FireBulkInventory AccumulateIntervals(const FireRuntimeIntervalRequest& request, const FireUtcTime& cutoff,
                                           const std::vector<const PreparedInterval*>& selected) {
+        if (!config_.product_time_allocation) throw std::logic_error("prepared fire product time allocation is not configured");
         const auto product_time_allocation = config_.product_time_allocation.value();
         const auto target_cells = target_grid_->CellCount();
         std::map<std::string, FireComponentProfile> component_profiles;
@@ -283,10 +282,10 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             const auto& source_definition = source_grid->Definition();
             auto matrix_it = interpolation_matrices_.find(source_definition.grid_sha256);
             if (matrix_it == interpolation_matrices_.end()) {
-                matrix_it = interpolation_matrices_
-                                .emplace(source_definition.grid_sha256,
-                                         CachedFireMatrix{source_grid, ConservativeMatrix(*source_grid, *target_grid_)})
-                                .first;
+                matrix_it =
+                    interpolation_matrices_
+                        .emplace(source_definition.grid_sha256, CachedFireMatrix{source_grid, ConservativeMatrix(*source_grid, *target_grid_)})
+                        .first;
             } else if (!SameGridGeometry(matrix_it->second.source_grid->Definition(), source_definition)) {
                 throw std::invalid_argument("prepared fire grids with the same grid_sha256 have different geometry");
             }
@@ -530,15 +529,15 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
     IntervalDimensions ReadDimensions(const fire_io::Input& file) const {
         const auto nx = file.Dimension("x"), ny = file.Dimension("y");
         const auto vertices = file.Dimension("vertex"), times = file.Dimension("time");
-        if (nx == 0 || ny == 0 || nx > std::numeric_limits<std::size_t>::max() / ny ||
-            nx * ny > std::numeric_limits<std::size_t>::max() / 4 || vertices != 4 || times != 1) {
+        if (nx == 0 || ny == 0 || nx > std::numeric_limits<std::size_t>::max() / ny || nx * ny > std::numeric_limits<std::size_t>::max() / 4 ||
+            vertices != 4 || times != 1) {
             throw std::invalid_argument("prepared fire interval has invalid grid dimensions");
         }
         return {nx, ny, nx * ny};
     }
 
-    std::shared_ptr<const FireGrid> ReadGrid(const fire_io::Input& file, const PreparedInterval& interval,
-                                             const IntervalDimensions& dimensions, std::vector<double>& coverage) const {
+    std::shared_ptr<const FireGrid> ReadGrid(const fire_io::Input& file, const PreparedInterval& interval, const IntervalDimensions& dimensions,
+                                             std::vector<double>& coverage) const {
         const auto lon = ReadDoubles(file, "longitude", dimensions.cells, {"y", "x"});
         const auto lat = ReadDoubles(file, "latitude", dimensions.cells, {"y", "x"});
         const auto lon_bounds = ReadDoubles(file, "longitude_bounds", dimensions.cells * 4, {"y", "x", "vertex"});
@@ -567,8 +566,8 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
             lat_corner[cell] = {lat_bounds[cell * 4], lat_bounds[cell * 4 + 1], lat_bounds[cell * 4 + 2], lat_bounds[cell * 4 + 3]};
         }
         const auto grid_id = file.GlobalText("grid_id");
-        return std::make_shared<const FireGrid>(FireGridDefinition{grid_id, grid_hash, dimensions.nx, dimensions.ny, lon, lat, lon_corner,
-                                                                   lat_corner, area, crs, convention});
+        return std::make_shared<const FireGrid>(
+            FireGridDefinition{grid_id, grid_hash, dimensions.nx, dimensions.ny, lon, lat, lon_corner, lat_corner, area, crs, convention});
     }
 
     std::vector<FireQualityState> ReadQualityState(const fire_io::Input& file, const IntervalDimensions& dimensions) const {
@@ -614,31 +613,30 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
         }
         if (file.GlobalText("source_manifest_id") != interval.source_id ||
             file.GlobalText("source_id") != Text(interval.record["product_id"], "interval.product_id") ||
-            file.GlobalText("source_content_sha256") != interval.source_sha256 ||
-            file.GlobalText("interval_start") != interval.start.ToString() ||
+            file.GlobalText("source_content_sha256") != interval.source_sha256 || file.GlobalText("interval_start") != interval.start.ToString() ||
             file.GlobalText("interval_end") != interval.end.ToString() ||
-            file.GlobalText("availability_cutoff") !=
-                Time(interval.record["availability_cutoff"], "interval.availability_cutoff").ToString() ||
+            file.GlobalText("availability_cutoff") != Time(interval.record["availability_cutoff"], "interval.availability_cutoff").ToString() ||
             file.GlobalText("cutoff_mode") != Text(interval.record["cutoff_mode"], "interval.cutoff_mode") ||
             file.GlobalText("product_id") != Text(interval.record["product_id"], "interval.product_id") ||
             file.GlobalText("product_version") != Text(interval.record["product_version"], "interval.product_version") ||
             file.GlobalText("algorithm_version") != Text(interval.record["algorithm_version"], "interval.algorithm_version") ||
             file.GlobalText("product_variant") != Text(interval.record["variant"], "interval.variant") ||
-            file.GlobalText("product_time_allocation") !=
-                Text(manifest_["product_time_allocation"], "manifest.product_time_allocation")) {
+            file.GlobalText("product_time_allocation") != Text(manifest_["product_time_allocation"], "manifest.product_time_allocation")) {
             throw std::invalid_argument("prepared fire interval NetCDF identity disagrees with manifest/source metadata");
         }
-        if (config_.product_time_allocation == FireTimeAllocation::Profile &&
-            (file.GlobalText("product_time_profile_id") != temporal_profile_->identity.id ||
-             file.GlobalText("product_time_profile_version") != temporal_profile_->identity.version ||
-             file.GlobalText("product_time_profile_sha256") != temporal_profile_->identity.content_sha256)) {
-            throw std::invalid_argument("prepared fire interval records a different temporal profile than the configured profile");
+        if (config_.product_time_allocation == FireTimeAllocation::Profile) {
+            if (!temporal_profile_) throw std::logic_error("prepared fire temporal profile is not initialized");
+            if (file.GlobalText("product_time_profile_id") != temporal_profile_->identity.id ||
+                file.GlobalText("product_time_profile_version") != temporal_profile_->identity.version ||
+                file.GlobalText("product_time_profile_sha256") != temporal_profile_->identity.content_sha256) {
+                throw std::invalid_argument("prepared fire interval records a different temporal profile than the configured profile");
+            }
         }
     }
 
     LoadedInterval& GetLoadedInterval(const PreparedInterval& interval) {
-        const auto cached = std::find_if(loaded_intervals_.begin(), loaded_intervals_.end(),
-                                         [&](const auto& entry) { return entry.interval == &interval; });
+        const auto cached =
+            std::find_if(loaded_intervals_.begin(), loaded_intervals_.end(), [&](const auto& entry) { return entry.interval == &interval; });
         if (cached != loaded_intervals_.end()) {
             loaded_intervals_.splice(loaded_intervals_.begin(), loaded_intervals_, cached);
             return loaded_intervals_.front().loaded;
@@ -728,9 +726,8 @@ class PreparedProductAdapter final : public FireRuntimeAdapter {
 
 void RegisterPreparedFireRuntimeAdapter() {
     static std::once_flag registered;
-    std::call_once(registered, [] {
-        RegisterFireRuntimeAdapter(FireInputProvider::Prepared, [] { return std::make_unique<PreparedProductAdapter>(); });
-    });
+    std::call_once(registered,
+                   [] { RegisterFireRuntimeAdapter(FireInputProvider::Prepared, [] { return std::make_unique<PreparedProductAdapter>(); }); });
 }
 
 }  // namespace cece

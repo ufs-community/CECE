@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <iomanip>
 #include <limits>
-#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -13,22 +12,21 @@
 #include <vector>
 
 #include "cece/cece_fire_input.hpp"
+#include "cece/cece_grid_detail.hpp"
 #include "cece_fire_amio.hpp"
 
 namespace cece {
 namespace {
 
-constexpr double kEarthRadiusM = 6371008.8;
-
 class NetcdfFile : public fire_io::Input {
    public:
     using fire_io::Input::Input;
 
-    std::string GlobalText(std::string_view name) const {
-        return TextAttribute({}, name);
+    std::string RequiredGlobalText(std::string_view name) const {
+        return RequiredTextAttribute({}, name);
     }
 
-    std::string TextAttribute(const std::string& variable, std::string_view name) const {
+    std::string RequiredTextAttribute(const std::string& variable, std::string_view name) const {
         auto value = fire_io::Input::TextAttribute(variable, name);
         if (value.empty()) throw std::invalid_argument("Fire product '" + Path() + "': attribute '" + std::string(name) + "' must be nonempty");
         return value;
@@ -74,12 +72,12 @@ double SphericalCellArea(const std::array<double, 4>& longitude, const std::arra
     double sum = 0;
     for (std::size_t corner = 0; corner < 4; ++corner) {
         const std::size_t next = (corner + 1) % 4;
-        const double delta_lon = std::remainder(longitude[next] - longitude[corner], 360.0) * std::numbers::pi / 180.0;
-        const double lat_a = latitude[corner] * std::numbers::pi / 180.0;
-        const double lat_b = latitude[next] * std::numbers::pi / 180.0;
+        const double delta_lon = detail::degrees_to_radians(std::remainder(longitude[next] - longitude[corner], 360.0));
+        const double lat_a = detail::degrees_to_radians(latitude[corner]);
+        const double lat_b = detail::degrees_to_radians(latitude[next]);
         sum += delta_lon * (std::sin(lat_a) + std::sin(lat_b));
     }
-    const double area = std::abs(sum) * (kEarthRadiusM * kEarthRadiusM) / 2.0;
+    const double area = std::abs(sum) * (kFireEarthRadiusM * kFireEarthRadiusM) / 2.0;
     if (!std::isfinite(area) || area <= 0) throw std::invalid_argument("Fire product grid contains a degenerate geographic cell");
     return area;
 }
@@ -218,8 +216,8 @@ struct IntervalMetadata {
 };
 
 IntervalMetadata ReadIntervalMetadata(const NetcdfFile& file, std::int64_t expected_duration_seconds) {
-    const FireUtcTime start(file.GlobalText("time_coverage_start"));
-    const FireUtcTime inclusive_end(file.GlobalText("time_coverage_end"));
+    const FireUtcTime start(file.RequiredGlobalText("time_coverage_start"));
+    const FireUtcTime inclusive_end(file.RequiredGlobalText("time_coverage_end"));
     if (inclusive_end.EpochSeconds() < start.EpochSeconds()) {
         throw std::invalid_argument("Fire product '" + file.Path() + "': time_coverage_end precedes time_coverage_start");
     }
@@ -227,7 +225,7 @@ IntervalMetadata ReadIntervalMetadata(const NetcdfFile& file, std::int64_t expec
     if (end.EpochSeconds() - start.EpochSeconds() != expected_duration_seconds) {
         throw std::invalid_argument("Fire product '" + file.Path() + "': time coverage does not match the supported product interval");
     }
-    return {start, end, FireUtcTime(file.GlobalText("date_created"))};
+    return {start, end, FireUtcTime(file.RequiredGlobalText("date_created"))};
 }
 
 FireInputIdentity MakeInputIdentity(const NetcdfFile& file, const std::string& product_id, const std::string& product_version,
@@ -256,7 +254,7 @@ void SetAvailability(FireProductEmissionsIntervalData& data) {
 std::vector<double> ReadRaveField(const NetcdfFile& file, const std::string& name, const std::string& units, const GridWindow& window) {
     const auto variable = file.Variable(name);
     file.RequireDimensions(variable, {"time", "grid_yt", "grid_xt"});
-    if (file.TextAttribute(variable, "units") != units) {
+    if (file.RequiredTextAttribute(variable, "units") != units) {
         throw std::invalid_argument("RAVE variable '" + name + "' must use units '" + units + "'");
     }
     return file.ReadSpecies(name, window.y_start, window.x_start, window.width, window.height, "time", "grid_yt", "grid_xt");
@@ -265,7 +263,7 @@ std::vector<double> ReadRaveField(const NetcdfFile& file, const std::string& nam
 std::vector<double> ReadGbbepxField(const NetcdfFile& file, const std::string& name, const GridWindow& window) {
     const auto variable = file.Variable(name);
     file.RequireDimensions(variable, {"Time", "Latitude", "Longitude"});
-    if (file.TextAttribute(variable, "units") != "kg s-1 m-2") {
+    if (file.RequiredTextAttribute(variable, "units") != "kg s-1 m-2") {
         throw std::invalid_argument("GBBEPx variable '" + name + "' must use units 'kg s-1 m-2'");
     }
     return file.ReadSpecies(name, window.y_start, window.x_start, window.width, window.height, "Time", "Latitude", "Longitude");
@@ -307,7 +305,7 @@ std::vector<double> ReadRaveDiagnostic(const NetcdfFile& file, const std::string
 std::vector<double> ReadGbbepxFrp(const NetcdfFile& file, const GridWindow& window) {
     const auto variable = file.Variable("MeanFRP");
     file.RequireDimensions(variable, {"Time", "Latitude", "Longitude"});
-    if (file.TextAttribute(variable, "units") != "MW") {
+    if (file.RequiredTextAttribute(variable, "units") != "MW") {
         throw std::invalid_argument("GBBEPx MeanFRP diagnostic must use units 'MW'");
     }
     auto values = file.ReadSpecies("MeanFRP", window.y_start, window.x_start, window.width, window.height, "Time", "Latitude", "Longitude");
@@ -329,7 +327,7 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
     NetcdfFile file(path);
     constexpr std::string_view product_id = "RAVE-HrlyEmiss-13km";
     constexpr std::string_view version = "v2r0";
-    if (file.GlobalText("PRODUCT_ALGORITHM_VERSION") != version || file.GlobalText("TIME_RANGE") != "1 hour") {
+    if (file.RequiredGlobalText("PRODUCT_ALGORITHM_VERSION") != version || file.RequiredGlobalText("TIME_RANGE") != "1 hour") {
         throw std::invalid_argument("RAVE decoder supports only the v2r0 one-hour product");
     }
     if (file.Dimension("time") != 1 || file.Dimension("grid_yt") + 1 != file.Dimension("grid_y") ||
@@ -419,8 +417,8 @@ FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, co
     }
     NetcdfFile file(path);
     constexpr std::string_view product_id = "GBBEPx-all01GRID";
-    const auto version = file.GlobalText("PRODUCT_ALGORITHM_VERSION");
-    if ((version != "v4r0" && version != "v5r0") || file.GlobalText("TIME_RANGE") != "day") {
+    const auto version = file.RequiredGlobalText("PRODUCT_ALGORITHM_VERSION");
+    if ((version != "v4r0" && version != "v5r0") || file.RequiredGlobalText("TIME_RANGE") != "day") {
         throw std::invalid_argument("GBBEPx decoder supports only the v4r0 and v5r0 daily products");
     }
     if (options.scaling != FireProductScalingKind::Unscaled) {

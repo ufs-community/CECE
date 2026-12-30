@@ -17,14 +17,8 @@
 #include <utility>
 #include <vector>
 
-namespace Kokkos {
-class HostSpace;
-}
-namespace axis::solver {
-template <class MemorySpace>
-class InterpolationMatrix;
-enum class NormType : std::uint8_t;
-}  // namespace axis::solver
+#include "axis/solver/interpolation_matrix.hpp"
+#include "axis/solver/regrid_config.hpp"
 
 namespace cece {
 
@@ -70,6 +64,9 @@ enum class FireTemporalProfileTimeBasis { Utc, LocalSolar };
 enum class FireLongitudeConvention { Unspecified, Minus180To180, ZeroTo360 };
 /// Geometry used to compute grid cell areas.
 enum class FireGridAreaModel { ConstantLatitudeEdges, GreatCircleEdges };
+
+/// Earth radius in meters used for fire grid cell areas.
+inline constexpr double kFireEarthRadiusM = 6371008.8;
 
 /// Grid coordinates, cell bounds, areas, and identity.
 struct FireGridDefinition {
@@ -516,11 +513,16 @@ FireProductEmissionsInterval DecodeRaveProductFile(const std::string& path, cons
 /// @return The decoded GBBEPx interval.
 FireProductEmissionsInterval DecodeGbbepxProductFile(const std::string& path, const FireProductDecodeOptions& options = {});
 
-/// Compute the SHA-256 digest of an in-memory byte sequence.
+/// Compute a collision-resistant SHA-256 identity for an in-memory byte sequence.
+/// This binds derived grid/profile identities to their serialized content; it
+/// is not used as a network-authentication or cryptographic-signature mechanism.
 /// @param bytes Byte sequence to hash.
 /// @return The lowercase hexadecimal digest.
 std::string FireContentSha256(std::string_view bytes);
-/// Driver-provided bounded file checksum.
+/// Compute a bounded, collision-resistant SHA-256 identity for a file.
+/// SHA-256 is stronger than a length or simple additive/CRC-style checksum for
+/// distinguishing independent configuration, profile and product-file contents
+/// while providing a stable 64-character portable identity.
 /// @param path Path to the file to hash.
 /// @return The lowercase hexadecimal digest.
 std::string FireFileSha256(const std::string& path);

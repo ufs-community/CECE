@@ -214,8 +214,7 @@ TEST(test_fire_products, NormalizedWriterTilesLargeBounds) {
         grid.longitude_bounds_deg[cell] = {value, value + 1, value + 1, value};
     }
     auto product_data =
-        ProductInterval("2022-07-01T00:00:00Z", "2022-07-01T01:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {5})
-            .Data();
+        ProductInterval("2022-07-01T00:00:00Z", "2022-07-01T01:00:00Z", cece::FireProductQuantityKind::IntervalMass, "kg/cell/interval", {5}).Data();
     auto metadata = product_data.product_identity.common_identity.Metadata();
     metadata.grid_definition = std::make_shared<const cece::FireGrid>(std::move(grid));
     product_data.product_identity.common_identity = cece::FireInputIdentity(std::move(metadata));
@@ -438,9 +437,9 @@ TEST(test_fire_products, PreparedRuntimeCachesValidatedIntervalsAcrossSubsteps) 
     auto mismatched_adapter = cece::CreateFireRuntimeAdapter(cece::FireInputProvider::Prepared);
     mismatched_adapter->SetTargetGrid(source_metadata.grid_definition);
     mismatched_adapter->Initialize(config, 1, 1, 1);
-    EXPECT_THROW(
-        mismatched_adapter->PrepareInterval({cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"), std::nullopt, 10800}),
-        std::invalid_argument);
+    EXPECT_THROW(mismatched_adapter->PrepareInterval(
+                     {cece::FireUtcTime("2022-07-01T00:00:00Z"), cece::FireUtcTime("2022-07-01T03:00:00Z"), std::nullopt, 10800}),
+                 std::invalid_argument);
     mismatched_adapter->Finalize();
     std::ofstream(manifest_path) << original_manifest;
 
@@ -773,9 +772,9 @@ void CheckGbbepxFillPolicy(float fill) {
         EXPECT_DOUBLE_EQ(product.Data().source_values[i], i % 2 == 0 ? 0.0 : static_cast<double>(values[1]));
     }
 
-    const auto normalized_path = std::filesystem::temp_directory_path() /
-                                 ("cece-gbbepx-normalized-fill-" +
-                                  std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
+    const auto normalized_path =
+        std::filesystem::temp_directory_path() /
+        ("cece-gbbepx-normalized-fill-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nc");
     TemporaryProductFile normalized{normalized_path};
     cece::WriteNormalizedFireProductFile(product, {"synthetic-fill", "uniform", std::nullopt}, normalized_path.string());
     ASSERT_EQ(nc_open(normalized_path.c_str(), NC_NOWRITE, &normalized.file), NC_NOERR);

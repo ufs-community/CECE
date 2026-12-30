@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cece/cece_fire_input.hpp"
 
-#include <openssl/evp.h>
-
 #include <algorithm>
 #include <axis/solver/apply.hpp>
 #include <axis/solver/regrid_config.hpp>
 #include <cmath>
-#include <iomanip>
 #include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tick/date_time.hpp>
+#include <tick/gregorian_calendar.hpp>
 #include <utility>
+
+#include "cece/cece_grid_detail.hpp"
+#include "cece/cece_sha256.hpp"
 
 namespace cece {
 namespace {
@@ -22,30 +24,23 @@ std::chrono::sys_seconds ParseUtc(std::string_view utc) {
         return std::invalid_argument("Fire UTC timestamp '" + std::string(utc) +
                                      "' must be a valid Gregorian YYYY-MM-DDTHH:MM:SSZ (no leap seconds)");
     };
-    if (utc.size() != 20 || utc[4] != '-' || utc[7] != '-' || utc[10] != 'T' || utc[13] != ':' || utc[16] != ':' || utc[19] != 'Z') {
+    if (utc.size() != 20 || utc[19] != 'Z') {
         throw invalid();
     }
-    const auto number = [&](std::size_t offset, std::size_t length) {
-        int value = 0;
-        for (std::size_t i = offset; i < offset + length; ++i) {
-            if (utc[i] < '0' || utc[i] > '9') {
-                throw invalid();
-            }
-            value = value * 10 + (utc[i] - '0');
-        }
-        return value;
-    };
-    const int year = number(0, 4);
-    const auto month = static_cast<unsigned>(number(5, 2));
-    const auto day = static_cast<unsigned>(number(8, 2));
-    const int hour = number(11, 2);
-    const int minute = number(14, 2);
-    const int second = number(17, 2);
-    const std::chrono::year_month_day date{std::chrono::year(year), std::chrono::month(month), std::chrono::day(day)};
-    if (year == 0 || !date.ok() || hour > 23 || minute > 59 || second > 59) {
+    tick::Date_Time date_time{};
+    try {
+        date_time = tick::parse_iso8601(utc.substr(0, 19));
+        tick::Gregorian_Calendar::day_of_week(date_time);
+    } catch (const std::exception&) {
         throw invalid();
     }
-    return std::chrono::sys_days(date) + std::chrono::hours(hour) + std::chrono::minutes(minute) + std::chrono::seconds(second);
+    if (date_time.year == 0) {
+        throw invalid();
+    }
+    const std::chrono::year_month_day date{std::chrono::year(date_time.year), std::chrono::month(static_cast<unsigned>(date_time.month)),
+                                           std::chrono::day(static_cast<unsigned>(date_time.day))};
+    return std::chrono::sys_days(date) + std::chrono::hours(date_time.hour) + std::chrono::minutes(date_time.minute) +
+           std::chrono::seconds(date_time.second);
 }
 
 bool IsSha256(std::string_view digest) {
@@ -83,8 +78,7 @@ double TemporalProfileIntegral(const FireTemporalAllocationProfile& profile, dou
     const double first_duration = std::min(end_seconds - start_seconds, period - offset);
     const double remaining = end_seconds - start_seconds - first_duration;
     const double cycles = std::floor(remaining / period);
-    return integrate(offset, offset + first_duration) + cycles * integrate(0, period) +
-           integrate(0, remaining - cycles * period);
+    return integrate(offset, offset + first_duration) + cycles * integrate(0, period) + integrate(0, remaining - cycles * period);
 }
 
 bool IsParticulate(FireBulkSpecies species) {
@@ -99,39 +93,6 @@ bool HasOverlappingParticulatePools(const std::set<FireBulkSpecies>& species) {
 }
 
 constexpr std::array<std::string_view, 11> kBulkSpeciesNames = {"CO2", "CO", "CH4", "PM25", "TPM", "SO2", "OC", "BC", "NOX", "NH3", "VOC"};
-
-class Sha256 {
-   public:
-    Sha256() : context_(EVP_MD_CTX_new(), EVP_MD_CTX_free) {
-        if (!context_ || EVP_DigestInit_ex(context_.get(), EVP_sha256(), nullptr) != 1) {
-            throw std::runtime_error("Fire SHA256 initialization failed");
-        }
-    }
-    void Update(std::string_view bytes) {
-        if (!bytes.empty() && EVP_DigestUpdate(context_.get(), bytes.data(), bytes.size()) != 1) {
-            throw std::runtime_error("Fire SHA256 update failed");
-        }
-    }
-    std::string Finish() {
-        std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-        unsigned int size = 0;
-        if (EVP_DigestFinal_ex(context_.get(), digest.data(), &size) != 1 || size != 32) {
-            throw std::runtime_error("Fire SHA256 finalization failed");
-        }
-        constexpr char hex[] = "0123456789abcdef";
-        std::string result;
-        result.reserve(64);
-        for (unsigned int i = 0; i < size; ++i) {
-            const auto byte = static_cast<unsigned int>(digest[i]);
-            result.push_back(hex[byte >> 4U]);
-            result.push_back(hex[byte & 15U]);
-        }
-        return result;
-    }
-
-   private:
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context_;
-};
 
 }  // namespace
 
@@ -154,11 +115,14 @@ std::string FireUtcTime::ToString() const {
     const auto day = std::chrono::floor<std::chrono::days>(value_);
     const std::chrono::year_month_day date(day);
     const std::chrono::hh_mm_ss clock(value_ - day);
-    std::ostringstream result;
-    result << std::setfill('0') << std::setw(4) << int(date.year()) << '-' << std::setw(2) << unsigned(date.month()) << '-' << std::setw(2)
-           << unsigned(date.day()) << 'T' << std::setw(2) << clock.hours().count() << ':' << std::setw(2) << clock.minutes().count() << ':'
-           << std::setw(2) << clock.seconds().count() << 'Z';
-    return result.str();
+    const tick::Date_Time date_time{int(date.year()),
+                                    static_cast<int>(unsigned(date.month())),
+                                    static_cast<int>(unsigned(date.day())),
+                                    static_cast<int>(clock.hours().count()),
+                                    static_cast<int>(clock.minutes().count()),
+                                    static_cast<int>(clock.seconds().count()),
+                                    0};
+    return tick::format_iso8601(date_time) + "Z";
 }
 
 FireGrid::FireGrid(FireGridDefinition definition) : definition_(std::move(definition)) {
@@ -215,10 +179,12 @@ double FireGreatCirclePolygonArea(const std::array<double, 4>& longitude_deg, co
     };
     std::array<UnitVector, 4> vertices{};
     for (std::size_t corner = 0; corner < vertices.size(); ++corner) {
-        const double lon = longitude_deg[corner] * std::numbers::pi / 180.0;
-        const double lat = latitude_deg[corner] * std::numbers::pi / 180.0;
+        const double lon = detail::degrees_to_radians(longitude_deg[corner]);
+        const double lat = detail::degrees_to_radians(latitude_deg[corner]);
         vertices[corner] = {std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
     }
+    // Solid angle of a triangle: van Oosterom and Strackee (1983),
+    // https://doi.org/10.1109/TBME.1983.325207. On the unit sphere this is its area.
     const auto triangle_excess = [&](std::size_t b, std::size_t c) {
         const auto& a = vertices[0];
         const auto& vb = vertices[b];
@@ -232,8 +198,7 @@ double FireGreatCirclePolygonArea(const std::array<double, 4>& longitude_deg, co
         const double bc = vb.x * vc.x + vb.y * vc.y + vb.z * vc.z;
         return 2.0 * std::atan2(numerator, 1.0 + ab + ac + bc);
     };
-    constexpr double earth_radius_m = 6371008.8;
-    const double area = (triangle_excess(1, 2) + triangle_excess(2, 3)) * earth_radius_m * earth_radius_m;
+    const double area = (triangle_excess(1, 2) + triangle_excess(2, 3)) * kFireEarthRadiusM * kFireEarthRadiusM;
     if (!std::isfinite(area) || area <= 0.0) throw std::invalid_argument("Fire grid contains a degenerate great-circle polygon");
     return area;
 }
@@ -246,8 +211,7 @@ std::shared_ptr<const FireGrid> MakeRectilinearFireGrid(int nx, int ny, const st
     if (area_model != FireGridAreaModel::ConstantLatitudeEdges && area_model != FireGridAreaModel::GreatCircleEdges) {
         throw std::invalid_argument("Fire runtime target grid area model is invalid");
     }
-    constexpr double rad = std::numbers::pi / 180.0;
-    constexpr double earth_radius_m = 6371008.8;
+    constexpr double rad = detail::degrees_to_radians(1.0);
     const auto uniform_step = [](const std::vector<double>& coordinates, std::string_view axis) {
         std::vector<double> differences;
         differences.reserve(coordinates.size() - 1);
@@ -320,7 +284,8 @@ std::shared_ptr<const FireGrid> MakeRectilinearFireGrid(int nx, int ny, const st
                 definition.area_m2.push_back(
                     FireGreatCirclePolygonArea(definition.longitude_bounds_deg.back(), definition.latitude_bounds_deg.back()));
             } else {
-                definition.area_m2.push_back(earth_radius_m * earth_radius_m * lon_step * rad * (std::sin(north * rad) - std::sin(south * rad)));
+                definition.area_m2.push_back(kFireEarthRadiusM * kFireEarthRadiusM * lon_step * rad *
+                                             (std::sin(north * rad) - std::sin(south * rad)));
             }
         }
     }
@@ -786,7 +751,7 @@ void FireProductEmissionsInterval::ValidateScaling(const std::optional<FireProfi
 }
 
 std::string FireContentSha256(std::string_view bytes) {
-    Sha256 digest;
+    FireSha256 digest;
     digest.Update(bytes);
     return digest.Finish();
 }

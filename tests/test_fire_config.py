@@ -58,9 +58,10 @@ def test_nuopc_fire_exports_require_fire_and_allow_output_mapping():
         }
     }
     options = dict(FIXTURES["base_options"], output_mapping={"FIRE_CO": "mapped_fire"})
-    parsed = config.CeceConfig.from_dict(
-        {"physics_schemes": [{"name": "fire", "options": options}], "nuopc": nuopc}
-    )
+    parsed = config.CeceConfig.from_dict({
+        "physics_schemes": [{"name": "fire", "options": options}],
+        "nuopc": nuopc,
+    })
     assert set(parsed.nuopc.export_fields) == {"FIRE_CO", "mapped_fire"}
     with pytest.raises(ValueError, match="not a configured"):
         config.CeceConfig.from_dict({"nuopc": nuopc})

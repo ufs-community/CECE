@@ -2,15 +2,13 @@
 #include "cece_fire_file.hpp"
 
 #include <amio/amio.h>
-#include <openssl/evp.h>
 
-#include <array>
 #include <exception>
-#include <memory>
 #include <stdexcept>
 #include <string_view>
 
 #include "cece/cece_fire_input.hpp"
+#include "cece/cece_sha256.hpp"
 
 namespace cece {
 namespace {
@@ -39,27 +37,10 @@ void StreamFile(const std::string& path, Callback& callback) {
 }  // namespace
 
 std::string FireFileSha256(const std::string& path) {
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1) {
-        throw std::runtime_error("Fire SHA256 initialization failed");
-    }
-    auto update = [&](std::string_view bytes) {
-        if (EVP_DigestUpdate(context.get(), bytes.data(), bytes.size()) != 1) throw std::runtime_error("Fire SHA256 update failed");
-    };
+    FireSha256 digest;
+    auto update = [&](std::string_view bytes) { digest.Update(bytes); };
     StreamFile(path, update);
-    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-    unsigned int size = 0;
-    if (EVP_DigestFinal_ex(context.get(), digest.data(), &size) != 1 || size != 32) {
-        throw std::runtime_error("Fire SHA256 finalization failed");
-    }
-    constexpr char hex[] = "0123456789abcdef";
-    std::string result;
-    result.reserve(64);
-    for (unsigned int i = 0; i < size; ++i) {
-        result.push_back(hex[digest[i] >> 4U]);
-        result.push_back(hex[digest[i] & 15U]);
-    }
-    return result;
+    return digest.Finish();
 }
 
 std::string fire_io::ReadTextFile(const std::string& path) {

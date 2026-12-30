@@ -113,9 +113,8 @@ TEST(test_fire_speciation, ProposedGocart2gMapsBulkWithoutParticulateDoubleCount
         }
         auto converted = profile;
         converted.oc_om_policy = {cece::FireOcOmPolicyKind::ConvertWithFactor, 1.4};
-        const auto converted_output =
-            cece::MapFireBulkInventory(inventory, converted, {cece::FireBulkSpecies::BC, cece::FireBulkSpecies::OC,
-                                                               cece::FireBulkSpecies::SO2, cece::FireBulkSpecies::NH3});
+        const auto converted_output = cece::MapFireBulkInventory(
+            inventory, converted, {cece::FireBulkSpecies::BC, cece::FireBulkSpecies::OC, cece::FireBulkSpecies::SO2, cece::FireBulkSpecies::NH3});
         EXPECT_NEAR(converted_output.values[2], 4.2, 1e-12);
         EXPECT_NEAR(converted_output.values[3], 4.2, 1e-12);
         EXPECT_NEAR(converted_output.budgets[2].output_quantity, 4.2, 1e-12);

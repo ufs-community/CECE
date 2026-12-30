@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "cece/physics/cece_fire.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -10,6 +8,7 @@
 #include <stdexcept>
 
 #include "cece/cece_fire_runtime.hpp"
+#include "cece/physics/cece_fire.hpp"
 #include "cece_fire_file.hpp"
 #include "conf/config.hpp"
 #include "conf/value.hpp"

@@ -31,14 +31,42 @@ TARGET_VERSION = "cb6r5_ae7_aq"
 
 class _YamlDumper(yaml.SafeDumper):
     def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        """Increase indentation when nested mappings or sequences are emitted.
+
+        Parameters
+        ----------
+        flow : bool, optional
+            Whether the collection is being emitted in flow style.
+        indentless : bool, optional
+            Whether sequences should be emitted without indentation.
+        """
         return super().increase_indent(flow, False)
 
     def choose_scalar_style(self) -> str:
+        """Prefer double quotes for scalar strings.
+
+        Returns
+        -------
+        str
+            The YAML scalar style selected for the value.
+        """
         style = super().choose_scalar_style()
         return '"' if style == "'" else style
 
 
 def sha256(path: Path) -> str:
+    """Calculate the SHA256 digest of a file.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        File whose bytes will be hashed.
+
+    Returns
+    -------
+    str
+        Lowercase hexadecimal SHA256 digest.
+    """
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -47,16 +75,52 @@ def sha256(path: Path) -> str:
 
 
 def sha256_bytes(value: bytes) -> str:
+    """Calculate the SHA256 digest of in-memory bytes.
+
+    Parameters
+    ----------
+    value : bytes
+        Bytes to hash.
+
+    Returns
+    -------
+    str
+        Lowercase hexadecimal SHA256 digest.
+    """
     return hashlib.sha256(value).hexdigest()
 
 
 def yaml_bytes(value: Any) -> bytes:
+    """Serialize a Python value to UTF-8 YAML bytes.
+
+    Parameters
+    ----------
+    value : Any
+        Value to serialize.
+
+    Returns
+    -------
+    bytes
+        Serialized YAML document.
+    """
     return yaml.dump(
         value, Dumper=_YamlDumper, sort_keys=False, allow_unicode=False, width=100000
     ).encode("utf-8")
 
 
 def make_factor_species(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Build the fire-specific CB6 target-species definition.
+
+    Parameters
+    ----------
+    manifest : dict of str to Any
+        Verified CB6 factor manifest.
+
+    Returns
+    -------
+    dict of str to Any
+        Target-species YAML structure.
+    """
     result = {
         "schema_version": 1,
         "identity": {
@@ -91,6 +155,26 @@ def make_factor_profile(
     source_excerpt_path: Path,
     manifest: dict[str, Any],
 ) -> dict[str, Any]:
+    """Build the factor-based CB6 fire speciation profile.
+
+    Parameters
+    ----------
+    manifest_path : pathlib.Path
+        Path to the verified factor manifest.
+    species_path : pathlib.Path
+        Path to the generated target-species definition.
+    species_sha256 : str
+        SHA256 digest of the target-species YAML bytes.
+    source_excerpt_path : pathlib.Path
+        Path to the pinned source configuration excerpt.
+    manifest : dict of str to Any
+        Loaded verified factor manifest.
+
+    Returns
+    -------
+    dict of str to Any
+        Factor-profile YAML structure.
+    """
     mappings = []
     target_species = []
     for source_name, source_species in (
@@ -160,6 +244,13 @@ def make_factor_profile(
 
 
 def make_native_species() -> dict[str, Any]:
+    """Build the native product-basis species definition.
+
+    Returns
+    -------
+    dict of str to Any
+        Native species YAML structure.
+    """
     return {
         "schema_version": 1,
         "identity": {"target_id": TARGET_ID, "target_version": TARGET_VERSION},
@@ -175,6 +266,24 @@ def make_native_profile(
     species_sha256: str,
     source_excerpt_path: Path,
 ) -> dict[str, Any]:
+    """Build the native, non-speciated CB6 product-basis profile.
+
+    Parameters
+    ----------
+    manifest_path : pathlib.Path
+        Path to the verified factor manifest.
+    species_path : pathlib.Path
+        Path to the generated native-species definition.
+    species_sha256 : str
+        SHA256 digest of the native-species YAML bytes.
+    source_excerpt_path : pathlib.Path
+        Path to the pinned source configuration excerpt.
+
+    Returns
+    -------
+    dict of str to Any
+        Native-profile YAML structure.
+    """
     return {
         "schema_version": 1,
         "production_eligible": False,
@@ -240,6 +349,18 @@ def make_native_profile(
 
 
 def make_source_manifest(product: str) -> dict[str, Any]:
+    """Build one example source manifest for RAVE or GBBEPx.
+
+    Parameters
+    ----------
+    product : str
+        Product identifier; accepted values are ``"rave"`` and ``"gbbepx"``.
+
+    Returns
+    -------
+    dict of str to Any
+        Source-manifest YAML structure.
+    """
     if product == "rave":
         source = {
             "source_id": "rave-v2r0-20260701-hour-00",
@@ -280,6 +401,24 @@ def make_source_manifest(product: str) -> dict[str, Any]:
 def make_config(
     product: str, mode: str, source_species: list[str], output_species: list[str]
 ) -> dict[str, Any]:
+    """Build a non-production fire driver configuration.
+
+    Parameters
+    ----------
+    product : str
+        Product identifier; accepted values are ``"rave"`` and ``"gbbepx"``.
+    mode : str
+        Configuration mode; accepted values are ``"speciation"`` and ``"native"``.
+    source_species : list of str
+        Species requested from the prepared product.
+    output_species : list of str
+        Species represented in the generated output fields.
+
+    Returns
+    -------
+    dict of str to Any
+        CECE driver configuration YAML structure.
+    """
     rave = product == "rave"
     prefix = f"{product}_cb6_{mode}"
     start, end, timestep, cutoff = (
@@ -390,6 +529,13 @@ def make_config(
 
 
 def generated_files() -> dict[Path, bytes]:
+    """Generate every checked-in fire CB6 asset and example.
+
+    Returns
+    -------
+    dict of pathlib.Path to bytes
+        Mapping from repository-relative destination paths to generated YAML bytes.
+    """
     data_fire = ROOT / "data" / "fire"
     manifest_path = data_fire / "cb6_fire_factors_manifest.yaml"
     source_excerpt_path = data_fire / "cb6_fire_config.txt"
@@ -443,6 +589,18 @@ def generated_files() -> dict[Path, bytes]:
 
 
 def main() -> int:
+    """Generate fire CB6 assets or verify that checked-in assets are current.
+
+    Returns
+    -------
+    int
+        Zero when generation or verification succeeds.
+
+    Raises
+    ------
+    SystemExit
+        Raised by argparse if stale checked-in assets are detected in check mode.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",

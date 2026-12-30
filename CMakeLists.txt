@@ -87,9 +87,6 @@ endif()
 
 include(FetchContent)
 
-# Fire input integrity uses the system cryptographic implementation, also offline.
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-
 # Master switch for the FetchContent fallbacks. When OFF, every dependency must
 # resolve via find_package() and configure never reaches for the network.
 option(CECE_FETCH_DEPS "Allow FetchContent fallbacks when find_package() fails" ON)
@@ -552,8 +549,8 @@ else()
   target_link_libraries(cece_core PUBLIC Kokkos::kokkos conf yaml-cpp)
 endif()
 
-target_link_libraries(cece_core PUBLIC HELM::LOGS)
-target_link_libraries(cece_core PRIVATE OpenSSL::Crypto HELM::AXIS)
+target_link_libraries(cece_core PUBLIC HELM::LOGS HELM::AXIS)
+target_link_libraries(cece_core PRIVATE HELM::TICK)
 
 if(netCDF_FOUND)
   target_link_libraries(cece_core PUBLIC netCDF::netcdf)
@@ -607,7 +604,6 @@ target_link_libraries(
   cece_driver
   PUBLIC cece_core amio_core HELM::SPAN blend axis HELM::DAGR HELM::HALO HELM::TICK conf
 )
-target_link_libraries(cece_driver PRIVATE OpenSSL::Crypto)
 
 # --- Backward-Compatibility target aliases ---
 add_library(cece INTERFACE)

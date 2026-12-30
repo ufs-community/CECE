@@ -7,14 +7,12 @@
 #include <set>
 #include <stdexcept>
 
-#include "cece/cece_physics_factory.hpp"
 #include "cece/cece_fire_runtime.hpp"
+#include "cece/cece_physics_factory.hpp"
 #include "conf/value.hpp"
 
 namespace cece {
-namespace {
-
-}  // namespace
+namespace {}  // namespace
 
 static PhysicsRegistration<FireScheme> register_fire_scheme("fire");
 
@@ -82,10 +80,9 @@ void FireScheme::PrepareStep(const PhysicsStepContext& context) {
         throw std::invalid_argument("Fire clock interval must advance beyond the last committed interval");
     }
 
-    const FireRuntimeIntervalRequest request{
-        FireUtcTime::FromEpochSeconds(context.start_epoch_seconds + last_committed_elapsed_seconds_),
-        FireUtcTime::FromEpochSeconds(context.start_epoch_seconds + context.elapsed_seconds),
-        *cutoff_mode_ == FireCutoffMode::Fixed ? availability_cutoff_ : std::nullopt, context.elapsed_seconds};
+    const FireRuntimeIntervalRequest request{FireUtcTime::FromEpochSeconds(context.start_epoch_seconds + last_committed_elapsed_seconds_),
+                                             FireUtcTime::FromEpochSeconds(context.start_epoch_seconds + context.elapsed_seconds),
+                                             *cutoff_mode_ == FireCutoffMode::Fixed ? availability_cutoff_ : std::nullopt, context.elapsed_seconds};
     try {
         const auto inventory = runtime_adapter_->PrepareInterval(request);
         if (const auto* bulk = std::get_if<std::reference_wrapper<const FireBulkInventory>>(&inventory)) {
@@ -249,8 +246,7 @@ void FireScheme::ExportMassFlux(const FireInputIdentity& identity, const std::ve
             const auto area = grid.area_m2[cell];
             const auto i = cell % grid.nx;
             const auto j = cell / grid.nx;
-            if (j < static_cast<std::size_t>(export_state.j0) ||
-                j >= static_cast<std::size_t>(export_state.j0) + host.extent(1)) {
+            if (j < static_cast<std::size_t>(export_state.j0) || j >= static_cast<std::size_t>(export_state.j0) + host.extent(1)) {
                 continue;
             }
             const auto j_local = j - static_cast<std::size_t>(export_state.j0);
@@ -338,18 +334,14 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
             std::map<std::string, double> factor_totals;
             for (const auto& mapping : profile.mappings) {
                 if (mapping.source_species == species) {
-                    const std::string composition_key =
-                        mapping.composition_profile ? mapping.composition_profile->id : "__invariant__";
+                    const std::string composition_key = mapping.composition_profile ? mapping.composition_profile->id : "__invariant__";
                     factor_totals[composition_key] += mapping.factor;
                 }
             }
             for (const auto& [composition, total] : factor_totals) {
                 (void)composition;
-                if (!std::isfinite(total) ||
-                    std::abs(total - 1) >
-                        profile.budget_tolerances.absolute + profile.budget_tolerances.relative * 1.0) {
-                    throw std::runtime_error("Fire partition factor fails budget tolerance for '" +
-                                             std::string(FireSpeciesName(species)) + "'");
+                if (!std::isfinite(total) || std::abs(total - 1) > profile.budget_tolerances.absolute + profile.budget_tolerances.relative * 1.0) {
+                    throw std::runtime_error("Fire partition factor fails budget tolerance for '" + std::string(FireSpeciesName(species)) + "'");
                 }
             }
         }
@@ -422,8 +414,7 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
             const auto target_index = target_indexes.at(mapping.target_species);
             for (std::size_t cell = 0; cell < cells; ++cell) {
                 double source_mass = inventory.ComponentMassKg(component, mapping.source_species, cell);
-                if (mapping.source_species == FireBulkSpecies::OC &&
-                    profile.oc_om_policy.kind == FireOcOmPolicyKind::ConvertWithFactor) {
+                if (mapping.source_species == FireBulkSpecies::OC && profile.oc_om_policy.kind == FireOcOmPolicyKind::ConvertWithFactor) {
                     source_mass *= profile.oc_om_policy.om_per_oc;
                 }
                 double quantity = 0;
@@ -449,8 +440,8 @@ FireMappedInventory MapFireBulkInventory(const FireBulkInventory& inventory, con
                 budgets[{mapping.target_species, mapping.output_unit}] += quantity;
                 if (profile.mapping_factor_semantics == FireMappingFactorSemantics::Partition) {
                     double equivalent_output = quantity;
-                    if (mapping.basis == FireMappingBasis::Mass && mapping.source_species == FireBulkSpecies::NOX &&
-                        profile.nox_partition && profile.nox_partition->partition_basis == FireNoxPartitionBasis::MolarEquivalent) {
+                    if (mapping.basis == FireMappingBasis::Mass && mapping.source_species == FireBulkSpecies::NOX && profile.nox_partition &&
+                        profile.nox_partition->partition_basis == FireNoxPartitionBasis::MolarEquivalent) {
                         equivalent_output *= conversions.source_molecular_weights_g_mol.at(FireBulkSpecies::NOX) /
                                              conversions.target_molecular_weights_g_mol.at(mapping.target_species);
                     }

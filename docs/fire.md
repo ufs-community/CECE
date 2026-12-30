@@ -35,7 +35,13 @@ The workflow is: local product files -> source manifest -> preflight -> normaliz
 
 ### 1. Build CECE
 
-Configure CECE as described in the [developer quick start](developer_guide.md#quick-start). Python 3.10 or later, PyYAML, and Pydantic 2 are also required. Install the Python tool dependencies with `python -m pip install -e .`.
+Configure CECE as described in the [developer quick start](developer_guide.md#quick-start). This workflow makes heavy use of the Python side of CECE, so include `-DBUILD_PYTHON_BINDINGS=ON` in the CMake invocation, for example:
+
+```bash
+cmake -S . -B build -DBUILD_PYTHON_BINDINGS=ON
+```
+
+Python 3.10 or later, PyYAML, and Pydantic 2 are also required. Install the Python tool dependencies with `python -m pip install -e .`.
 
 ```bash
 cmake --build build --target cece_fire_product_normalize cece_standalone_driver
@@ -62,6 +68,8 @@ RAVE    0ac99097022d50bd9128af93df8268a3d53f96b70bad8d267cfde497ab264141
 ```
 
 For different product files, calculate their hashes instead of reusing these.
+
+When available, compare provider-published hashes or checksums with the downloaded RAVE or GBBEPx file. The provider distribution directories are [RAVE Hourly Emissions](https://www.ospo.noaa.gov/pub/Blended/RAVE/RAVE-HrlyEmiss-13km/) and [GBBEPx all01GRID](https://www.ospo.noaa.gov/pub/Blended/GBBEPx/GBBEPx-all01GRID/); the [product sample manifest](../data/fire/product_samples_manifest.yaml) also records the source URL and SHA256 for each sample. The OSPO directory listings do not currently expose matching sidecar checksums for these files. In that case, record the SHA256 value in the CECE source manifest and rerun `sha256sum` to compare a downloaded file with that recorded value; a match confirms that repeated CECE runs use the same input bytes. A mismatch indicates that the file changed or was transferred incorrectly.
 
 ### 3. Create or update source manifests
 
@@ -130,6 +138,8 @@ Each output directory receives `manifest.yaml` and an `intervals/` directory con
 | Prepared manifest `source_manifest_sha256` | Exact bytes of the input source-manifest YAML | Preparation calculates it; even YAML formatting changes can change it. |
 
 The grid identity includes the grid ID, coordinate system, longitude convention, selected window, coordinates, bounds and cell areas. The interval filename includes the first 12 characters of the hash of the source ID string and the first 12 characters of the normalized file hash; the manifest records the full file hashes.
+
+SHA-256 is used here because these values are content identities, not merely transfer checks: different configuration, profile, grid or file bytes must produce distinguishable identities, and the same bytes must produce the same portable identity across machines. SHA-256 provides a standardized 64-character digest with a negligible accidental-collision rate, unlike file length or an additive checksum. This protects against accidental changes and mislabeled inputs when provenance is compared, though it does not authenticate that an untrusted publisher is the origin; cryptographic signatures are required for that stronger trust property.
 
 For example, verify the source manifests and generated interval files with:
 

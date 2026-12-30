@@ -197,19 +197,16 @@ std::unique_ptr<CeceSimulation> CeceSimulation::create_internal(CeceInternalData
     //    byte-identical to the replicated allocation.
     const auto register_export = [&](const std::string& name) {
         if (sim->export_buffers_.contains(name)) return true;
-        std::vector<double>& buffer = sim->export_buffers_[name] =
-            std::vector<double>(static_cast<std::size_t>(nx) * sim->band_.ny_local * nz, 0.0);
-        cece_core_set_export_field(sim->core_data_ptr_, name.c_str(), static_cast<int>(name.length()), buffer.data(), nx,
-                                   sim->band_.ny_local, nz, &rc);
+        std::vector<double>& buffer = sim->export_buffers_[name] = std::vector<double>(static_cast<std::size_t>(nx) * sim->band_.ny_local * nz, 0.0);
+        cece_core_set_export_field(sim->core_data_ptr_, name.c_str(), static_cast<int>(name.length()), buffer.data(), nx, sim->band_.ny_local, nz,
+                                   &rc);
         return rc >= 0;
     };
     for (const cece::CeceOutputField& field : parsed_config.output_config.fields.GetDataFields()) {
-        if (!register_export(field.name))
-            return fail(rc, "cece_core_set_export_field failed for '" + field.name + "' with rc=" + std::to_string(rc));
+        if (!register_export(field.name)) return fail(rc, "cece_core_set_export_field failed for '" + field.name + "' with rc=" + std::to_string(rc));
     }
     for (const auto& [name, spec] : parsed_config.nuopc.export_fields) {
-        if (!register_export(name))
-            return fail(rc, "cece_core_set_export_field failed for '" + name + "' with rc=" + std::to_string(rc));
+        if (!register_export(name)) return fail(rc, "cece_core_set_export_field failed for '" + name + "' with rc=" + std::to_string(rc));
     }
 
     // 5b. Publish the destination grid coordinates as band-local LAT/LON import
