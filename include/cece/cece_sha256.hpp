@@ -52,8 +52,8 @@ class FireSha256 {
         std::string result;
         result.reserve(64);
         for (std::uint32_t word : state_) {
-            for (int shift = 28; shift >= 0; shift -= 4) {
-                result.push_back(hex[(word >> shift) & 0x0f]);
+            for (unsigned int shift = 32; shift > 0; shift -= 4) {
+                result.push_back(hex[(word >> (shift - 4U)) & 0x0fU]);
             }
         }
         Reset();
@@ -81,13 +81,13 @@ class FireSha256 {
             0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
             0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
         std::array<std::uint32_t, 64> words{};
-        for (unsigned int i = 0; i < 16; ++i) {
-            words[i] = (static_cast<std::uint32_t>(buffer_[i * 4]) << 24) | (static_cast<std::uint32_t>(buffer_[i * 4 + 1]) << 16) |
-                       (static_cast<std::uint32_t>(buffer_[i * 4 + 2]) << 8) | static_cast<std::uint32_t>(buffer_[i * 4 + 3]);
+        for (std::size_t i = 0; i < 16; ++i) {
+            words[i] = (static_cast<std::uint32_t>(buffer_[i * 4]) << 24U) | (static_cast<std::uint32_t>(buffer_[i * 4 + 1]) << 16U) |
+                       (static_cast<std::uint32_t>(buffer_[i * 4 + 2]) << 8U) | static_cast<std::uint32_t>(buffer_[i * 4 + 3]);
         }
         for (unsigned int i = 16; i < words.size(); ++i) {
-            const std::uint32_t s0 = RotateRight(words[i - 15], 7) ^ RotateRight(words[i - 15], 18) ^ (words[i - 15] >> 3);
-            const std::uint32_t s1 = RotateRight(words[i - 2], 17) ^ RotateRight(words[i - 2], 19) ^ (words[i - 2] >> 10);
+            const std::uint32_t s0 = RotateRight(words[i - 15], 7) ^ RotateRight(words[i - 15], 18) ^ (words[i - 15] >> 3U);
+            const std::uint32_t s1 = RotateRight(words[i - 2], 17) ^ RotateRight(words[i - 2], 19) ^ (words[i - 2] >> 10U);
             words[i] = words[i - 16] + s0 + words[i - 7] + s1;
         }
 
