@@ -3,9 +3,41 @@
 #include <amio/amio.h>
 
 #include <cstdint>
+#include <iomanip>
+#include <sstream>
 
 namespace cece {
 namespace detail {
+
+std::string escape_yaml_double_quoted(std::string_view value) {
+    std::ostringstream escaped;
+    for (const unsigned char character : value) {
+        switch (character) {
+            case '\\':
+                escaped << "\\\\";
+                break;
+            case '"':
+                escaped << "\\\"";
+                break;
+            case '\n':
+                escaped << "\\n";
+                break;
+            case '\r':
+                escaped << "\\r";
+                break;
+            case '\t':
+                escaped << "\\t";
+                break;
+            default:
+                if (character < 0x20 || character == 0x7f) {
+                    escaped << "\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(character) << std::dec;
+                } else {
+                    escaped << static_cast<char>(character);
+                }
+        }
+    }
+    return escaped.str();
+}
 
 std::size_t amio_dtype_size(amio_dtype_t dtype) {
     switch (dtype) {

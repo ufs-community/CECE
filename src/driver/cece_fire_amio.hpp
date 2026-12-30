@@ -2,14 +2,14 @@
 #pragma once
 
 #include <amio/amio.h>
-#include <yaml-cpp/yaml.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
+#include <logs/logger.hpp>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,24 +24,33 @@ inline void Check(amio_status_t status, const std::string& context) {
     if (status != AMIO_OK) throw std::runtime_error(context + ": " + amio_strerror(status));
 }
 
+inline void LogCleanupFailure(std::string_view operation, std::string_view path, amio_status_t status) noexcept {
+    logs::Logger logger;
+    try {
+        logger.log(logs::Severity_Level::ERROR,
+                   "AMIO " + std::string(operation) + " failed for '" + std::string(path) + "': " + amio_strerror(status));
+    } catch (const std::exception&) {
+        logger.log(logs::Severity_Level::ERROR, "AMIO cleanup failure; unable to format details");
+        logger.log(logs::Severity_Level::ERROR, amio_strerror(status));
+    }
+}
+
 class Input {
    public:
     explicit Input(std::string path) : path_(std::move(path)) {
-        YAML::Node manifest;
-        manifest["backend"] = "netcdf4";
-        manifest["path"] = path_;
-        manifest["serial_io"] = true;
-        manifest["worker_pool"]["threads"] = 0;
-        manifest["staging_pool"]["buffer_count"] = 1;
-        manifest["staging_pool"]["max_buffer_count"] = 1;
-        manifest["staging_pool"]["buffer_capacity_bytes"] = kStagingBytes;
-        const auto text = YAML::Dump(manifest);
+        std::ostringstream manifest;
+        manifest << "backend: netcdf4\n"
+                 << "path: \"" << detail::escape_yaml_double_quoted(path_) << "\"\n"
+                 << "serial_io: true\n"
+                 << "worker_pool:\n  threads: 0\n"
+                 << "staging_pool:\n  buffer_count: 1\n  max_buffer_count: 1\n  buffer_capacity_bytes: " << kStagingBytes << '\n';
+        const auto text = manifest.str();
         Check(amio_init_from_string(text.c_str(), "yaml", &core_), "initializing AMIO for '" + path_ + "'");
         const auto status = amio_open_dataset_from_string(core_, text.c_str(), "yaml", AMIO_MODE_READ, &dataset_);
         if (status != AMIO_OK) {
             const auto cleanup = amio_finalize(core_);
             core_ = nullptr;
-            if (cleanup != AMIO_OK) std::fprintf(stderr, "AMIO finalize failed: %s\n", amio_strerror(cleanup));
+            if (cleanup != AMIO_OK) LogCleanupFailure("finalize", path_, cleanup);
             Check(status, "opening fire input '" + path_ + "'");
         }
     }
@@ -51,11 +60,11 @@ class Input {
     ~Input() {
         if (dataset_) {
             const auto status = amio_close_dataset(dataset_);
-            if (status != AMIO_OK) std::fprintf(stderr, "AMIO close failed for '%s': %s\n", path_.c_str(), amio_strerror(status));
+            if (status != AMIO_OK) LogCleanupFailure("close", path_, status);
         }
         if (core_) {
             const auto status = amio_finalize(core_);
-            if (status != AMIO_OK) std::fprintf(stderr, "AMIO finalize failed for '%s': %s\n", path_.c_str(), amio_strerror(status));
+            if (status != AMIO_OK) LogCleanupFailure("finalize", path_, status);
         }
     }
 

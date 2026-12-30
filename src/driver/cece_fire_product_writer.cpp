@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,28 +21,17 @@ constexpr int kGlobal = -1;
 
 class AmioOutput {
    public:
-    explicit AmioOutput(std::string path) : path_(std::move(path)) {
-        manifest_["backend"] = "netcdf4";
-        manifest_["path"] = path_;
-        manifest_["serial_io"] = true;
-        manifest_["data_model"] = "enhanced";
-        manifest_["worker_pool"]["threads"] = 0;
-        manifest_["staging_pool"]["buffer_count"] = 1;
-        manifest_["staging_pool"]["max_buffer_count"] = 1;
-        manifest_["staging_pool"]["buffer_capacity_bytes"] = kStagingBytes;
-        manifest_["codec"]["active_codec"] = "deflate";
-        manifest_["codec"]["lossless_allow_list"].push_back("deflate");
-    }
+    explicit AmioOutput(std::string path) : path_(std::move(path)) {}
     AmioOutput(const AmioOutput&) = delete;
     AmioOutput& operator=(const AmioOutput&) = delete;
     ~AmioOutput() {
         if (dataset_) {
             const auto status = amio_close_dataset(dataset_);
-            if (status != AMIO_OK) std::fprintf(stderr, "AMIO close failed for '%s': %s\n", path_.c_str(), amio_strerror(status));
+            if (status != AMIO_OK) fire_io::LogCleanupFailure("close", path_, status);
         }
         if (core_) {
             const auto status = amio_finalize(core_);
-            if (status != AMIO_OK) std::fprintf(stderr, "AMIO finalize failed for '%s': %s\n", path_.c_str(), amio_strerror(status));
+            if (status != AMIO_OK) fire_io::LogCleanupFailure("finalize", path_, status);
         }
     }
 
@@ -50,37 +41,61 @@ class AmioOutput {
     }
 
     int Variable(std::string name, amio_dtype_t type, const std::vector<int>& dimensions) {
-        VariableInfo info{std::move(name), type, {}};
-        auto axes = YAML::Node(YAML::NodeType::Sequence);
+        VariableInfo info{std::move(name), type, {}, {}, {}};
         for (const int dimension : dimensions) {
             const auto& [axis, extent] = dimensions_.at(static_cast<std::size_t>(dimension));
-            axes.push_back(axis);
+            info.axes.push_back(axis);
             info.extents.push_back(extent);
         }
-        manifest_["variable_dimensions"][info.name] = axes;
         variables_.push_back(std::move(info));
         return static_cast<int>(variables_.size() - 1);
     }
 
-    YAML::Node Attribute(int variable, std::string_view name) {
-        if (variable == kGlobal) return manifest_["global_attributes"][std::string(name)];
-        return manifest_["variables"][variables_.at(static_cast<std::size_t>(variable)).name]["attributes"][std::string(name)];
-    }
-
     void Text(int variable, std::string_view name, std::string_view value) {
-        auto attribute = Attribute(variable, name);
-        attribute["type"] = "text";
-        attribute["value"] = std::string(value);
+        Attribute(variable, name) = "{type: text, value: \"" + detail::escape_yaml_double_quoted(value) + "\"}";
     }
 
     void Integer(int variable, std::string_view name, int value) {
-        auto attribute = Attribute(variable, name);
-        attribute["type"] = "i32";
-        attribute["value"] = value;
+        Attribute(variable, name) = "{type: i32, value: " + std::to_string(value) + "}";
+    }
+
+    void ByteValues(int variable, std::string_view name, const std::array<int, 4>& values) {
+        std::ostringstream attribute;
+        attribute << "{type: i8, values: [" << values[0] << ", " << values[1] << ", " << values[2] << ", " << values[3] << "]}";
+        Attribute(variable, name) = attribute.str();
     }
 
     void Prepare() {
-        const auto text = YAML::Dump(manifest_);
+        std::ostringstream manifest;
+        manifest << "backend: netcdf4\n"
+                 << "path: \"" << detail::escape_yaml_double_quoted(path_) << "\"\n"
+                 << "serial_io: true\n"
+                 << "data_model: enhanced\n"
+                 << "worker_pool:\n  threads: 0\n"
+                 << "staging_pool:\n  buffer_count: 1\n  max_buffer_count: 1\n  buffer_capacity_bytes: " << kStagingBytes << '\n'
+                 << "codec:\n  active_codec: deflate\n  lossless_allow_list: [deflate]\n"
+                 << "variable_dimensions:\n";
+        for (const auto& variable : variables_) {
+            manifest << "  \"" << detail::escape_yaml_double_quoted(variable.name) << "\": [";
+            for (std::size_t i = 0; i < variable.axes.size(); ++i) {
+                if (i != 0) manifest << ", ";
+                manifest << '"' << detail::escape_yaml_double_quoted(variable.axes[i]) << '"';
+            }
+            manifest << "]\n";
+        }
+        manifest << "global_attributes:\n";
+        for (const auto& [name, value] : global_attributes_) {
+            manifest << "  \"" << detail::escape_yaml_double_quoted(name) << "\": " << value << '\n';
+        }
+        manifest << "variables:\n";
+        for (const auto& variable : variables_) {
+            if (variable.attributes.empty()) continue;
+            manifest << "  \"" << detail::escape_yaml_double_quoted(variable.name) << "\":\n    attributes:\n";
+            for (const auto& [name, value] : variable.attributes) {
+                manifest << "      \"" << detail::escape_yaml_double_quoted(name) << "\": " << value << '\n';
+            }
+        }
+        const auto text = manifest.str();
         fire_io::Check(amio_init_from_string(text.c_str(), "yaml", &core_), "initializing AMIO for '" + path_ + "'");
         fire_io::Check(amio_open_dataset_from_string(core_, text.c_str(), "yaml", AMIO_MODE_WRITE, &dataset_),
                        "opening normalized fire output '" + path_ + "'");
@@ -153,10 +168,18 @@ class AmioOutput {
         std::string name;
         amio_dtype_t type;
         std::vector<std::size_t> extents;
+        std::vector<std::string> axes;
+        std::map<std::string, std::string> attributes;
     };
+
+    std::string& Attribute(int variable, std::string_view name) {
+        if (variable == kGlobal) return global_attributes_[std::string(name)];
+        return variables_.at(static_cast<std::size_t>(variable)).attributes[std::string(name)];
+    }
+
     static constexpr std::size_t kStagingBytes = 16L * 1024L * 1024L;
     std::string path_;
-    YAML::Node manifest_;
+    std::map<std::string, std::string> global_attributes_;
     std::vector<std::pair<std::string, std::size_t>> dimensions_;
     std::vector<VariableInfo> variables_;
     amio_core_handle core_ = nullptr;
@@ -304,9 +327,7 @@ void WriteNormalizedFireProductFile(const FireProductEmissionsInterval& product,
     TextAttribute(file, coverage_var, "long_name", "fraction of valid product coverage");
     TextAttribute(file, coverage_var, "units", "1");
     TextAttribute(file, quality_var, "long_name", "normalized fire product quality state");
-    auto flag_values = file.Attribute(quality_var, "flag_values");
-    flag_values["type"] = "i8";
-    for (const int value : {0, 1, 2, 3}) flag_values["values"].push_back(value);
+    file.ByteValues(quality_var, "flag_values", {0, 1, 2, 3});
     TextAttribute(file, quality_var, "flag_meanings", "observed reconstructed valid_zero unavailable");
     file.Integer(crs_var, "epsg_code", 4326);
     TextAttribute(file, crs_var, "grid_mapping_name", "latitude_longitude");

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <vector>
@@ -128,6 +129,9 @@ TEST(test_fire_runtime, AmioNormalizedWriterIsRankLocal) {
     if (rank == 0) {
         const auto write_file = [&] {
             ProviderFile file;
+            const auto quoted_path = file.path + " \"quoted\" \\ #.nc";
+            std::filesystem::rename(file.path, quoted_path);
+            file.path = quoted_path;
             auto inventory = ProviderInventory();
             cece::FireProductEmissionsIntervalData data({"source", "product-1", "unscaled", inventory.Data().identity});
             data.species = {cece::FireBulkSpecies::CO};
@@ -141,8 +145,10 @@ TEST(test_fire_runtime, AmioNormalizedWriterIsRankLocal) {
             data.quality_state = {cece::FireQualityState::Observed};
             data.coverage_fraction = {1};
             cece::FireProductEmissionsInterval product(std::move(data));
-            cece::WriteNormalizedFireProductFile(product, {"source", "uniform", std::nullopt}, file.path);
+            const std::string source_id = "source \"quoted\" \\ #\nnext";
+            cece::WriteNormalizedFireProductFile(product, {source_id, "uniform", std::nullopt}, file.path);
             cece::fire_io::Input input(file.path);
+            EXPECT_EQ(input.GlobalText("source_manifest_id"), source_id);
             EXPECT_EQ(input.ReadSpecies("fire_mass_CO", 0, 0, 1, 1, "time", "y", "x"), std::vector<double>{5});
         };
         try {
