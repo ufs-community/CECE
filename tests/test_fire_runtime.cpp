@@ -129,7 +129,8 @@ TEST(test_fire_runtime, AmioNormalizedWriterIsRankLocal) {
     if (rank == 0) {
         const auto write_file = [&] {
             ProviderFile file;
-            const auto quoted_path = file.path + " \"quoted\" \\ #.nc";
+            // NetCDF treats backslashes as path separators, even on Unix.
+            const auto quoted_path = file.path + " \"quoted\" #.nc";
             std::filesystem::rename(file.path, quoted_path);
             file.path = quoted_path;
             auto inventory = ProviderInventory();

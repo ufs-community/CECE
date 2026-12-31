@@ -937,9 +937,11 @@ if(Python3_Interpreter_FOUND)
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
     set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "python_deps_installed")
-    if(pythonpath)
-      set_tests_properties(${name} PROPERTIES ENVIRONMENT "PYTHONPATH=${pythonpath}")
-    endif()
+    # Do not let an activated external Python environment shadow venv packages.
+    set_tests_properties(
+      ${name}
+      PROPERTIES ENVIRONMENT "PYTHONPATH=${pythonpath};PYTHONNOUSERSITE=1"
+    )
   endfunction()
 
   cece_add_pytest(test_hemco_to_cece_python test_converters.py "${PROJECT_SOURCE_DIR}/scripts")
