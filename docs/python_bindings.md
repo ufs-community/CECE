@@ -6,6 +6,8 @@ CECE provides a Python interface through pybind11 bindings that directly expose 
 
 The migration consolidates the 600+ line C-linkage wrapper (with `void*` casting and manual `malloc`/`free` string management) and the 250+ line ctypes signature declaration module into a single pybind11 module compiled at build time. The existing pure-Python API layer (`config.py`, `state.py`, `exceptions.py`, `utils.py`) is preserved as the user-facing interface.
 
+Python configuration requires Pydantic 2. Driver-grid validation uses a Pydantic model behind the existing mutable configuration objects; validation still occurs through the existing `validate()` and loading methods. Other configuration sections retain their existing validators.
+
 ## Architecture
 
 ```text

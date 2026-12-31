@@ -129,6 +129,63 @@ def test_empty_config_round_trips():
     assert config.CeceConfig.from_dict(dumped).to_dict() == dumped
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("grid_name", None, "driver.grid.grid_name must be a non-empty string"),
+        ("nx", True, "driver.grid.nx must be an integer"),
+        ("ny", 1.0, "driver.grid.ny must be an integer"),
+        ("nz", 0, "driver.grid.nz must be >= 1"),
+        ("lon_min", "-1", "driver.grid.lon_min must be a number"),
+        ("lat_min", float("nan"), "driver.grid.lat_min must be finite"),
+        ("lat_max", 91, "driver.grid latitude bounds must be within [-90, 90]"),
+    ],
+)
+def test_grid_validation_keeps_strict_types_and_error_messages(field, value, message):
+    grid = config.GridConfig()
+    setattr(grid, field, value)
+    with pytest.raises(ValueError) as error:
+        grid.validate()
+    assert str(error.value) == message
+
+
+def test_grid_validation_remains_deferred_and_preserves_round_trip():
+    parsed = config.CeceConfig.from_dict({"driver": {"grid": {"nx": 3}}})
+    assert parsed.driver is not None
+    grid = parsed.driver.grid
+    grid.nx = True
+    result = parsed.validate()
+    assert not result.is_valid
+    assert "driver: driver.grid.nx must be an integer" in result.errors
+    grid.nx = 5
+    assert parsed.validate().is_valid
+    assert parsed.to_dict()["driver"]["grid"]["nx"] == 5
+
+
+def test_grid_validation_reports_first_error_in_field_order():
+    grid = config.GridConfig(nx=0)
+    grid.ny = "invalid"  # type: ignore[assignment]
+    with pytest.raises(ValueError) as error:
+        grid.validate()
+    assert str(error.value) == "driver.grid.nx must be >= 1"
+
+
+def test_grid_validation_preserves_large_integer_coordinate_order():
+    grid = config.GridConfig(lon_min=2**53, lon_max=2**53 + 1)
+    grid.validate()
+    assert grid.lon_max == 2**53 + 1
+
+
+def test_grid_validation_preserves_first_error_before_coordinate_overflow():
+    grid = config.GridConfig(nx=0, lon_min=10**400)
+    with pytest.raises(ValueError, match=r"driver\.grid\.nx must be >= 1"):
+        grid.validate()
+
+    grid.nx = 1
+    with pytest.raises(OverflowError, match="int too large to convert to float"):
+        grid.validate()
+
+
 def test_runtime_driver_grid_name_and_log_file_round_trip():
     parsed = config.CeceConfig.from_dict({
         "driver": {

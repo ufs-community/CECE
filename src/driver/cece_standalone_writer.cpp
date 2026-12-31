@@ -11,13 +11,13 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <iomanip>
 #include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
 
+#include "cece/cece_amio_utils.hpp"
 #include "cece/cece_internal.hpp"
 #include "cece/cece_logger.hpp"
 #include "cece/cece_regridder_utils.hpp"
@@ -34,36 +34,6 @@ std::string GetCurrentTimestamp() {
     char buf[64];
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", gmt);
     return std::string(buf);
-}
-
-std::string EscapeYamlDoubleQuoted(const std::string& value) {
-    std::ostringstream escaped;
-    for (const unsigned char character : value) {
-        switch (character) {
-            case '\\':
-                escaped << "\\\\";
-                break;
-            case '"':
-                escaped << "\\\"";
-                break;
-            case '\n':
-                escaped << "\\n";
-                break;
-            case '\r':
-                escaped << "\\r";
-                break;
-            case '\t':
-                escaped << "\\t";
-                break;
-            default:
-                if (character < 0x20 || character == 0x7f) {
-                    escaped << "\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(character) << std::dec;
-                } else {
-                    escaped << static_cast<char>(character);
-                }
-        }
-    }
-    return escaped.str();
 }
 
 void WarnUnconsumedGlobalAttributes(const CeceOutputConfig& config) {
@@ -594,7 +564,7 @@ int CeceStandaloneWriter::WriteTimeStep(const std::unordered_map<std::string, Du
 
             m_file << "global_attributes:\n";
             for (const auto& [key, value] : final_attrs) {
-                m_file << "  \"" << EscapeYamlDoubleQuoted(key) << "\": \"" << EscapeYamlDoubleQuoted(value) << "\"\n";
+                m_file << "  \"" << detail::escape_yaml_double_quoted(key) << "\": \"" << detail::escape_yaml_double_quoted(value) << "\"\n";
             }
             // The collection is seeded with the coordinate variables and
             // carries time's units from config initialization (SetTimeUnits),

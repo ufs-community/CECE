@@ -28,6 +28,11 @@ constexpr double radians_to_degrees(double rad) {
     return rad * 180.0 / std::numbers::pi;
 }
 
+/// Convert an angle in degrees to radians.
+constexpr double degrees_to_radians(double degrees) {
+    return degrees * std::numbers::pi / 180.0;
+}
+
 }  // namespace detail
 }  // namespace cece
 

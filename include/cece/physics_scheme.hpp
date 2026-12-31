@@ -7,6 +7,7 @@
  */
 
 #include <conf/value.hpp>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <stdexcept>
@@ -19,6 +20,11 @@
 #include "cece/cece_state.hpp"
 
 namespace cece {
+
+struct PhysicsStepContext {
+    std::int64_t elapsed_seconds;
+    std::int64_t start_epoch_seconds;
+};
 
 /**
  * @brief Abstract base class for all physics schemes in CECE.
@@ -45,10 +51,19 @@ class PhysicsScheme {
     /// Bind diagnostics after initialization once the realized grid is known.
     virtual void BindDiagnostics(CeceDiagnosticManager* /*diag_manager*/) {}
 
+    /// Prepare step-scoped inputs before Run; called only for scheduled schemes.
+    virtual void PrepareStep(const PhysicsStepContext& /*context*/) {}
+
     /**
      * @brief Finalizes the physics scheme.
      */
     virtual void Finalize() {}
+
+    /// Commit step-scoped state after the run phase and host synchronization succeed.
+    virtual void CommitStep() {}
+
+    /// Discard step-scoped state when any part of the run phase fails.
+    virtual void AbortStep() noexcept {}
 
     /**
      * @brief Executes the physics scheme.

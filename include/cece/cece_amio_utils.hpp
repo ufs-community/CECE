@@ -10,10 +10,14 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cece {
 namespace detail {
+
+/// Escape a value for inclusion inside a YAML double-quoted scalar.
+std::string escape_yaml_double_quoted(std::string_view value);
 
 /// Size in bytes of one @p dtype element, or 0 if CECE cannot handle it.
 ///
